@@ -570,14 +570,27 @@ describe('Charts, table & theme rendering invariants', () => {
     app.state.daily = parsed.daily;
     app.state.regression = parsed.regression;
 
-    // Current Trial scope: only trailing 3 tube-free unfortified feeds
+    // Current Trial scope: strictly anchored to Dec 12 8 AM onward (excludes Dec 12 2 AM & 5 AM)
     const trialRes = app.computeTrialDials(parsed.feeds, parsed.daily, 'trial');
     assert.equal(trialRes.feeds.length, 3);
+    assert.equal(trialRes.feeds[0].dateKey, '2026-12-12');
+    assert.equal(trialRes.feeds[0].slot, '3 (8 AM)');
+    assert.equal(trialRes.label, 'Trial since Dec 12 • 8 AM feed');
     const byId = Object.fromEntries(trialRes.dials.map((d) => [d.id, d]));
     assert.equal(byId.digested.status, 'win');
     assert.equal(byId['overall-po'].status, 'win');
     assert.equal(byId['overnight-po'].status, 'waiting');
     assert.equal(byId['emesis-rate'].status, 'win');
+
+    // Adding an overnight feed on Dec 12 11 PM (even if temporarily Tubed) stays anchored to Dec 12 8 AM
+    const withNight = app.processCSV(
+      makeCSV([...rows, ['12/12/2026 23:15:00', 95, 10, '8 (11 PM)', '12/12/2026', 0, '', '', '', '', 'Tubed', 'None']])
+    );
+    const trialWithNight = app.computeTrialDials(withNight.feeds, withNight.daily, 'trial');
+    assert.equal(trialWithNight.feeds.length, 4);
+    assert.equal(trialWithNight.feeds[0].slot, '3 (8 AM)');
+    const nightDial = trialWithNight.dials.find((d) => d.id === 'overnight-po');
+    assert.equal(nightDial.status, 'win'); // 85 / 95 = 89.5% >= 80%
 
     // All Unfort. scope: all 11 unfortified feeds (includes Day 1 overnight feeds)
     const unfortRes = app.computeTrialDials(parsed.feeds, parsed.daily, 'unfort');

@@ -29,6 +29,8 @@
   };
 
   const OVERNIGHT_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)', '8 (11 PM)']);
+  const TRIAL_START_SERIAL = Math.floor(Date.UTC(2026, 11, 12) / 86400000); // Dec 12, 2026
+  const TRIAL_START_SLOT_ORDER = CANONICAL_SLOTS.indexOf('3 (8 AM)'); // 8 AM feed (index 2)
 
   const state = {
     feeds: [],
@@ -1128,41 +1130,21 @@
       return { feeds: allFeeds, label: 'All logged feeds (no unfortified feeds recorded yet)' };
     }
 
-    // Current Trial: trailing contiguous streak matching the latest feed's trial state
-    const latest = allFeeds[allFeeds.length - 1];
-    const latestBoth = latest.isDiscarded && latest.fortInfo && latest.fortInfo.isUnfortified;
-    const latestUnfort = latest.fortInfo && latest.fortInfo.isUnfortified;
-    const latestDisc = latest.isDiscarded;
-
-    let predicate = null;
-    let prefix = '';
-    if (latestBoth) {
-      predicate = (f) => f.isDiscarded && f.fortInfo && f.fortInfo.isUnfortified;
-      prefix = 'Tube-free & unfortified since';
-    } else if (latestUnfort) {
-      predicate = (f) => f.fortInfo && f.fortInfo.isUnfortified;
-      prefix = 'Unfortified streak since';
-    } else if (latestDisc) {
-      predicate = (f) => f.isDiscarded;
-      prefix = 'Tube-free streak since';
-    }
-
-    if (predicate) {
-      let startIdx = allFeeds.length - 1;
-      while (startIdx > 0 && predicate(allFeeds[startIdx - 1])) {
-        startIdx--;
-      }
-      const streak = allFeeds.slice(startIdx);
-      const first = streak[0];
-      const slotShort = first.slot ? first.slot.replace(/^\d+\s*\(([^)]+)\)$/, '$1') : '';
+    // Current Trial: explicitly anchored to Dec 12, 2026 starting at the 3 (8 AM) feed
+    const anchored = allFeeds.filter(
+      (f) =>
+        f.serial > TRIAL_START_SERIAL ||
+        (f.serial === TRIAL_START_SERIAL && getSlotOrder(f.slot) >= TRIAL_START_SLOT_ORDER)
+    );
+    if (anchored.length) {
       return {
-        feeds: streak,
-        label: `${prefix} ${formatMonthDay(first.dateInfo)}${slotShort ? ` ${slotShort}` : ''}`,
+        feeds: anchored,
+        label: 'Trial since Dec 12 • 8 AM feed',
       };
     }
 
-    // Fallback: latest 2 days
-    const maxSerial = latest.serial;
+    // Fallback for datasets prior to Dec 12, 2026: latest 2 days
+    const maxSerial = allFeeds[allFeeds.length - 1].serial;
     const recent = allFeeds.filter((f) => f.serial >= maxSerial - 1);
     return { feeds: recent, label: 'Latest 2 days' };
   }
