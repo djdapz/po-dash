@@ -597,6 +597,29 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
+.clinical-callout {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--dial-win-soft);
+  border: 1px solid color-mix(in srgb, var(--dial-win) 32%, var(--border));
+  color: var(--text);
+  font-size: 0.77rem;
+  line-height: 1.45;
+}
+
+.clinical-callout:empty {
+  display: none;
+}
+
+.clinical-callout strong {
+  color: var(--dial-win);
+}
+
+.fort-summary .clinical-callout {
+  margin-top: 0;
+}
+
 /* Charts Grid */
 .charts-grid {
   display: grid;

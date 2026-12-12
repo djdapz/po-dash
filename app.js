@@ -31,6 +31,8 @@
   const OVERNIGHT_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)', '8 (11 PM)']);
   const TRIAL_START_SERIAL = Math.floor(Date.UTC(2026, 11, 12) / 86400000); // Dec 12, 2026
   const TRIAL_START_SLOT_ORDER = CANONICAL_SLOTS.indexOf('3 (8 AM)'); // 8 AM feed (index 2)
+  // Parent-observed average emesis occurring outside logged feed windows while tubed & fortified (context only; raw logs untouched)
+  const UNLOGGED_FORTIFIED_EMESIS_ML_PER_DAY = 30;
 
   const state = {
     feeds: [],
@@ -1166,6 +1168,8 @@
 
     let dayEquivalents = 0;
     let sumDigestedShare = 0;
+    let sumDigestedKcalShare = 0;
+    let kcalDayEquivalents = 0;
     let sumEmesisShare = 0;
     let sumBottle = 0;
     let sumPO = 0;
@@ -1181,6 +1185,10 @@
 
       dayEquivalents += f.amountBottle * invDay;
       sumDigestedShare += f.amountDigested * invDay;
+      if (f.digestedKcal !== null) {
+        sumDigestedKcalShare += f.digestedKcal * invDay;
+        kcalDayEquivalents += f.amountBottle * invDay;
+      }
       sumEmesisShare += f.emesis * invDay;
       sumBottle += f.amountBottle;
       sumPO += f.amountPO;
@@ -1195,12 +1203,15 @@
 
     const pctDigested = dayEquivalents > 0 ? sumDigestedShare / dayEquivalents : null;
     const dailyDigestedMl = pctDigested !== null ? pctDigested * refDailyMl : null;
+    const dailyDigestedKcal =
+      kcalDayEquivalents > 0 ? (sumDigestedKcalShare / kcalDayEquivalents) * refDailyMl : null;
     const overallPctPO = sumBottle > 0 ? (sumPO / sumBottle) * 100 : null;
     const overnightPctPO = nightBottle > 0 ? (nightPO / nightBottle) * 100 : null;
     const emesisPct = dayEquivalents > 0 ? (sumEmesisShare / dayEquivalents) * 100 : null;
     const dailyEmesisMl = emesisPct !== null ? (emesisPct / 100) * refDailyMl : null;
 
     const digMax = Math.max(780, Math.ceil(refDailyMl / 20) * 20);
+    const digKcalSuffix = dailyDigestedKcal !== null ? ` • ~${Math.round(dailyDigestedKcal)} kcal/d` : '';
     const dials = [
       {
         id: 'digested',
@@ -1224,7 +1235,7 @@
         zones: ['danger', 'mixed', 'win'],
         detail:
           pctDigested !== null
-            ? `${(pctDigested * 100).toFixed(1)}% of ${Math.round(refDailyMl)} mL target`
+            ? `${(pctDigested * 100).toFixed(1)}% target${digKcalSuffix}`
             : 'Waiting for feeds',
         goal: 'Win ≥ 650 • Red < 580 mL',
       },
@@ -1433,6 +1444,11 @@
         `
       )
       .join('');
+
+    const contextEl = document.getElementById('dials-context');
+    if (contextEl) {
+      contextEl.innerHTML = `<strong>Between-feed emesis stopped:</strong> Previously averaged <strong>~${UNLOGGED_FORTIFIED_EMESIS_ML_PER_DAY} mL/day</strong> outside logged feeding windows while tubed &amp; fortified — <strong>0 mL/day</strong> since pulling the NG tube &amp; defortifying (Dec 12 8 AM).`;
+    }
   }
 
   // --- Common Chart.js config helpers ---
@@ -2187,7 +2203,18 @@
         ? ` <em>(Early signal — ~${fmtDays(unfort.dayEquivalents)} unfortified vs. ~${fmtDays(fortified.dayEquivalents)} ${escapeHtml(fortified.shortLabel)} so far.)</em>`
         : '';
 
-      verdictHtml = `<div class="fort-verdict"><strong>Unfortified vs. ${escapeHtml(fortified.shortLabel)} (at ${refMl} mL/day):</strong> ${emesisPhrase} and ${kcalPhrase}.${sampleNote}</div>`;
+      verdictHtml = `<div class="fort-verdict"><strong>Unfortified vs. ${escapeHtml(fortified.shortLabel)} (logged, at ${refMl} mL/day):</strong> ${emesisPhrase} and ${kcalPhrase}.${sampleNote}</div>`;
+
+      // Dynamic clinical context: include ~30 mL/day of unlogged outside-window emesis during tubed & fortified feeds
+      const extraMl = UNLOGGED_FORTIFIED_EMESIS_ML_PER_DAY;
+      const extraKcal = extraMl * (fortified.kcalPerOz / ML_PER_OZ);
+      const adjFortEmesisMl = Math.round(fortified.normDailyEmesisMl + extraMl);
+      const adjFortEmesisPct = fortified.refDailyMl > 0 ? (adjFortEmesisMl / fortified.refDailyMl) * 100 : 0;
+      const adjFortNetKcal = Math.max(0, Math.round(fortified.normDailyDigestedKcal - extraKcal));
+      const adjKcalDiff = Math.round(unfort.normDailyDigestedKcal) - adjFortNetKcal;
+      const adjDiffStr = adjKcalDiff >= 0 ? `+${adjKcalDiff} kcal/day` : `${adjKcalDiff} kcal/day`;
+
+      verdictHtml += `<div class="clinical-callout"><strong>Including ~${extraMl} mL/day unlogged between-feed emesis (tubed &amp; fortified):</strong> True ${escapeHtml(fortified.shortLabel)} emesis was <strong>~${adjFortEmesisMl} mL/day (${adjFortEmesisPct.toFixed(1)}%)</strong> and net intake <strong>~${adjFortNetKcal} kcal/day</strong> — narrowing the calorie difference to <strong>${adjDiffStr}</strong>. Between-feed vomiting has stopped since pulling the tube &amp; defortifying.</div>`;
     }
 
     const unrecorded = groups.find((g) => !g.isRecorded);

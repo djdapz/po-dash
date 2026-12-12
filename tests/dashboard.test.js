@@ -601,12 +601,18 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(uById['overnight-po'].status, 'mixed');
     assert.equal(uById['emesis-rate'].status, 'win'); // 46 / 1045 = 4.4% < 5%
 
-    // Renders 4 SVG dials cleanly
+    // Renders 4 SVG dials cleanly + Dial 1 kcal/d pace + between-feed emesis context callout
     app.renderTrialDials();
     const html = getEl('trial-dials').innerHTML;
     assert.equal((html.match(/<svg class="dial-svg"/g) || []).length, 4);
     assert.ok(html.includes('Clear Win'));
     assert.ok(html.includes('Waiting'));
+    assert.ok(html.includes('kcal/d'));
+    assert.ok(getEl('dials-context').innerHTML.includes('~30 mL/day'));
+
+    // Fortification summary includes dynamic adjusted between-feed emesis callout
+    app.renderFortificationAnalysis(parsed.feeds, app.getPalette(), parsed.daily);
+    assert.ok(getEl('fortification-summary').innerHTML.includes('~30 mL/day unlogged between-feed emesis'));
   });
 });
 
