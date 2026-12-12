@@ -272,7 +272,7 @@
     const idx = {
       timestamp: headers.findIndex((h) => h.includes('timestamp')),
       bottle: headers.findIndex((h) => h.includes('amount in bottle')),
-      tubed: headers.findIndex((h) => h.includes('amount tubed')),
+      tubed: headers.findIndex((h) => h.includes('amount not finished') || h.includes('amount tubed')),
       timeStarted: headers.findIndex((h) => h.includes('time started')),
       feedDate: headers.findIndex((h) => h.includes('date to count')),
       emesis: headers.findIndex((h) => h.includes('emesis')),
@@ -283,7 +283,7 @@
     };
 
     if (idx.bottle === -1 || idx.tubed === -1) {
-      throw new Error('Expected columns ("Amount in Bottle", "Amount Tubed") were not found.');
+      throw new Error('Expected columns ("Amount in Bottle", "Amount Not Finished") were not found.');
     }
 
     const feeds = [];
