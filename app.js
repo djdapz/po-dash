@@ -1,0 +1,1296 @@
+(() => {
+  'use strict';
+
+  const SHEET_ID = '1GkyOyF334sP27ZbtpILwU3AFTpuj61q2iMQ41uSXr1g';
+  const RESPONSES_GID = '873090269';
+  const CSV_BASE_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${RESPONSES_GID}`;
+  const GVIZ_JSONP_BASE_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?gid=${RESPONSES_GID}`;
+
+  const CANONICAL_SLOTS = [
+    '1 (12/2 AM)',
+    '2 (4/5 AM)',
+    '3 (8 AM)',
+    '4 (11 AM)',
+    '5 (2 PM)',
+    '6 (5 PM)',
+    '7 (8 PM)',
+    '8 (11 PM)',
+  ];
+
+  const SLOT_BY_DIGIT = {
+    1: '1 (12/2 AM)',
+    2: '2 (4/5 AM)',
+    3: '3 (8 AM)',
+    4: '4 (11 AM)',
+    5: '5 (2 PM)',
+    6: '6 (5 PM)',
+    7: '7 (8 PM)',
+    8: '8 (11 PM)',
+  };
+
+  const state = {
+    feeds: [],
+    daily: [],
+    regression: null,
+    range: '7', // '7' | '14' | 'all'
+    tableDesc: true,
+    charts: {},
+    lastFetchedAt: null,
+  };
+
+  // --- Theme helpers ---
+  function isDarkMode() {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'dark') return true;
+    if (attr === 'light') return false;
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+
+  function getPalette() {
+    const dark = isDarkMode();
+    return {
+      text: dark ? '#e8f1f4' : '#15252b',
+      muted: dark ? '#93aab4' : '#5a7079',
+      grid: dark ? 'rgba(147, 170, 180, 0.13)' : 'rgba(21, 37, 43, 0.08)',
+      crosshair: dark ? 'rgba(147, 170, 180, 0.45)' : 'rgba(21, 37, 43, 0.28)',
+      tooltipBg: dark ? 'rgba(19, 30, 35, 0.96)' : 'rgba(21, 37, 43, 0.94)',
+      tooltipBorder: dark ? '#2d4550' : '#2c414a',
+      primary: dark ? '#3ab4c9' : '#006879',
+      best: dark ? '#43d398' : '#3EC08A',
+      worst: dark ? '#f08269' : '#E57259',
+      rangeFill: dark ? 'rgba(58, 180, 201, 0.13)' : 'rgba(0, 104, 121, 0.10)',
+      trend: dark ? '#b47aff' : '#7226BF',
+      emesis: dark ? '#e3876e' : '#334951',
+      emesisHover: dark ? '#f09a82' : '#1f3238',
+      series: dark
+        ? ['#3ab4c9', '#7dd3fc', '#43d398', '#fbbf77', '#b47aff', '#f08269', '#94a3b8', '#facc15', '#2dd4bf', '#c084fc', '#fb7185', '#60a5fa', '#a3e635', '#f472b6']
+        : ['#006879', '#334951', '#68B6C9', '#3D4564', '#3EC08A', '#F29D63', '#8CA6B0', '#7226BF', '#E57259', '#2E8B8B', '#5C6F84', '#4EA87E', '#C97B5D', '#6D7F99'],
+    };
+  }
+
+  // --- RFC-4180 CSV parser (handles quoted commas & embedded newlines) ---
+  function parseCSV(text) {
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') {
+            field += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field += ch;
+        }
+      } else {
+        if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ',') {
+          row.push(field);
+          field = '';
+        } else if (ch === '\r') {
+          if (text[i + 1] === '\n') i++;
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = '';
+        } else if (ch === '\n') {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = '';
+        } else {
+          field += ch;
+        }
+      }
+    }
+
+    if (field.length > 0 || row.length > 0) {
+      row.push(field);
+      rows.push(row);
+    }
+
+    return rows;
+  }
+
+  // --- Date utilities (UTC day-serial based to avoid DST/timezone drift) ---
+  function parseDateParts(str) {
+    if (!str) return null;
+    const s = String(str).trim();
+    if (!s) return null;
+
+    // Match M/D/YYYY [H:MM:SS [AM|PM]]
+    let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?/i);
+    if (m) {
+      const month = Number(m[1]);
+      const day = Number(m[2]);
+      const year = Number(m[3]);
+      let hour = m[4] !== undefined ? Number(m[4]) : 0;
+      const minute = m[5] !== undefined ? Number(m[5]) : 0;
+      const second = m[6] !== undefined ? Number(m[6]) : 0;
+      const ampm = m[7] ? m[7].toUpperCase() : null;
+      if (ampm === 'PM' && hour < 12) hour += 12;
+      if (ampm === 'AM' && hour === 12) hour = 0;
+      return buildDateInfo(year, month, day, hour, minute, second, m[4] !== undefined);
+    }
+
+    // Match YYYY-MM-DD [HH:MM:SS]
+    m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (m) {
+      const year = Number(m[1]);
+      const month = Number(m[2]);
+      const day = Number(m[3]);
+      const hour = m[4] !== undefined ? Number(m[4]) : 0;
+      const minute = m[5] !== undefined ? Number(m[5]) : 0;
+      const second = m[6] !== undefined ? Number(m[6]) : 0;
+      return buildDateInfo(year, month, day, hour, minute, second, m[4] !== undefined);
+    }
+
+    return null;
+  }
+
+  function buildDateInfo(year, month, day, hour = 0, minute = 0, second = 0, hasTime = false) {
+    const serial = Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+    const key = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const shortLabel = `${month}/${day}`;
+    const dateObj = new Date(year, month - 1, day, hour, minute, second);
+    return { year, month, day, serial, key, shortLabel, dateObj, hasTime };
+  }
+
+  function serialToDateInfo(serial) {
+    const d = new Date(Math.floor(serial) * 86400000);
+    return buildDateInfo(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+  }
+
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function formatMonthDayYear(info) {
+    return `${MONTH_NAMES[info.month - 1]} ${info.day}, ${info.year}`;
+  }
+
+  function formatMonthDay(info) {
+    return `${MONTH_NAMES[info.month - 1]} ${info.day}`;
+  }
+
+  function formatTime(dateObj) {
+    return dateObj.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+
+  function formatPct(val, digits = 1) {
+    if (val === null || val === undefined || Number.isNaN(val)) return '—';
+    return `${(val * 100).toFixed(digits)}%`;
+  }
+
+  function parseNum(val) {
+    if (val === null || val === undefined) return null;
+    const cleaned = String(val).replace(/,/g, '').trim();
+    if (!cleaned) return null;
+    const n = Number(cleaned);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function normalizeSlot(raw) {
+    const s = (raw || '').trim();
+    if (!s) return 'Other';
+    const m = s.match(/^(\d)/);
+    if (m) {
+      const digit = Number(m[1]);
+      if (SLOT_BY_DIGIT[digit]) return SLOT_BY_DIGIT[digit];
+    }
+    return s;
+  }
+
+  // --- Data processing (exact parity with spreadsheet formulas) ---
+  function gvizCellToString(cell) {
+    if (!cell) return '';
+    if (cell.f !== undefined && cell.f !== null && String(cell.f).trim() !== '') {
+      return String(cell.f);
+    }
+    if (cell.v === undefined || cell.v === null) return '';
+    const v = cell.v;
+    if (typeof v === 'string') {
+      // Handle gviz Date(year, zeroBasedMonth, day[, hour, min, sec]) when formatted string is absent
+      const dm = v.match(/^Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+),(\d+))?\)$/);
+      if (dm) {
+        const y = Number(dm[1]);
+        const m = Number(dm[2]) + 1;
+        const d = Number(dm[3]);
+        if (dm[4] !== undefined) {
+          return `${m}/${d}/${y} ${dm[4]}:${String(dm[5]).padStart(2, '0')}:${String(dm[6]).padStart(2, '0')}`;
+        }
+        return `${m}/${d}/${y}`;
+      }
+      return v;
+    }
+    return String(v);
+  }
+
+  function gvizTableToRows(table) {
+    if (!table || !Array.isArray(table.cols) || !Array.isArray(table.rows)) {
+      throw new Error('Unexpected response format from Google Sheets.');
+    }
+    const headers = table.cols.map((c) => (c && c.label ? String(c.label) : ''));
+    const dataRows = table.rows.map((r) => {
+      const cells = (r && Array.isArray(r.c)) ? r.c : [];
+      return headers.map((_, i) => gvizCellToString(cells[i]));
+    });
+    return [headers, ...dataRows];
+  }
+
+  function processCSV(csvText) {
+    return processRows(parseCSV(csvText));
+  }
+
+  function processRows(rawRows) {
+    if (rawRows.length < 2) {
+      throw new Error('Spreadsheet returned no feed rows.');
+    }
+
+    const headers = rawRows[0].map((h) => h.trim().toLowerCase());
+    const idx = {
+      timestamp: headers.findIndex((h) => h.includes('timestamp')),
+      bottle: headers.findIndex((h) => h.includes('amount in bottle')),
+      tubed: headers.findIndex((h) => h.includes('amount tubed')),
+      timeStarted: headers.findIndex((h) => h.includes('time started')),
+      feedDate: headers.findIndex((h) => h.includes('date to count')),
+      emesis: headers.findIndex((h) => h.includes('emesis')),
+      additions: headers.findIndex((h) => h.includes('additions')),
+      bottleType: headers.findIndex((h) => h === 'bottle'),
+      nipple: headers.findIndex((h) => h === 'nipple'),
+      note: headers.findIndex((h) => h === 'note'),
+    };
+
+    if (idx.bottle === -1 || idx.tubed === -1) {
+      throw new Error('Expected columns ("Amount in Bottle", "Amount Tubed") were not found.');
+    }
+
+    const feeds = [];
+    for (let i = 1; i < rawRows.length; i++) {
+      const r = rawRows[i];
+      if (!r || r.every((c) => !String(c || '').trim())) continue;
+
+      const tsRaw = idx.timestamp >= 0 ? r[idx.timestamp] : '';
+      const tsInfo = parseDateParts(tsRaw);
+      const explicitDateInfo = idx.feedDate >= 0 ? parseDateParts(r[idx.feedDate]) : null;
+      const dateInfo = explicitDateInfo || tsInfo;
+
+      const amountBottle = parseNum(r[idx.bottle]);
+      const amountTubedRaw = parseNum(r[idx.tubed]);
+      if (!dateInfo || amountBottle === null || amountBottle <= 0) continue;
+
+      const amountTubed = amountTubedRaw !== null ? amountTubedRaw : 0;
+      const amountPO = amountBottle - amountTubed;
+      const pctPO = amountPO / amountBottle;
+      const emesis = idx.emesis >= 0 ? (parseNum(r[idx.emesis]) || 0) : 0;
+      const amountHeldDown = amountBottle - emesis;
+      const pctHeldDown = amountHeldDown / amountBottle;
+      const rawSlot = idx.timeStarted >= 0 ? (r[idx.timeStarted] || '').trim() : '';
+      const slot = normalizeSlot(rawSlot);
+
+      feeds.push({
+        timestamp: tsInfo ? tsInfo.dateObj : dateInfo.dateObj,
+        hasTimestampTime: tsInfo ? tsInfo.hasTime : false,
+        dateInfo,
+        dateKey: dateInfo.key,
+        serial: dateInfo.serial,
+        amountBottle,
+        amountTubed,
+        amountPO,
+        pctPO,
+        emesis,
+        amountHeldDown,
+        pctHeldDown,
+        rawSlot,
+        slot,
+        additions: idx.additions >= 0 ? (r[idx.additions] || '').trim() : '',
+        bottleType: idx.bottleType >= 0 ? (r[idx.bottleType] || '').trim() : '',
+        nipple: idx.nipple >= 0 ? (r[idx.nipple] || '').trim() : '',
+        note: idx.note >= 0 ? (r[idx.note] || '').trim() : '',
+      });
+    }
+
+    if (feeds.length === 0) {
+      throw new Error('No valid feeding records found in the sheet.');
+    }
+
+    // Group by feed date
+    const byDay = new Map();
+    for (const f of feeds) {
+      if (!byDay.has(f.dateKey)) {
+        byDay.set(f.dateKey, {
+          dateInfo: f.dateInfo,
+          dateKey: f.dateKey,
+          serial: f.serial,
+          feeds: [],
+        });
+      }
+      byDay.get(f.dateKey).feeds.push(f);
+    }
+
+    const daily = Array.from(byDay.values())
+      .sort((a, b) => a.serial - b.serial)
+      .map((d) => {
+        const totalFed = d.feeds.reduce((s, f) => s + f.amountBottle, 0);
+        const totalTubed = d.feeds.reduce((s, f) => s + f.amountTubed, 0);
+        const totalPO = totalFed - totalTubed;
+        const pctPO = totalFed > 0 ? totalPO / totalFed : null;
+        const emesis = d.feeds.reduce((s, f) => s + f.emesis, 0);
+        const pctHeldDown = totalFed > 0 ? (totalFed - emesis) / totalFed : null;
+
+        const pcts = d.feeds.map((f) => f.pctPO);
+        const bestPct = Math.max(...pcts);
+        const worstPct = Math.min(...pcts);
+        const avgPct = pcts.reduce((s, v) => s + v, 0) / pcts.length;
+
+        const mls = d.feeds.map((f) => f.amountPO);
+        const bestMl = Math.max(...mls);
+        const worstMl = Math.min(...mls);
+
+        // Slot breakdown for pivot charts
+        const bySlot = new Map();
+        for (const f of d.feeds) {
+          if (!bySlot.has(f.slot)) bySlot.set(f.slot, []);
+          bySlot.get(f.slot).push(f);
+        }
+
+        return {
+          ...d,
+          totalFed,
+          totalTubed,
+          totalPO,
+          pctPO,
+          avgPct,
+          bestPct,
+          worstPct,
+          bestMl,
+          worstMl,
+          emesis,
+          pctHeldDown,
+          feedCount: d.feeds.length,
+          bySlot,
+          weight: 1,
+        };
+      });
+
+    // Weighted linear regression on daily avgPct (exact parity with Aggs!N & Dashboard_Data)
+    if (daily.length > 1) {
+      const priorDays = daily.slice(0, -1);
+      const avgPriorFed = priorDays.reduce((s, d) => s + d.totalFed, 0) / priorDays.length;
+      const latest = daily[daily.length - 1];
+      latest.weight = avgPriorFed > 0 ? Math.min(1, latest.totalFed / avgPriorFed) : 1;
+    }
+
+    let regression = { slope: 0, intercept: 0, projectedSerial: null, projectedDate: null, daysRemaining: null };
+    if (daily.length >= 2) {
+      const sumW = daily.reduce((s, d) => s + d.weight, 0);
+      const xBar = daily.reduce((s, d) => s + d.weight * d.serial, 0) / sumW;
+      const yBar = daily.reduce((s, d) => s + d.weight * d.avgPct, 0) / sumW;
+
+      let num = 0;
+      let den = 0;
+      for (const d of daily) {
+        const dx = d.serial - xBar;
+        num += d.weight * dx * (d.avgPct - yBar);
+        den += d.weight * dx * dx;
+      }
+
+      const slope = den > 0 ? num / den : 0;
+      const intercept = yBar - slope * xBar;
+      const latestSerial = daily[daily.length - 1].serial;
+
+      let projectedSerial = null;
+      let projectedDate = null;
+      let daysRemaining = null;
+
+      if (slope > 0) {
+        projectedSerial = (1 - intercept) / slope;
+        projectedDate = serialToDateInfo(Math.floor(projectedSerial));
+        daysRemaining = Math.max(0, Math.floor(projectedSerial) - latestSerial);
+      }
+
+      regression = { slope, intercept, projectedSerial, projectedDate, daysRemaining };
+    }
+
+    return { feeds, daily, regression };
+  }
+
+  function getVisibleDays() {
+    if (state.range === 'all') return state.daily;
+    const n = Number(state.range);
+    if (!Number.isFinite(n) || n <= 0) return state.daily;
+    return state.daily.slice(-n);
+  }
+
+  function getActiveSlots(days) {
+    const present = new Set();
+    for (const d of days) {
+      for (const slot of d.bySlot.keys()) present.add(slot);
+    }
+    const ordered = CANONICAL_SLOTS.filter((s) => present.has(s));
+    for (const s of present) {
+      if (!ordered.includes(s)) ordered.push(s);
+    }
+    return ordered;
+  }
+
+  // --- Stock-graph vertical crosshair plugin ---
+  const crosshairPlugin = {
+    id: 'stockCrosshair',
+    afterDatasetsDraw(chart) {
+      if (!chart.options.plugins?.stockCrosshair?.enabled) return;
+      const active = chart.tooltip?.getActiveElements?.() || [];
+      if (!active.length) return;
+
+      const x = active[0].element?.x;
+      if (typeof x !== 'number' || Number.isNaN(x)) return;
+
+      const { ctx, chartArea } = chart;
+      const palette = getPalette();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = palette.crosshair;
+      ctx.moveTo(x, chartArea.top);
+      ctx.lineTo(x, chartArea.bottom);
+      ctx.stroke();
+      ctx.restore();
+    },
+  };
+
+  Chart.register(crosshairPlugin);
+
+  // --- KPI rendering ---
+  function renderKPIs() {
+    const daily = state.daily;
+    if (!daily.length) return;
+
+    const latest = daily[daily.length - 1];
+    const prev = daily.length >= 2 ? daily[daily.length - 2] : null;
+
+    // 1. Latest Day %PO
+    document.getElementById('kpi-po-date').textContent = formatMonthDay(latest.dateInfo);
+    document.getElementById('kpi-po-val').textContent = formatPct(latest.pctPO);
+
+    const poDeltaHtml = prev ? formatDeltaBadge((latest.pctPO - prev.pctPO) * 100, '%', true) : '';
+    document.getElementById('kpi-po-meta').innerHTML =
+      `<span>${Math.round(latest.totalPO)} / ${Math.round(latest.totalFed)} mL • ${latest.feedCount} feed${latest.feedCount === 1 ? '' : 's'}</span>${poDeltaHtml}`;
+
+    // 2. Latest Day % Held Down
+    document.getElementById('kpi-held-date').textContent = formatMonthDay(latest.dateInfo);
+    document.getElementById('kpi-held-val').textContent = formatPct(latest.pctHeldDown);
+
+    const heldDeltaHtml = prev ? formatDeltaBadge((latest.pctHeldDown - prev.pctHeldDown) * 100, '%', true) : '';
+    document.getElementById('kpi-held-meta').innerHTML =
+      `<span>${Math.round(latest.emesis)} mL emesis</span>${heldDeltaHtml}`;
+
+    // 3. Projected 100% PO Date
+    const reg = state.regression;
+    const projValEl = document.getElementById('kpi-proj-val');
+    const projDaysEl = document.getElementById('kpi-proj-days');
+    const projMetaEl = document.getElementById('kpi-proj-meta');
+
+    if (latest.avgPct >= 0.999) {
+      projValEl.textContent = '100% Reached!';
+      projDaysEl.textContent = 'Goal met';
+      projMetaEl.textContent = `Latest day avg ${formatPct(latest.avgPct)}`;
+    } else if (reg && reg.projectedDate && reg.slope > 0) {
+      projValEl.textContent = formatMonthDayYear(reg.projectedDate);
+      projDaysEl.textContent = reg.daysRemaining === 0 ? 'Today' : `~${reg.daysRemaining}d away`;
+      const ratePct = (reg.slope * 100).toFixed(1);
+      projMetaEl.textContent = `+${ratePct}% avg PO / day (weighted trend)`;
+    } else {
+      projValEl.textContent = 'N/A';
+      projDaysEl.textContent = 'No upward trend';
+      projMetaEl.textContent = 'Needs upward daily trend to project';
+    }
+  }
+
+  function formatDeltaBadge(diff, unit = '%', positiveIsGood = true) {
+    if (Math.abs(diff) < 0.05) {
+      return `<span class="delta flat">0.0${unit} vs prev</span>`;
+    }
+    const isUp = diff > 0;
+    const cls = (isUp === positiveIsGood) ? 'up' : 'down';
+    const sign = isUp ? '+' : '';
+    return `<span class="delta ${cls}">${sign}${diff.toFixed(1)}${unit}</span>`;
+  }
+
+  // --- Common Chart.js config helpers ---
+  function destroyChart(key) {
+    if (state.charts[key]) {
+      state.charts[key].destroy();
+      delete state.charts[key];
+    }
+  }
+
+  function baseTooltipConfig(palette) {
+    return {
+      backgroundColor: palette.tooltipBg,
+      borderColor: palette.tooltipBorder,
+      borderWidth: 1,
+      titleColor: '#ffffff',
+      bodyColor: '#e2eef2',
+      footerColor: '#9fc0cb',
+      padding: 10,
+      cornerRadius: 10,
+      boxPadding: 5,
+      usePointStyle: true,
+      titleFont: { family: 'Inter, sans-serif', size: 12, weight: '700' },
+      bodyFont: { family: 'Inter, sans-serif', size: 12, weight: '500' },
+      footerFont: { family: 'Inter, sans-serif', size: 11, weight: '500' },
+    };
+  }
+
+  function baseEvents() {
+    return ['mousemove', 'mouseout', 'click', 'touchstart', 'touchmove'];
+  }
+
+  // --- Chart 1: %PO Ranges by Day ---
+  function renderPoRangesChart(days, palette) {
+    destroyChart('poRanges');
+    const ctx = document.getElementById('chart-po-ranges');
+    const reg = state.regression;
+
+    // Build plotted date array + 4 projected days forward (when trend is upward & we're viewing latest data)
+    const lastDay = days[days.length - 1];
+    const forecastCount = reg && reg.slope > 0 ? 4 : 0;
+
+    const plotItems = days.map((d) => ({ day: d, serial: d.serial, label: d.dateInfo.shortLabel }));
+    for (let i = 1; i <= forecastCount; i++) {
+      const futureSerial = lastDay.serial + i;
+      const futureInfo = serialToDateInfo(futureSerial);
+      plotItems.push({ day: null, serial: futureSerial, label: futureInfo.shortLabel });
+    }
+
+    const labels = plotItems.map((p) => p.label);
+    const bestData = plotItems.map((p) => (p.day ? +(p.day.bestPct * 100).toFixed(2) : null));
+    const worstData = plotItems.map((p) => (p.day ? +(p.day.worstPct * 100).toFixed(2) : null));
+    const avgData = plotItems.map((p) => (p.day ? +(p.day.avgPct * 100).toFixed(2) : null));
+    const trendData = plotItems.map((p) => {
+      if (!reg || reg.slope === 0) return null;
+      const val = (reg.slope * p.serial + reg.intercept) * 100;
+      return +Math.max(0, Math.min(100, val)).toFixed(2);
+    });
+
+    state.charts.poRanges = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          {
+            label: 'Best %',
+            data: bestData,
+            borderColor: palette.best,
+            backgroundColor: palette.best,
+            borderWidth: 2,
+            pointRadius: 3.5,
+            pointHoverRadius: 6,
+            tension: 0.25,
+            fill: false,
+          },
+          {
+            label: 'Worst %',
+            data: worstData,
+            borderColor: palette.worst,
+            backgroundColor: palette.rangeFill,
+            borderWidth: 2,
+            pointRadius: 3.5,
+            pointHoverRadius: 6,
+            tension: 0.25,
+            fill: '-1', // Shaded band between Best % and Worst %
+          },
+          {
+            label: 'Avg %',
+            data: avgData,
+            borderColor: palette.primary,
+            backgroundColor: palette.primary,
+            borderWidth: 3,
+            pointRadius: 4.5,
+            pointHoverRadius: 7,
+            tension: 0.25,
+            fill: false,
+          },
+          {
+            label: 'Trend',
+            data: trendData,
+            borderColor: palette.trend,
+            backgroundColor: palette.trend,
+            borderWidth: 2,
+            borderDash: [6, 5],
+            pointRadius: 0,
+            pointHoverRadius: 5,
+            tension: 0,
+            fill: false,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        events: baseEvents(),
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          stockCrosshair: { enabled: true },
+          legend: {
+            position: 'top',
+            align: 'start',
+            labels: {
+              color: palette.muted,
+              usePointStyle: true,
+              pointStyle: 'circle',
+              boxWidth: 8,
+              boxHeight: 8,
+              padding: 14,
+              font: { family: 'Inter, sans-serif', size: 11.5, weight: '600' },
+            },
+          },
+          tooltip: {
+            ...baseTooltipConfig(palette),
+            callbacks: {
+              title(items) {
+                if (!items.length) return '';
+                const item = plotItems[items[0].dataIndex];
+                const info = item.day ? item.day.dateInfo : serialToDateInfo(item.serial);
+                return item.day ? formatMonthDayYear(info) : `${formatMonthDayYear(info)} (Projected)`;
+              },
+              label(context) {
+                const v = context.parsed.y;
+                if (v === null || v === undefined) return null;
+                return ` ${context.dataset.label}: ${v.toFixed(1)}%`;
+              },
+              footer(items) {
+                if (!items.length) return '';
+                const d = plotItems[items[0].dataIndex].day;
+                if (!d) return '';
+                return `Total: ${Math.round(d.totalPO)} / ${Math.round(d.totalFed)} mL PO (${d.feedCount} feeds)`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: {
+              color: palette.muted,
+              font: { family: 'Inter, sans-serif', size: 11 },
+              maxRotation: 0,
+              autoSkip: true,
+            },
+          },
+          y: {
+            min: 0,
+            max: 100,
+            grid: { color: palette.grid },
+            border: { display: false },
+            ticks: {
+              stepSize: 20,
+              color: palette.muted,
+              font: { family: 'Inter, sans-serif', size: 11 },
+              callback: (v) => `${v}%`,
+            },
+          },
+        },
+      },
+    });
+  }
+
+  // --- Chart 2: % Held Down ---
+  function renderHeldDownChart(days, palette) {
+    destroyChart('heldDown');
+    const ctx = document.getElementById('chart-held-down');
+
+    const values = days.map((d) => +(d.pctHeldDown * 100).toFixed(2));
+    const minObserved = Math.min(...values);
+    const yMin = minObserved < 75 ? Math.max(0, Math.floor((minObserved - 5) / 5) * 5) : 75;
+
+    state.charts.heldDown = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: days.map((d) => d.dateInfo.shortLabel),
+        datasets: [
+          {
+            label: '% Held Down',
+            data: values,
+            backgroundColor: palette.primary,
+            hoverBackgroundColor: palette.best,
+            borderRadius: 6,
+            borderSkipped: false,
+            maxBarThickness: 42,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        events: baseEvents(),
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          stockCrosshair: { enabled: true },
+          legend: { display: false },
+          tooltip: {
+            ...baseTooltipConfig(palette),
+            callbacks: {
+              title(items) {
+                const d = days[items[0].dataIndex];
+                return formatMonthDayYear(d.dateInfo);
+              },
+              label(context) {
+                return ` Held Down: ${context.parsed.y.toFixed(1)}%`;
+              },
+              afterLabel(context) {
+                const d = days[context.dataIndex];
+                const heldMl = Math.round(d.totalFed - d.emesis);
+                return [
+                  ` Retained: ${heldMl} / ${Math.round(d.totalFed)} mL`,
+                  ` Emesis: ${Math.round(d.emesis)} mL`,
+                ];
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { color: palette.muted, font: { family: 'Inter, sans-serif', size: 11 } },
+          },
+          y: {
+            min: yMin,
+            max: 100,
+            grid: { color: palette.grid },
+            border: { display: false },
+            ticks: {
+              color: palette.muted,
+              font: { family: 'Inter, sans-serif', size: 11 },
+              callback: (v) => `${v}%`,
+            },
+          },
+        },
+      },
+    });
+  }
+
+  // --- Chart 3: Emesis (mL) ---
+  function renderEmesisChart(days, palette) {
+    destroyChart('emesis');
+    const ctx = document.getElementById('chart-emesis');
+
+    state.charts.emesis = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: days.map((d) => d.dateInfo.shortLabel),
+        datasets: [
+          {
+            label: 'Emesis (mL)',
+            data: days.map((d) => Math.round(d.emesis)),
+            backgroundColor: palette.emesis,
+            hoverBackgroundColor: palette.emesisHover,
+            borderRadius: 6,
+            borderSkipped: false,
+            maxBarThickness: 42,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        events: baseEvents(),
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          stockCrosshair: { enabled: true },
+          legend: { display: false },
+          tooltip: {
+            ...baseTooltipConfig(palette),
+            callbacks: {
+              title(items) {
+                const d = days[items[0].dataIndex];
+                return formatMonthDayYear(d.dateInfo);
+              },
+              label(context) {
+                return ` Emesis: ${context.parsed.y} mL`;
+              },
+              afterLabel(context) {
+                const d = days[context.dataIndex];
+                const episodes = d.feeds.filter((f) => f.emesis > 0).length;
+                return [
+                  ` % Held Down: ${formatPct(d.pctHeldDown)}`,
+                  ` Feeds with emesis: ${episodes} of ${d.feedCount}`,
+                ];
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { color: palette.muted, font: { family: 'Inter, sans-serif', size: 11 } },
+          },
+          y: {
+            beginAtZero: true,
+            suggestedMax: 40,
+            grid: { color: palette.grid },
+            border: { display: false },
+            ticks: {
+              color: palette.muted,
+              font: { family: 'Inter, sans-serif', size: 11 },
+              callback: (v) => `${v} mL`,
+            },
+          },
+        },
+      },
+    });
+  }
+
+  // Helper to summarize feeds in a (day, slot) bucket
+  function summarizeBucket(bucket) {
+    if (!bucket || !bucket.length) return null;
+    const avgPct = bucket.reduce((s, f) => s + f.pctPO, 0) / bucket.length;
+    const totalPO = bucket.reduce((s, f) => s + f.amountPO, 0);
+    const totalBottle = bucket.reduce((s, f) => s + f.amountBottle, 0);
+    const totalTubed = bucket.reduce((s, f) => s + f.amountTubed, 0);
+    const totalEmesis = bucket.reduce((s, f) => s + f.emesis, 0);
+    return {
+      pct: +(avgPct * 100).toFixed(2),
+      totalPO: Math.round(totalPO),
+      totalBottle: Math.round(totalBottle),
+      totalTubed: Math.round(totalTubed),
+      totalEmesis: Math.round(totalEmesis),
+      count: bucket.length,
+    };
+  }
+
+  // --- Chart 4: %PO by Date and Time Started ---
+  function renderByDateSlotChart(days, slots, palette) {
+    destroyChart('byDateSlot');
+    const ctx = document.getElementById('chart-by-date-slot');
+
+    const datasets = slots.map((slot, sIdx) => {
+      const color = palette.series[sIdx % palette.series.length];
+      const meta = days.map((d) => summarizeBucket(d.bySlot.get(slot)));
+      return {
+        label: slot,
+        data: meta.map((m) => (m ? m.pct : null)),
+        _meta: meta,
+        backgroundColor: color,
+        borderRadius: 4,
+        borderSkipped: false,
+        barPercentage: 0.9,
+        categoryPercentage: 0.82,
+      };
+    });
+
+    state.charts.byDateSlot = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: days.map((d) => d.dateInfo.shortLabel),
+        datasets,
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        events: baseEvents(),
+        interaction: { mode: 'nearest', axis: 'xy', intersect: false },
+        plugins: {
+          legend: {
+            position: 'top',
+            align: 'start',
+            labels: {
+              color: palette.muted,
+              usePointStyle: true,
+              pointStyle: 'rectRounded',
+              boxWidth: 9,
+              boxHeight: 9,
+              padding: 10,
+              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+            },
+          },
+          tooltip: {
+            ...baseTooltipConfig(palette),
+            callbacks: {
+              title(items) {
+                if (!items.length) return '';
+                const d = days[items[0].dataIndex];
+                const slot = items[0].dataset.label;
+                return `${formatMonthDay(d.dateInfo)} • ${slot}`;
+              },
+              label(context) {
+                const m = context.dataset._meta[context.dataIndex];
+                if (!m) return null;
+                return ` %PO: ${m.pct.toFixed(1)}%`;
+              },
+              afterLabel(context) {
+                const m = context.dataset._meta[context.dataIndex];
+                if (!m) return [];
+                const lines = [` Bottle PO: ${m.totalPO} / ${m.totalBottle} mL (${m.totalTubed} mL tubed)`];
+                if (m.totalEmesis > 0) lines.push(` Emesis: ${m.totalEmesis} mL`);
+                if (m.count > 1) lines.push(` Avg of ${m.count} feeds in this slot`);
+                return lines;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { color: palette.muted, font: { family: 'Inter, sans-serif', size: 11 } },
+          },
+          y: {
+            min: 0,
+            max: 100,
+            grid: { color: palette.grid },
+            border: { display: false },
+            ticks: {
+              stepSize: 20,
+              color: palette.muted,
+              font: { family: 'Inter, sans-serif', size: 11 },
+              callback: (v) => `${v}%`,
+            },
+          },
+        },
+      },
+    });
+  }
+
+  // --- Chart 5: %PO by Time Started and Date ---
+  function renderBySlotDateChart(days, slots, palette) {
+    destroyChart('bySlotDate');
+    const ctx = document.getElementById('chart-by-slot-date');
+
+    const datasets = days.map((d, dIdx) => {
+      const color = palette.series[dIdx % palette.series.length];
+      const meta = slots.map((slot) => summarizeBucket(d.bySlot.get(slot)));
+      return {
+        label: d.dateInfo.shortLabel,
+        _dateInfo: d.dateInfo,
+        data: meta.map((m) => (m ? m.pct : null)),
+        _meta: meta,
+        backgroundColor: color,
+        borderRadius: 4,
+        borderSkipped: false,
+        barPercentage: 0.9,
+        categoryPercentage: 0.82,
+      };
+    });
+
+    state.charts.bySlotDate = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: slots,
+        datasets,
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        events: baseEvents(),
+        interaction: { mode: 'nearest', axis: 'xy', intersect: false },
+        plugins: {
+          legend: {
+            position: 'top',
+            align: 'start',
+            labels: {
+              color: palette.muted,
+              usePointStyle: true,
+              pointStyle: 'rectRounded',
+              boxWidth: 9,
+              boxHeight: 9,
+              padding: 10,
+              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+            },
+          },
+          tooltip: {
+            ...baseTooltipConfig(palette),
+            callbacks: {
+              title(items) {
+                if (!items.length) return '';
+                const slot = slots[items[0].dataIndex];
+                const dInfo = items[0].dataset._dateInfo;
+                return `${slot} • ${formatMonthDay(dInfo)}`;
+              },
+              label(context) {
+                const m = context.dataset._meta[context.dataIndex];
+                if (!m) return null;
+                return ` %PO: ${m.pct.toFixed(1)}%`;
+              },
+              afterLabel(context) {
+                const m = context.dataset._meta[context.dataIndex];
+                if (!m) return [];
+                const lines = [` Bottle PO: ${m.totalPO} / ${m.totalBottle} mL (${m.totalTubed} mL tubed)`];
+                if (m.totalEmesis > 0) lines.push(` Emesis: ${m.totalEmesis} mL`);
+                if (m.count > 1) lines.push(` Avg of ${m.count} feeds in this slot`);
+                return lines;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: {
+              color: palette.muted,
+              font: { family: 'Inter, sans-serif', size: 10.5 },
+              maxRotation: 35,
+              minRotation: 0,
+            },
+          },
+          y: {
+            min: 0,
+            max: 100,
+            grid: { color: palette.grid },
+            border: { display: false },
+            ticks: {
+              stepSize: 20,
+              color: palette.muted,
+              font: { family: 'Inter, sans-serif', size: 11 },
+              callback: (v) => `${v}%`,
+            },
+          },
+        },
+      },
+    });
+  }
+
+  // --- Daily Summary Table ---
+  function renderTable() {
+    const tbody = document.getElementById('summary-tbody');
+    const rows = state.tableDesc ? [...state.daily].reverse() : [...state.daily];
+
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="table-empty">No feeding records yet.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = rows
+      .map((d) => {
+        const heldCls = d.pctHeldDown >= 0.94 ? 'high' : d.pctHeldDown >= 0.88 ? 'mid' : 'low';
+        return `
+          <tr>
+            <td class="sticky-col">
+              ${d.dateInfo.shortLabel}
+              <span class="feed-count-sub">${d.feedCount} feed${d.feedCount === 1 ? '' : 's'}</span>
+            </td>
+            <td class="num">${Math.round(d.totalFed)} mL</td>
+            <td class="num">${Math.round(d.totalTubed)} mL</td>
+            <td class="num"><span class="po-pill">${formatPct(d.pctPO)}</span></td>
+            <td class="num">${formatPct(d.avgPct)}</td>
+            <td class="num">${Math.round(d.emesis)} mL</td>
+            <td class="num"><span class="held-pill ${heldCls}">${formatPct(d.pctHeldDown)}</span></td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    document.getElementById('sort-label').textContent = state.tableDesc ? 'Newest first' : 'Oldest first';
+  }
+
+  function updateRangeTags(visibleDays) {
+    const label =
+      state.range === 'all'
+        ? `All ${visibleDays.length} days`
+        : visibleDays.length < Number(state.range)
+          ? `All ${visibleDays.length} days`
+          : `Last ${state.range} days`;
+    document.getElementById('tag-date-slot').textContent = label;
+    document.getElementById('tag-slot-date').textContent = label;
+  }
+
+  function renderAll() {
+    if (!state.daily.length) return;
+    const visibleDays = getVisibleDays();
+    const activeSlots = getActiveSlots(visibleDays);
+    const palette = getPalette();
+
+    renderKPIs();
+    updateRangeTags(visibleDays);
+    renderPoRangesChart(visibleDays, palette);
+    renderHeldDownChart(visibleDays, palette);
+    renderEmesisChart(visibleDays, palette);
+    renderByDateSlotChart(visibleDays, activeSlots, palette);
+    renderBySlotDateChart(visibleDays, activeSlots, palette);
+    renderTable();
+  }
+
+  // --- Data fetching (CSV fetch + CORS-free JSONP fallback for file:// and strict environments) ---
+  async function fetchViaCSV() {
+    const url = `${CSV_BASE_URL}&_=${Date.now()}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`Google Sheets returned HTTP ${res.status}`);
+    }
+    const csvText = await res.text();
+    if (csvText.trim().startsWith('<!DOCTYPE') || csvText.trim().startsWith('<html')) {
+      throw new Error('Sheet is not publicly viewable. Set sharing to "Anyone with the link can view".');
+    }
+    return processCSV(csvText);
+  }
+
+  function fetchViaJSONP(timeoutMs = 12000) {
+    return new Promise((resolve, reject) => {
+      const cbName = `__poSheetCb_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+      const script = document.createElement('script');
+      let settled = false;
+
+      const cleanup = () => {
+        if (script.parentNode) script.parentNode.removeChild(script);
+        try {
+          delete window[cbName];
+        } catch (_) {
+          window[cbName] = undefined;
+        }
+      };
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error('Timed out waiting for Google Sheets response.'));
+      }, timeoutMs);
+
+      window[cbName] = (response) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        cleanup();
+        try {
+          if (!response || response.status !== 'ok' || !response.table) {
+            const msg = response?.errors?.[0]?.detailed_message || 'Google Sheets returned an error.';
+            throw new Error(msg);
+          }
+          resolve(processRows(gvizTableToRows(response.table)));
+        } catch (err) {
+          reject(err);
+        }
+      };
+
+      script.onerror = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        cleanup();
+        reject(new Error('Could not reach Google Sheets. Check your internet connection and sheet sharing settings.'));
+      };
+
+      script.async = true;
+      script.src = `${GVIZ_JSONP_BASE_URL}&tqx=${encodeURIComponent(`responseHandler:${cbName}`)}&_=${Date.now()}`;
+      document.head.appendChild(script);
+    });
+  }
+
+  async function fetchSheetData() {
+    // Opening index.html directly via file:// sends Origin: null, which Google Sheets blocks for fetch() CORS.
+    // JSONP works everywhere (file://, localhost, and GitHub Pages).
+    if (window.location.protocol === 'file:') {
+      return fetchViaJSONP();
+    }
+    try {
+      return await fetchViaCSV();
+    } catch (csvErr) {
+      console.warn('CSV fetch failed, falling back to Google Visualization JSONP:', csvErr);
+      return fetchViaJSONP();
+    }
+  }
+
+  async function loadData(isManualRefresh = false) {
+    const refreshBtn = document.getElementById('refresh-btn');
+    const liveDot = document.getElementById('live-dot');
+    const liveText = document.getElementById('live-text');
+    const errorBanner = document.getElementById('error-banner');
+    const dashboard = document.getElementById('dashboard');
+
+    refreshBtn.classList.add('is-spinning');
+    if (isManualRefresh) {
+      liveText.textContent = 'Refreshing…';
+    }
+
+    try {
+      const parsed = await fetchSheetData();
+      state.feeds = parsed.feeds;
+      state.daily = parsed.daily;
+      state.regression = parsed.regression;
+      state.lastFetchedAt = new Date();
+
+      errorBanner.classList.add('hidden');
+      dashboard.classList.remove('is-loading');
+
+      liveDot.className = 'live-dot is-live';
+      liveText.textContent = 'Live';
+
+      const latestFeed = state.feeds[state.feeds.length - 1];
+      const latestFeedText = latestFeed
+        ? `Latest feed: ${formatMonthDay(latestFeed.dateInfo)}${latestFeed.hasTimestampTime ? ` at ${formatTime(latestFeed.timestamp)}` : ''}`
+        : '';
+      document.getElementById('last-updated').textContent =
+        `${latestFeedText} • Synced ${formatTime(state.lastFetchedAt)} (${state.feeds.length} feeds)`;
+
+      renderAll();
+    } catch (err) {
+      console.error('Failed to load sheet:', err);
+      liveDot.className = 'live-dot is-error';
+      liveText.textContent = 'Offline';
+      document.getElementById('error-message').textContent = err.message || 'Unable to fetch spreadsheet.';
+      errorBanner.classList.remove('hidden');
+      dashboard.classList.remove('is-loading');
+    } finally {
+      refreshBtn.classList.remove('is-spinning');
+    }
+  }
+
+  // --- Controls & Events ---
+  function initControls() {
+    // Range toggle (7D / 14D / All)
+    document.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextRange = btn.dataset.range;
+        if (nextRange === state.range) return;
+        state.range = nextRange;
+        document.querySelectorAll('.seg-btn').forEach((b) => {
+          const active = b.dataset.range === nextRange;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+        renderAll();
+      });
+    });
+
+    // Refresh & retry buttons
+    document.getElementById('refresh-btn').addEventListener('click', () => loadData(true));
+    document.getElementById('retry-btn').addEventListener('click', () => loadData(true));
+
+    // Table sort toggle
+    document.getElementById('sort-table-btn').addEventListener('click', () => {
+      state.tableDesc = !state.tableDesc;
+      renderTable();
+    });
+
+    // Theme toggle (switches explicitly between light and dark, saved in localStorage)
+    document.getElementById('theme-btn').addEventListener('click', () => {
+      const next = isDarkMode() ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      localStorage.setItem('po-theme', next);
+      renderAll();
+    });
+
+    // React to OS theme change if user hasn't explicitly overridden
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const onSchemeChange = () => {
+        if (!document.documentElement.getAttribute('data-theme')) {
+          renderAll();
+        }
+      };
+      if (mq.addEventListener) mq.addEventListener('change', onSchemeChange);
+      else if (mq.addListener) mq.addListener(onSchemeChange);
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    initControls();
+    loadData(false);
+  });
+})();
