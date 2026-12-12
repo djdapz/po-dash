@@ -58,6 +58,7 @@ Context and invariants for coding agents working on this dashboard.
 - **Fortification & Net Calories (`parseFortification`, `computeFortificationGroups`):**
   - `None` / `Unfortified` / `0` / `20` → `20 kcal/oz`; numeric `15–35` (e.g., `24`, `24 kcal`) → `${kcal} kcal/oz`; blank → `Unrecorded` (`kcalPerOz = null`).
   - `digestedKcal = amountDigested * (kcalPerOz / 29.5735)`. Evaluated across **all feeds** (not clipped to 7D) to preserve sample size.
+  - **Day-Share Normalization:** To avoid confounding bottle-size/schedule changes (e.g. `7 × 108 mL/day` vs. `8 × 95 mL/day`), each feed is weighted by its share of its day's full volume (`amountBottle / dayFullMl`, using the latest completed day's `totalFed` for partial days), yielding `dayEquivalents` and normalized retention ratios (`pctDigested + pctEmesisStack + pctDiscarded === 1`), projected onto Siena's latest completed daily volume (`refDailyMl`) for apples-to-apples `kcal/day` and `% Offered` comparison.
 - **Rolling Clinical Metrics (`computeRollingStats`):**
   - 3d/7d `%PO` is volume-weighted across the last N days.
   - Full-day volume averages (3d avg digested mL/day, avg emesis mL/day) exclude the latest day when `latest.weight < 0.9` so partial morning days do not drag down daily averages.
@@ -75,7 +76,7 @@ Context and invariants for coding agents working on this dashboard.
   1. 4 KPI cards (2×2 on mobile/tablet, 4-across at `>= 980px`): `Latest Day %PO`, `Latest Day Digested`, `Latest Day % Held Down`, `Projected 100% PO`.
   2. Hero 1: `%PO Ranges by Day` (Best/Avg/Worst shaded band, dashed weighted trend + 4-day projection, 80% goal line).
   3. Hero 2 (`.card-highlight` teal accent): `Daily Volume Digested & % of Target` (4-segment bars stacked to full daily offered volume: `Digested (PO)` teal + `Digested (Tubed)` sky-teal + `Emesis` sickly olive-green + `Discarded` light grey, paired with `% of Target` line).
-  4. `Fortification Impact: Emesis vs. Digested Intake` (single Y-axis, tightly clumped stacked bars matching Chart 2's palette — `Digested` teal + `Emesis` olive-green + `Discarded` light grey = `Offered`, with `kcal` | `mL` header toggle, direct bar labels via `fortBarLabelsPlugin`, stat cards, and comparative takeaway banner).
+  4. `Fortification Impact: Emesis vs. Digested Intake` (single Y-axis, tightly clumped stacked bars matching Chart 2's palette — `Digested` teal + `Emesis` olive-green + `Discarded` light grey — day-share normalized with `kcal/day` | `% Offered` header toggle, direct bar labels via `fortBarLabelsPlugin`, normalized stat cards showing day-equivalents, and comparative takeaway banner).
   5. Combined `Emesis & % Held Down` dual-axis chart (do NOT split back into two redundant charts).
   6. `%PO by Date and Time Started`, `%PO by Time Started and Date` (with per-window `slotTrendPlugin` trend lines + slope pills), `Emesis by Feed Window` (with `episodes/feeds` labels), and `Bottle & Nipple Comparison` (nipple/bottle flow only — `Bottle mL` breakdown removed as unhelpful).
   7. Expandable `Daily Feeding Summary` table (tap row to inspect individual feeds, chips & notes) + bottom `Data Completeness` warnings.

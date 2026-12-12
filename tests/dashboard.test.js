@@ -462,21 +462,59 @@ describe('Charts, table & theme rendering invariants', () => {
     });
   });
 
-  it('renders Fortification Impact on a single Y-axis in both kcal and mL modes', () => {
+  it('normalizes Fortification Impact by day-share across different bottle sizes (7x108 mL vs 8x95 mL) in kcal/day and % Offered modes', () => {
     const { app, charts, getEl } = createAppSandbox();
-    const parsed = app.processCSV(sampleCSV());
+    const rows = [];
+    // Day 1: 7 feeds x 108 mL = 756 mL (24 kcal/oz), 10% emesis on every feed
+    const slots7 = ['1 (12 AM)', '2 (4 AM)', '3 (8 AM)', '4 (11 AM)', '5 (2 PM)', '6 (5 PM)', '7 (8 PM)'];
+    slots7.forEach((slot, i) => {
+      rows.push([`12/10/2026 ${i * 3}:15:00`, 108, 20, slot, '12/10/2026', 10.8, '', 'Wide', 'T', '', 'Tubed', '24. Cal']);
+    });
+    // Day 2: 8 feeds x 95 mL = 760 mL (20 kcal/oz), 10% emesis on every feed
+    const slots8 = ['1 (2 AM)', '2 (5 AM)', '3 (8 AM)', '4 (11 AM)', '5 (2 PM)', '6 (5 PM)', '7 (8 PM)', '8 (11 PM)'];
+    slots8.forEach((slot, i) => {
+      rows.push([`12/11/2026 ${i * 3}:15:00`, 95, 10, slot, '12/11/2026', 9.5, '', '', '', '', 'Tubed', 'None']);
+    });
+
+    const parsed = app.processCSV(makeCSV(rows));
     app.state.feeds = parsed.feeds;
     app.state.daily = parsed.daily;
     app.state.regression = parsed.regression;
 
-    for (const unit of ['kcal', 'ml']) {
-      app.state.fortUnit = unit;
-      app.renderFortificationAnalysis(app.state.feeds, app.getPalette());
-      const ch = charts['chart-fortification'];
-      assert.deepEqual(Object.keys(ch.options.scales), ['x', 'y']);
-      assert.equal(ch.data.datasets.length, 3);
-      assert.ok(getEl('fortification-summary').innerHTML.includes('fort-verdict'));
-    }
+    const groups = app.computeFortificationGroups(parsed.feeds, parsed.daily);
+    const unfort = groups.find((g) => g.isUnfortified);
+    const fort24 = groups.find((g) => g.kcalPerOz === 24);
+    assert.ok(Math.abs(unfort.dayEquivalents - 1.0) < 1e-9);
+    assert.ok(Math.abs(fort24.dayEquivalents - 1.0) < 1e-9);
+    assert.equal(unfort.refDailyMl, 760);
+    assert.equal(fort24.refDailyMl, 760);
+    // Equal 10% emesis rate -> equal 90% digested regardless of 108 mL vs 95 mL bottles
+    assert.ok(Math.abs(unfort.pctDigested - 0.9) < 1e-9);
+    assert.ok(Math.abs(fort24.pctDigested - 0.9) < 1e-9);
+    // Offered kcal ratio is strictly 24/20 = 1.20 (zero bottle-size bias)
+    assert.ok(Math.abs(fort24.normDailyOfferedKcal / unfort.normDailyOfferedKcal - 1.2) < 1e-9);
+
+    // kcal/day mode: single Y-axis, bars sum strictly to rounded normDailyOfferedKcal
+    app.state.fortUnit = 'kcal';
+    app.renderFortificationAnalysis(app.state.feeds, app.getPalette(), app.state.daily);
+    let ch = charts['chart-fortification'];
+    assert.deepEqual(Object.keys(ch.options.scales), ['x', 'y']);
+    assert.equal(ch.data.datasets.length, 3);
+    groups.forEach((g, i) => {
+      const sum = ch.data.datasets.reduce((acc, ds) => acc + ds.data[i], 0);
+      assert.equal(sum, Math.round(g.normDailyOfferedKcal));
+    });
+    assert.ok(getEl('fortification-summary').innerHTML.includes('fort-verdict'));
+
+    // % Offered mode: single Y-axis, every bar sums strictly to 100.0%
+    app.state.fortUnit = 'pct';
+    app.renderFortificationAnalysis(app.state.feeds, app.getPalette(), app.state.daily);
+    ch = charts['chart-fortification'];
+    assert.deepEqual(Object.keys(ch.options.scales), ['x', 'y']);
+    groups.forEach((_, i) => {
+      const sum = ch.data.datasets.reduce((acc, ds) => acc + ds.data[i], 0);
+      assert.ok(Math.abs(sum - 100) < 1e-6, `Expected 100% stack, got ${sum}`);
+    });
   });
 
   it('expands Daily Summary rows with discarded, fortification, and note markup', () => {

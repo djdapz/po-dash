@@ -33,7 +33,7 @@
     daily: [],
     regression: null,
     range: '7', // '7' | '14' | 'all'
-    fortUnit: 'kcal', // 'kcal' | 'ml'
+    fortUnit: 'kcal', // 'kcal' | 'pct'
     expandedDays: new Set(),
     tableDesc: true,
     charts: {},
@@ -1484,8 +1484,21 @@
     });
   }
 
-  // --- Chart 3: Fortification Impact (Single-Axis Stacked Bar Comparison) ---
-  function computeFortificationGroups(allFeeds) {
+  // --- Chart 3: Fortification Impact (Normalized Daily Intake Comparison) ---
+  function computeFortificationGroups(allFeeds, daily = state.daily) {
+    const fullDays = (daily || []).filter((d) => d.weight >= 0.9);
+    const refDailyMl = fullDays.length
+      ? fullDays[fullDays.length - 1].totalFed
+      : daily && daily.length
+        ? daily[daily.length - 1].totalFed
+        : 0;
+
+    const dayFullMlMap = new Map();
+    for (const d of daily || []) {
+      const fullMl = d.weight >= 0.9 || !fullDays.length ? d.totalFed : refDailyMl;
+      dayFullMlMap.set(d.dateKey, fullMl);
+    }
+
     const map = new Map();
     for (const f of allFeeds) {
       const info = f.fortInfo;
@@ -1501,74 +1514,118 @@
     return Array.from(map.values())
       .map((g) => {
         const count = g.feeds.length;
-        const sumBottle = g.feeds.reduce((s, f) => s + f.amountBottle, 0);
-        const sumPO = g.feeds.reduce((s, f) => s + f.amountPO, 0);
-        const sumEmesis = g.feeds.reduce((s, f) => s + f.emesis, 0);
-        const sumDiscarded = g.feeds.reduce((s, f) => s + f.amountDiscarded, 0);
-        const sumEntered = g.feeds.reduce((s, f) => s + f.amountEntered, 0);
-        const sumDigested = g.feeds.reduce((s, f) => s + f.amountDigested, 0);
         const episodes = g.feeds.filter((f) => f.emesis > 0).length;
-
-        const avgOffered = sumBottle / count;
-        const avgEmesis = sumEmesis / count;
-        const avgDigested = sumDigested / count;
-        const avgDiscarded = sumDiscarded / count;
-        const avgEmesisStack = Math.max(0, avgOffered - avgDigested - avgDiscarded);
-        const avgPctPO = sumBottle > 0 ? sumPO / sumBottle : null;
-        const pctHeldDown = sumEntered > 0 ? Math.max(0, sumEntered - sumEmesis) / sumEntered : null;
         const episodeRate = episodes / count;
 
+        let dayEquivalents = 0;
+        let sumDigestedShare = 0;
+        let sumEmesisStackShare = 0;
+        let sumEmesisRawShare = 0;
+        let sumDiscardedShare = 0;
+        let sumEnteredShare = 0;
+        let sumHeldShare = 0;
+        let sumPOShare = 0;
+        let sumBottle = 0;
+
+        for (const f of g.feeds) {
+          const dayFullMl = dayFullMlMap.get(f.dateKey) || refDailyMl || f.amountBottle;
+          const emesisStack = Math.max(0, f.amountBottle - f.amountDiscarded - f.amountDigested);
+          const invDay = dayFullMl > 0 ? 1 / dayFullMl : 0;
+
+          sumBottle += f.amountBottle;
+          dayEquivalents += f.amountBottle * invDay;
+          sumDigestedShare += f.amountDigested * invDay;
+          sumEmesisStackShare += emesisStack * invDay;
+          sumEmesisRawShare += f.emesis * invDay;
+          sumDiscardedShare += f.amountDiscarded * invDay;
+          sumEnteredShare += f.amountEntered * invDay;
+          sumHeldShare += Math.max(0, f.amountEntered - f.emesis) * invDay;
+          sumPOShare += f.amountPO * invDay;
+        }
+
+        const avgOffered = sumBottle / count;
+        const pctDigested = dayEquivalents > 0 ? sumDigestedShare / dayEquivalents : 0;
+        const pctEmesisStack = dayEquivalents > 0 ? sumEmesisStackShare / dayEquivalents : 0;
+        const pctEmesisRaw = dayEquivalents > 0 ? sumEmesisRawShare / dayEquivalents : 0;
+        const pctDiscarded = dayEquivalents > 0 ? sumDiscardedShare / dayEquivalents : 0;
+        const pctHeldDown = sumEnteredShare > 0 ? sumHeldShare / sumEnteredShare : null;
+        const avgPctPO = dayEquivalents > 0 ? sumPOShare / dayEquivalents : null;
+
+        const normDailyMl = refDailyMl > 0 ? refDailyMl : avgOffered;
+        const normDailyDigestedMl = pctDigested * normDailyMl;
+        const normDailyEmesisMl = pctEmesisRaw * normDailyMl;
+        const normDailyEmesisStackMl = pctEmesisStack * normDailyMl;
+        const normDailyDiscardedMl = pctDiscarded * normDailyMl;
+
         const kcalFactor = g.kcalPerOz !== null ? g.kcalPerOz / ML_PER_OZ : null;
-        const avgKcal = kcalFactor !== null ? avgDigested * kcalFactor : null;
-        const avgOfferedKcal = kcalFactor !== null ? avgOffered * kcalFactor : null;
-        const avgEmesisKcal = kcalFactor !== null ? avgEmesis * kcalFactor : null;
-        const avgEmesisStackKcal = kcalFactor !== null ? avgEmesisStack * kcalFactor : null;
-        const avgDiscardedKcal = kcalFactor !== null ? avgDiscarded * kcalFactor : null;
+        const normDailyOfferedKcal = kcalFactor !== null ? normDailyMl * kcalFactor : null;
+        const normDailyDigestedKcal = kcalFactor !== null ? pctDigested * normDailyOfferedKcal : null;
+        const normDailyEmesisKcal = kcalFactor !== null ? pctEmesisRaw * normDailyOfferedKcal : null;
+        const normDailyEmesisStackKcal = kcalFactor !== null ? pctEmesisStack * normDailyOfferedKcal : null;
+        const normDailyDiscardedKcal = kcalFactor !== null ? pctDiscarded * normDailyOfferedKcal : null;
 
         return {
           ...g,
           count,
           episodes,
           episodeRate,
+          dayEquivalents,
+          refDailyMl: normDailyMl,
           avgOffered,
-          avgEmesis,
-          avgEmesisStack,
-          avgDigested,
-          avgDiscarded,
-          avgPctPO,
+          pctDigested,
+          pctEmesisStack,
+          pctEmesisRaw,
+          pctDiscarded,
           pctHeldDown,
-          avgKcal,
-          avgOfferedKcal,
-          avgEmesisKcal,
-          avgEmesisStackKcal,
-          avgDiscardedKcal,
+          avgPctPO,
+          normDailyDigestedMl,
+          normDailyEmesisMl,
+          normDailyEmesisStackMl,
+          normDailyDiscardedMl,
+          normDailyOfferedKcal,
+          normDailyDigestedKcal,
+          normDailyEmesisKcal,
+          normDailyEmesisStackKcal,
+          normDailyDiscardedKcal,
         };
       })
       .sort((a, b) => a.sortOrder - b.sortOrder || b.count - a.count);
   }
 
-  function renderFortificationAnalysis(allFeeds, palette) {
+  function renderFortificationAnalysis(allFeeds, palette, daily = state.daily) {
     destroyChart('fortification');
     const ctx = document.getElementById('chart-fortification');
     const summaryEl = document.getElementById('fortification-summary');
     const subEl = document.getElementById('fort-sub');
 
-    const groups = computeFortificationGroups(allFeeds);
-    const kcalGroups = groups.filter((g) => g.avgKcal !== null);
+    const groups = computeFortificationGroups(allFeeds, daily);
+    const kcalGroups = groups.filter((g) => g.normDailyDigestedKcal !== null);
     const useKcal = state.fortUnit === 'kcal' && kcalGroups.length > 0;
     const plotted = useKcal ? kcalGroups : groups;
-    const unit = useKcal ? 'kcal' : 'mL';
+    const refMl = groups.length ? Math.round(groups[0].refDailyMl) : 0;
 
     if (subEl) {
       subEl.textContent = useKcal
-        ? `Avg kcal per feed across all ${allFeeds.length} feeds — stacked to offered calories`
-        : `Avg mL per feed across all ${allFeeds.length} feeds — stacked to offered volume`;
+        ? `Normalized to ${refMl} mL/day (weighted by each feed's share of its day) — removes bottle-size differences`
+        : `Share of offered milk weighted by each feed's share of its day (equal 100% scale)`;
     }
 
-    const digVals = plotted.map((g) => +(useKcal ? g.avgKcal : g.avgDigested).toFixed(1));
-    const emVals = plotted.map((g) => +(useKcal ? g.avgEmesisStackKcal : g.avgEmesisStack).toFixed(1));
-    const discVals = plotted.map((g) => +(useKcal ? g.avgDiscardedKcal : g.avgDiscarded).toFixed(1));
-    const offeredVals = plotted.map((g) => +(useKcal ? g.avgOfferedKcal : g.avgOffered).toFixed(1));
+    let digVals;
+    let emVals;
+    let discVals;
+    let offeredVals;
+
+    if (useKcal) {
+      offeredVals = plotted.map((g) => Math.round(g.normDailyOfferedKcal));
+      digVals = plotted.map((g) => Math.round(g.normDailyDigestedKcal));
+      discVals = plotted.map((g) => Math.round(g.normDailyDiscardedKcal));
+      emVals = plotted.map((g, i) => Math.max(0, offeredVals[i] - digVals[i] - discVals[i]));
+    } else {
+      offeredVals = plotted.map(() => 100);
+      digVals = plotted.map((g) => +(g.pctDigested * 100).toFixed(1));
+      discVals = plotted.map((g) => +(g.pctDiscarded * 100).toFixed(1));
+      emVals = plotted.map((g, i) => +Math.max(0, 100 - digVals[i] - discVals[i]).toFixed(1));
+    }
 
     const stackArrays = [digVals, emVals, discVals];
     const stackTopRadius = (context) => {
@@ -1578,22 +1635,31 @@
       return isTop ? { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 } : 0;
     };
 
-    const maxOffered = Math.max(...offeredVals, useKcal ? 60 : 80);
-    const yMax = Math.ceil((maxOffered * 1.2) / 10) * 10;
+    const yMax = useKcal ? Math.ceil((Math.max(...offeredVals, 400) * 1.18) / 50) * 50 : 112;
 
-    const barLabels = plotted.map((g, i) => ({
-      digLabel: `${digVals[i].toFixed(1)} ${unit}`,
-      subLabel: g.pctHeldDown !== null ? `${Math.round(g.pctHeldDown * 100)}% held` : '',
-      topLabel: `${offeredVals[i].toFixed(0)} ${unit} offered`,
-    }));
+    const barLabels = plotted.map((g, i) =>
+      useKcal
+        ? {
+            digLabel: `${digVals[i]} kcal/d`,
+            subLabel: `${(g.pctDigested * 100).toFixed(1)}% kept`,
+            topLabel: `${offeredVals[i]} kcal offered`,
+          }
+        : {
+            digLabel: `${digVals[i].toFixed(1)}%`,
+            subLabel: `${Math.round(g.normDailyDigestedMl)} mL/d`,
+            topLabel: `${(g.pctEmesisRaw * 100).toFixed(1)}% emesis`,
+          }
+    );
+
+    const fmtDays = (d) => `${d >= 10 ? d.toFixed(0) : d.toFixed(1)}d`;
 
     state.charts.fortification = new Chart(ctx, {
       type: 'bar',
       data: {
-        labels: plotted.map((g) => [g.label, `${g.count} feed${g.count === 1 ? '' : 's'}`]),
+        labels: plotted.map((g) => [g.label, `${g.count} feeds (~${fmtDays(g.dayEquivalents)})`]),
         datasets: [
           {
-            label: `Digested (${unit})`,
+            label: useKcal ? 'Digested (kcal/day)' : 'Digested (%)',
             _stackPos: 0,
             data: digVals,
             stack: 'fort',
@@ -1606,7 +1672,7 @@
             maxBarThickness: 84,
           },
           {
-            label: `Emesis (${unit})`,
+            label: useKcal ? 'Emesis (kcal/day)' : 'Emesis (%)',
             _stackPos: 1,
             data: emVals,
             stack: 'fort',
@@ -1619,7 +1685,7 @@
             maxBarThickness: 84,
           },
           {
-            label: `Discarded (${unit})`,
+            label: useKcal ? 'Discarded (kcal/day)' : 'Discarded (%)',
             _stackPos: 2,
             data: discVals,
             stack: 'fort',
@@ -1660,41 +1726,40 @@
               title(items) {
                 if (!items.length) return '';
                 const g = plotted[items[0].dataIndex];
-                return `${g.label} (${g.count} feed${g.count === 1 ? '' : 's'})`;
+                return `${g.label} (${g.count} feeds • ~${fmtDays(g.dayEquivalents)})`;
               },
               label(context) {
                 const g = plotted[context.dataIndex];
                 const pos = context.dataset._stackPos;
                 if (pos === 0) {
                   if (useKcal) {
-                    return ` Digested: ${g.avgKcal.toFixed(1)} kcal (${g.avgDigested.toFixed(1)} mL • ~${Math.round(g.avgKcal * 7)} kcal/7 feeds)`;
+                    return ` Digested: ${Math.round(g.normDailyDigestedKcal)} kcal/day (${(g.pctDigested * 100).toFixed(1)}% • ${Math.round(g.normDailyDigestedMl)} mL/day)`;
                   }
-                  const kcalTxt = g.avgKcal !== null ? ` • ${g.avgKcal.toFixed(1)} kcal` : '';
-                  return ` Digested: ${g.avgDigested.toFixed(1)} mL/feed${kcalTxt}`;
+                  const kcalTxt =
+                    g.normDailyDigestedKcal !== null ? ` • ${Math.round(g.normDailyDigestedKcal)} kcal/day` : '';
+                  return ` Digested: ${(g.pctDigested * 100).toFixed(1)}% (${Math.round(g.normDailyDigestedMl)} mL/day${kcalTxt})`;
                 }
                 if (pos === 1) {
-                  if (g.avgEmesis < 0.05) return ` Emesis: 0.0 ${unit} (0/${g.count} feeds)`;
+                  if (g.pctEmesisRaw < 0.0005) return ` Emesis: 0% (0/${g.count} feeds)`;
                   if (useKcal) {
-                    return ` Emesis: ${g.avgEmesisKcal.toFixed(1)} kcal (${g.avgEmesis.toFixed(1)} mL • ${g.episodes}/${g.count} feeds)`;
+                    return ` Emesis: ${Math.round(g.normDailyEmesisKcal)} kcal/day (${(g.pctEmesisRaw * 100).toFixed(1)}% • ${Math.round(g.normDailyEmesisMl)} mL/day • ${g.episodes}/${g.count})`;
                   }
-                  return ` Emesis: ${g.avgEmesis.toFixed(1)} mL (${g.episodes}/${g.count} feeds)`;
+                  return ` Emesis: ${(g.pctEmesisRaw * 100).toFixed(1)}% (${Math.round(g.normDailyEmesisMl)} mL/day • ${g.episodes}/${g.count} feeds)`;
                 }
                 if (pos === 2) {
-                  if (g.avgDiscarded < 0.05) return null;
+                  if (g.pctDiscarded < 0.0005) return null;
                   if (useKcal) {
-                    return ` Discarded: ${g.avgDiscardedKcal.toFixed(1)} kcal (${g.avgDiscarded.toFixed(1)} mL)`;
+                    return ` Discarded: ${Math.round(g.normDailyDiscardedKcal)} kcal/day (${(g.pctDiscarded * 100).toFixed(1)}% • ${Math.round(g.normDailyDiscardedMl)} mL/day)`;
                   }
-                  return ` Discarded: ${g.avgDiscarded.toFixed(1)} mL`;
+                  return ` Discarded: ${(g.pctDiscarded * 100).toFixed(1)}% (${Math.round(g.normDailyDiscardedMl)} mL/day)`;
                 }
                 return null;
               },
               footer(items) {
                 if (!items.length) return '';
                 const g = plotted[items[0].dataIndex];
-                const offeredStr = useKcal
-                  ? `${g.avgOfferedKcal.toFixed(1)} kcal (${g.avgOffered.toFixed(0)} mL)`
-                  : `${g.avgOffered.toFixed(1)} mL`;
-                return `Offered: ${offeredStr} • Avg %PO: ${formatPct(g.avgPctPO)} • Held: ${formatPct(g.pctHeldDown)}`;
+                const base = `Normalized to ${Math.round(g.refDailyMl)} mL/day (avg bottle ${Math.round(g.avgOffered)} mL)`;
+                return `${base} • Held: ${formatPct(g.pctHeldDown)}`;
               },
             },
           },
@@ -1717,24 +1782,25 @@
             ticks: {
               color: palette.muted,
               font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
-              callback: (v) => `${v} ${unit}`,
+              callback: (v) => (useKcal ? `${v} kcal` : v <= 100 ? `${v}%` : ''),
             },
           },
         },
       },
     });
 
-    // Render companion summary cards & comparative takeaway below chart
+    // Render normalized companion summary cards & comparative takeaway below chart
     const cardsHtml = groups
       .map((g) => {
         const cls = g.isUnfortified ? 'is-unfort' : !g.isRecorded ? 'is-unrecorded' : '';
-        const emesisCls = g.avgEmesis <= 5 ? 'good' : g.avgEmesis >= 10 ? 'warn' : '';
+        const emesisPct = g.pctEmesisRaw * 100;
+        const emesisCls = emesisPct <= 4 ? 'good' : emesisPct >= 8 ? 'warn' : '';
         const kcalBlock =
-          g.avgKcal !== null
+          g.normDailyDigestedKcal !== null
             ? `<div class="fort-stat">
-                 <span class="fort-stat-label">Net kcal / feed</span>
-                 <span class="fort-stat-val kcal">${g.avgKcal.toFixed(1)}</span>
-                 <span class="fort-stat-sub">~${Math.round(g.avgKcal * 7)} / 7 feeds</span>
+                 <span class="fort-stat-label">Net kcal / day</span>
+                 <span class="fort-stat-val kcal">${Math.round(g.normDailyDigestedKcal)}</span>
+                 <span class="fort-stat-sub">of ${Math.round(g.normDailyOfferedKcal)} offered</span>
                </div>`
             : `<div class="fort-stat">
                  <span class="fort-stat-label">Avg %PO</span>
@@ -1746,18 +1812,18 @@
           <div class="fort-card ${cls}">
             <div class="fort-card-head">
               <span class="fort-title">${escapeHtml(g.label)}</span>
-              <span class="fort-n">${g.count} feed${g.count === 1 ? '' : 's'}</span>
+              <span class="fort-n">${g.count} feeds (~${fmtDays(g.dayEquivalents)})</span>
             </div>
             <div class="fort-stats">
               <div class="fort-stat">
-                <span class="fort-stat-label">Avg Digested</span>
-                <span class="fort-stat-val">${g.avgDigested.toFixed(1)} mL</span>
-                <span class="fort-stat-sub">${formatPct(g.avgPctPO)} PO</span>
+                <span class="fort-stat-label">Kept / Digested</span>
+                <span class="fort-stat-val">${(g.pctDigested * 100).toFixed(1)}%</span>
+                <span class="fort-stat-sub">${Math.round(g.normDailyDigestedMl)} / ${Math.round(g.refDailyMl)} mL</span>
               </div>
               <div class="fort-stat">
-                <span class="fort-stat-label">Avg Emesis</span>
-                <span class="fort-stat-val ${emesisCls}">${g.avgEmesis.toFixed(1)} mL</span>
-                <span class="fort-stat-sub">${g.episodes}/${g.count} (${Math.round(g.episodeRate * 100)}%)</span>
+                <span class="fort-stat-label">Emesis Loss</span>
+                <span class="fort-stat-val ${emesisCls}">${emesisPct.toFixed(1)}%</span>
+                <span class="fort-stat-sub">${Math.round(g.normDailyEmesisMl)} mL/d (${g.episodes}/${g.count})</span>
               </div>
               ${kcalBlock}
             </div>
@@ -1766,7 +1832,7 @@
       })
       .join('');
 
-    // Build comparative takeaway if both unfortified and fortified (with kcal) are present
+    // Build comparative takeaway on equal-day normalized basis
     const unfort = groups.find((g) => g.isUnfortified);
     const fortified = groups
       .filter((g) => g.isRecorded && !g.isUnfortified && g.kcalPerOz !== null)
@@ -1774,26 +1840,30 @@
 
     let verdictHtml = '';
     if (unfort && fortified) {
-      const emesisDiff = fortified.avgEmesis - unfort.avgEmesis;
-      const kcalDiff = unfort.avgKcal - fortified.avgKcal;
+      const emesisPctDiff = (fortified.pctEmesisRaw - unfort.pctEmesisRaw) * 100;
+      const emesisMlDiff = Math.round(fortified.normDailyEmesisMl - unfort.normDailyEmesisMl);
+      const kcalDiff = Math.round(unfort.normDailyDigestedKcal - fortified.normDailyDigestedKcal);
+
       const emesisPhrase =
-        Math.abs(emesisDiff) < 0.5
-          ? 'similar emesis'
-          : emesisDiff > 0
-            ? `${emesisDiff.toFixed(1)} mL/feed less emesis`
-            : `${Math.abs(emesisDiff).toFixed(1)} mL/feed more emesis`;
+        Math.abs(emesisPctDiff) < 0.3
+          ? 'similar emesis rate'
+          : emesisPctDiff > 0
+            ? `${emesisPctDiff.toFixed(1)}% less emesis (−${emesisMlDiff} mL/day)`
+            : `${Math.abs(emesisPctDiff).toFixed(1)}% more emesis (+${Math.abs(emesisMlDiff)} mL/day)`;
+
       const kcalPhrase =
-        Math.abs(kcalDiff) < 0.5
-          ? 'roughly the same net calories'
+        Math.abs(kcalDiff) < 5
+          ? `roughly the same net daily calories (${Math.round(unfort.normDailyDigestedKcal)} vs. ${Math.round(fortified.normDailyDigestedKcal)} kcal/day)`
           : kcalDiff > 0
-            ? `+${kcalDiff.toFixed(1)} kcal/feed (+${Math.round(kcalDiff * 7)} kcal/7 feeds) net`
-            : `${kcalDiff.toFixed(1)} kcal/feed (${Math.round(kcalDiff * 7)} kcal/7 feeds) net`;
-      const lowN = Math.min(unfort.count, fortified.count) < 5;
+            ? `+${kcalDiff} kcal/day net (${Math.round(unfort.normDailyDigestedKcal)} vs. ${Math.round(fortified.normDailyDigestedKcal)} kcal/day)`
+            : `${kcalDiff} kcal/day net (${Math.round(unfort.normDailyDigestedKcal)} vs. ${Math.round(fortified.normDailyDigestedKcal)} kcal/day)`;
+
+      const lowN = Math.min(unfort.dayEquivalents, fortified.dayEquivalents) < 2;
       const sampleNote = lowN
-        ? ` <em>(Early signal — ${unfort.count} unfortified vs. ${fortified.count} ${escapeHtml(fortified.shortLabel)} feeds so far.)</em>`
+        ? ` <em>(Early signal — ~${fmtDays(unfort.dayEquivalents)} unfortified vs. ~${fmtDays(fortified.dayEquivalents)} ${escapeHtml(fortified.shortLabel)} so far.)</em>`
         : '';
 
-      verdictHtml = `<div class="fort-verdict"><strong>Unfortified vs. ${escapeHtml(fortified.shortLabel)}:</strong> ${emesisPhrase} and ${kcalPhrase}.${sampleNote}</div>`;
+      verdictHtml = `<div class="fort-verdict"><strong>Unfortified vs. ${escapeHtml(fortified.shortLabel)} (at ${refMl} mL/day):</strong> ${emesisPhrase} and ${kcalPhrase}.${sampleNote}</div>`;
     }
 
     const unrecorded = groups.find((g) => !g.isRecorded);
