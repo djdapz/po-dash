@@ -13,15 +13,20 @@ const APP_JS = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
 const LIVE_CSV_URL =
   'https://docs.google.com/spreadsheets/d/1GkyOyF334sP27ZbtpILwU3AFTpuj61q2iMQ41uSXr1g/gviz/tq?tqx=out:csv&gid=873090269';
 
+const HTML_IDS = new Set([...INDEX_HTML.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+
 /**
  * Loads the real app.js inside a lightweight browser-like VM sandbox without modifying app.js.
+ * Mirrors real browser DOM behavior by returning null for any ID not present in index.html.
  */
-function createAppSandbox({ dark = false } = {}) {
+function createAppSandbox({ dark = false, omitIds = [] } = {}) {
+  const omitted = new Set(omitIds);
   const elements = new Map();
   const createdCharts = {};
   let themeAttr = dark ? 'dark' : 'light';
 
   function makeEl(id) {
+    if (!HTML_IDS.has(id) || omitted.has(id)) return null;
     if (!elements.has(id)) {
       const classes = new Set();
       elements.set(id, {
@@ -115,7 +120,7 @@ function createAppSandbox({ dark = false } = {}) {
 
   // Expose internals cleanly inside the VM only
   const hook =
-    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeFortificationGroups, computeBreakdownGroups, computeMissingDataWarnings, parseAdditionsAndNote, renderAll, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette };';
+    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeFortificationGroups, computeBreakdownGroups, computeMissingDataWarnings, parseAdditionsAndNote, renderAll, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
   const instrumented = APP_JS.replace(
     "document.addEventListener('DOMContentLoaded'",
     `${hook} document.addEventListener('DOMContentLoaded'`
@@ -168,6 +173,14 @@ describe('HTML & DOM contract', () => {
       seen.add(id);
     }
     assert.deepEqual(dupes, [], `Duplicate IDs in index.html: ${dupes.join(', ')}`);
+  });
+
+  it('index.html cache-busts styles.css and app.js with matching ?v= query strings', () => {
+    const cssMatch = INDEX_HTML.match(/href="styles\.css\?v=([^"]+)"/);
+    const jsMatch = INDEX_HTML.match(/src="app\.js\?v=([^"]+)"/);
+    assert.ok(cssMatch, 'Expected cache-busting ?v= query param on styles.css');
+    assert.ok(jsMatch, 'Expected cache-busting ?v= query param on app.js');
+    assert.equal(cssMatch[1], jsMatch[1], 'Expected styles.css and app.js ?v= versions to match');
   });
 });
 
@@ -480,6 +493,20 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(html.includes('10 mL disc.'));
     assert.ok(html.includes('Unfortified (20 kcal)'));
     assert.ok(html.includes('Longer clinical note here.'));
+  });
+
+  it('initializes controls cleanly and degrades gracefully if optional badges/subtitles are absent from cached HTML', () => {
+    const { app, charts } = createAppSandbox({
+      omitIds: ['tag-nipple', 'fort-sub', 'breakdown-footnote'],
+    });
+    app.initControls();
+    const parsed = app.processCSV(sampleCSV());
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.regression = parsed.regression;
+    app.renderAll();
+    assert.ok(charts['chart-digested']);
+    assert.ok(charts['chart-fortification']);
   });
 });
 

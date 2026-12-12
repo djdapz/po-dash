@@ -1559,9 +1559,11 @@
     const plotted = useKcal ? kcalGroups : groups;
     const unit = useKcal ? 'kcal' : 'mL';
 
-    subEl.textContent = useKcal
-      ? `Avg kcal per feed across all ${allFeeds.length} feeds — stacked to offered calories`
-      : `Avg mL per feed across all ${allFeeds.length} feeds — stacked to offered volume`;
+    if (subEl) {
+      subEl.textContent = useKcal
+        ? `Avg kcal per feed across all ${allFeeds.length} feeds — stacked to offered calories`
+        : `Avg mL per feed across all ${allFeeds.length} feeds — stacked to offered volume`;
+    }
 
     const digVals = plotted.map((g) => +(useKcal ? g.avgKcal : g.avgDigested).toFixed(1));
     const emVals = plotted.map((g) => +(useKcal ? g.avgEmesisStackKcal : g.avgEmesisStack).toFixed(1));
@@ -2361,7 +2363,7 @@
 
     if (!items.length) {
       listEl.innerHTML = '<div class="breakdown-empty">No bottle/nipple types recorded in this date range.</div>';
-      footEl.textContent = '';
+      if (footEl) footEl.textContent = '';
       return;
     }
 
@@ -2390,10 +2392,12 @@
       })
       .join('');
 
-    if (unrecordedCount > 0) {
-      footEl.textContent = `${unrecordedCount} of ${totalFeeds} feeds in this range did not have nipple recorded.`;
-    } else {
-      footEl.textContent = `Based on ${totalFeeds} feeds in selected range.`;
+    if (footEl) {
+      if (unrecordedCount > 0) {
+        footEl.textContent = `${unrecordedCount} of ${totalFeeds} feeds in this range did not have nipple recorded.`;
+      } else {
+        footEl.textContent = `Based on ${totalFeeds} feeds in selected range.`;
+      }
     }
   }
 
@@ -2685,11 +2689,10 @@
         : visibleDays.length < Number(state.range)
           ? `All ${visibleDays.length} days`
           : `Last ${state.range} days`;
-    document.getElementById('tag-digested').textContent = label;
-    document.getElementById('tag-date-slot').textContent = label;
-    document.getElementById('tag-slot-date').textContent = label;
-    document.getElementById('tag-emesis-slot').textContent = label;
-    document.getElementById('tag-nipple').textContent = label;
+    for (const id of ['tag-digested', 'tag-date-slot', 'tag-slot-date', 'tag-emesis-slot', 'tag-nipple']) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = label;
+    }
   }
 
   function renderAll() {
