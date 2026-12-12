@@ -8,7 +8,7 @@ Context and invariants for coding agents working on this dashboard.
 - **Stack:** Zero-build, zero-bundler static site — `index.html`, `styles.css`, `app.js` + Chart.js 4.4.7 via CDN (`chart.umd.min.js`) + Google Fonts (`Inter`).
 - **Deployment:** GitHub Pages from `main` branch (`https://github.com/djdapz/po-dash` → `https://djdapz.github.io/po-dash/`).
 - **Local Preview:** Open `index.html` directly via `file://` (works via JSONP fallback) or run `python3 -m http.server 8080`.
-- **Syntax/Logic Verification:** `node --check app.js` (plus `vm` script against live CSV when verifying formulas).
+- **Tests & Verification:** Run `npm test` (zero-dependency Node `node:test` suite in `tests/dashboard.test.js` + `node --check app.js`) after edits, and `npm run test:live` to also run the live Google Sheet smoke test. Avoid ad-hoc one-off `node -e` scripts; add regressions to `tests/dashboard.test.js`.
 
 ### Code Map (`app.js`)
 - **Config, State & Theme (lines 1–94):** Sheet IDs, `CANONICAL_SLOTS`, `state`, `getPalette()` (light/dark tokens).
@@ -89,10 +89,10 @@ Context and invariants for coding agents working on this dashboard.
 
 ## 5. Recent Changes, Open Items & Gotchas
 
-- **Recently Shipped:** Renamed `Amount Not Finished` support, chronological carry-forward for change columns, 4th KPI card (`Latest Day Digested`), 2nd highlighted `Daily Volume Digested & % of Target` chart (stacked up to full daily offered target with `Digested (PO)` + `Digested (Tubed)` + olive-green `Emesis` + light-grey `Discarded`), single-axis clumped stacked `Fortification Impact` chart (`kcal` | `mL` toggle + direct bar labels + calorie summary strip), simplified `Bottle & Nipple Comparison` card (removed `Bottle mL` toggle), and 8-column Daily Summary table (`Target | Tubed | Disc. | % PO | Emesis | Digested | % Target`).
+- **Recently Shipped:** Renamed `Amount Not Finished` support, chronological carry-forward for change columns, 4th KPI card (`Latest Day Digested`), 2nd highlighted `Daily Volume Digested & % of Target` chart (stacked up to full daily offered target with `Digested (PO)` + `Digested (Tubed)` + olive-green `Emesis` + light-grey `Discarded`), single-axis clumped stacked `Fortification Impact` chart (`kcal` | `mL` toggle + direct bar labels + calorie summary strip), simplified `Bottle & Nipple Comparison` card (removed `Bottle mL` toggle), 8-column Daily Summary table (`Target | Tubed | Disc. | % PO | Emesis | Digested | % Target`), and zero-dependency `node:test` suite (`package.json`, `tests/dashboard.test.js`, `.claude/settings.json`).
 - **Open / Pending Feedback:**
   - Confirm whether user wants `Amount Not Finished` to remain an Event (blank = `0`) as implemented, vs. `Amount in Bottle` carrying forward when blank.
-- **Subtle Invariants:** Every `getElementById()` in `app.js` must match `index.html` (currently 48 IDs); `renderAll()` must re-render all charts cleanly on theme toggle and range (`7D`/`14D`/`All`) switch without leaking Chart.js instances (`destroyChart`).
+- **Subtle Invariants:** Every `getElementById()` in `app.js` must match `index.html` (verified by `npm test`); `renderAll()` must re-render all 7 charts cleanly on theme toggle and range (`7D`/`14D`/`All`) switch without leaking Chart.js instances (`destroyChart`).
 
 ---
 

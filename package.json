@@ -1,0 +1,10 @@
+{
+  "name": "siena-po-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mobile-first clinical oral feeding (%PO), digested volume, emesis, and fortification dashboard",
+  "scripts": {
+    "test": "node --check app.js && node --test tests/*.test.js",
+    "test:live": "node --check app.js && LIVE_SHEET=1 node --test tests/*.test.js"
+  }
+}

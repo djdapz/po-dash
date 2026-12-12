@@ -1,0 +1,513 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const APP_JS = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+
+const LIVE_CSV_URL =
+  'https://docs.google.com/spreadsheets/d/1GkyOyF334sP27ZbtpILwU3AFTpuj61q2iMQ41uSXr1g/gviz/tq?tqx=out:csv&gid=873090269';
+
+/**
+ * Loads the real app.js inside a lightweight browser-like VM sandbox without modifying app.js.
+ */
+function createAppSandbox({ dark = false } = {}) {
+  const elements = new Map();
+  const createdCharts = {};
+  let themeAttr = dark ? 'dark' : 'light';
+
+  function makeEl(id) {
+    if (!elements.has(id)) {
+      const classes = new Set();
+      elements.set(id, {
+        id,
+        textContent: '',
+        innerHTML: '',
+        className: '',
+        dataset: {},
+        classList: {
+          add: (...cls) => cls.forEach((c) => classes.add(c)),
+          remove: (...cls) => cls.forEach((c) => classes.delete(c)),
+          toggle: (c, force) => {
+            if (force === undefined) {
+              if (classes.has(c)) classes.delete(c);
+              else classes.add(c);
+            } else if (force) {
+              classes.add(c);
+            } else {
+              classes.delete(c);
+            }
+          },
+          contains: (c) => classes.has(c),
+        },
+        addEventListener() {},
+        setAttribute() {},
+      });
+    }
+    return elements.get(id);
+  }
+
+  class FakeChart {
+    constructor(ctx, config) {
+      this.canvas = ctx;
+      this.config = config;
+      this.data = config.data;
+      this.options = config.options;
+      this.destroyed = false;
+      createdCharts[ctx.id] = this;
+    }
+    destroy() {
+      this.destroyed = true;
+    }
+    update() {}
+    setActiveElements() {}
+    getActiveElements() {
+      return [];
+    }
+  }
+  FakeChart.register = () => {};
+
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Array,
+    Map,
+    Set,
+    Object,
+    RegExp,
+    Error,
+    Promise,
+    setTimeout,
+    clearTimeout,
+    encodeURIComponent,
+    Chart: FakeChart,
+    localStorage: {
+      getItem: () => null,
+      setItem: () => {},
+    },
+    window: {
+      location: { protocol: 'https:' },
+      matchMedia: () => ({ matches: dark, addEventListener() {} }),
+    },
+    document: {
+      documentElement: {
+        getAttribute: (name) => (name === 'data-theme' ? themeAttr : null),
+        setAttribute: (name, val) => {
+          if (name === 'data-theme') themeAttr = val;
+        },
+      },
+      getElementById: (id) => makeEl(id),
+      querySelectorAll: () => [],
+      addEventListener() {},
+      createElement: () => ({}),
+      head: { appendChild() {} },
+    },
+    fetch: globalThis.fetch,
+  };
+
+  // Expose internals cleanly inside the VM only
+  const hook =
+    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeFortificationGroups, computeBreakdownGroups, computeMissingDataWarnings, parseAdditionsAndNote, renderAll, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette };';
+  const instrumented = APP_JS.replace(
+    "document.addEventListener('DOMContentLoaded'",
+    `${hook} document.addEventListener('DOMContentLoaded'`
+  );
+
+  vm.runInNewContext(instrumented, sandbox);
+  return {
+    app: sandbox.__app,
+    charts: createdCharts,
+    getEl: (id) => makeEl(id),
+    setTheme: (mode) => {
+      themeAttr = mode;
+    },
+  };
+}
+
+function makeCSV(rows) {
+  const header = [
+    'Timestamp',
+    'Amount in Bottle ',
+    'Amount Not Finished',
+    'Time Started',
+    'Date to count feed for',
+    'Emesis (mL)',
+    'Additions',
+    'Bottle',
+    'Nipple',
+    'Note',
+    'What was done with the leftovers?',
+    'Milk Fortification',
+  ];
+  const escape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  return [header, ...rows].map((r) => r.map(escape).join(',')).join('\n');
+}
+
+describe('HTML & DOM contract', () => {
+  it('every getElementById() in app.js exists in index.html', () => {
+    const ids = [...new Set([...APP_JS.matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]))];
+    assert.ok(ids.length > 0, 'Expected getElementById calls in app.js');
+    const missing = ids.filter((id) => !INDEX_HTML.includes(`id="${id}"`));
+    assert.deepEqual(missing, [], `Missing DOM IDs in index.html: ${missing.join(', ')}`);
+  });
+
+  it('index.html has no duplicate element IDs', () => {
+    const ids = [...INDEX_HTML.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    const seen = new Set();
+    const dupes = [];
+    for (const id of ids) {
+      if (seen.has(id)) dupes.push(id);
+      seen.add(id);
+    }
+    assert.deepEqual(dupes, [], `Duplicate IDs in index.html: ${dupes.join(', ')}`);
+  });
+});
+
+describe('Parsing & normalization', () => {
+  it('parses RFC-4180 CSV with quoted commas, escaped quotes, and embedded newlines', () => {
+    const { app } = createAppSandbox();
+    const raw = 'A,B,C\n"hello, world","line1\nline2","she said ""hi"""';
+    const rows = app.parseCSV(raw);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(Array.from(rows[1]), ['hello, world', 'line1\nline2', 'she said "hi"']);
+  });
+
+  it('normalizes shifted feed window slot labels into canonical slots', () => {
+    const { app } = createAppSandbox();
+    assert.equal(app.normalizeSlot('1 (12 AM)'), '1 (12/2 AM)');
+    assert.equal(app.normalizeSlot('1 (2 AM)'), '1 (12/2 AM)');
+    assert.equal(app.normalizeSlot('2 (4 AM)'), '2 (4/5 AM)');
+    assert.equal(app.normalizeSlot('2 (5 AM)'), '2 (4/5 AM)');
+    assert.equal(app.normalizeSlot('7 (8 PM)'), '7 (8 PM)');
+  });
+
+  it('parses Milk Fortification strictly without hardcoded baseline defaults', () => {
+    const { app } = createAppSandbox();
+
+    const blank = app.parseFortification('');
+    assert.equal(blank.isRecorded, false);
+    assert.equal(blank.kcalPerOz, null);
+    assert.equal(blank.label, 'Unrecorded');
+
+    for (const raw of ['None', 'Unfortified', '0', '20', '20 kcal']) {
+      const f = app.parseFortification(raw);
+      assert.equal(f.isRecorded, true);
+      assert.equal(f.isUnfortified, true);
+      assert.equal(f.kcalPerOz, 20);
+    }
+
+    for (const raw of ['24', '24. Cal', '24 kcal', '24 kcal/oz']) {
+      const f = app.parseFortification(raw);
+      assert.equal(f.isRecorded, true);
+      assert.equal(f.isUnfortified, false);
+      assert.equal(f.kcalPerOz, 24);
+      assert.equal(f.label, '24 kcal/oz');
+    }
+
+    const custom = app.parseFortification('Fortified');
+    assert.equal(custom.isRecorded, true);
+    assert.equal(custom.kcalPerOz, null);
+  });
+});
+
+describe('Chronological carry-forward vs. event columns', () => {
+  it('starts empty with zero hardcoded defaults before the first recorded change value', () => {
+    const { app } = createAppSandbox();
+    const csv = makeCSV([
+      ['12/5/2026 0:15:00', 100, 20, '1 (12 AM)', '12/5/2026', 5, '', '', '', '', '', ''],
+    ]);
+    const { feeds } = app.processCSV(csv);
+    assert.equal(feeds.length, 1);
+    assert.equal(feeds[0].bottleType, '');
+    assert.equal(feeds[0].nipple, '');
+    assert.equal(feeds[0].leftoverAction, '');
+    assert.equal(feeds[0].fortification, '');
+    assert.equal(feeds[0].fortInfo.isRecorded, false);
+    assert.equal(feeds[0].digestedKcal, null);
+  });
+
+  it('propagates change columns chronologically so backfilled rows inherit prior state and never overwrite later days', () => {
+    const { app } = createAppSandbox();
+    const csv = makeCSV([
+      // Day 1 slot 1: sets baseline Wide / P / Tubed / 24. Cal
+      ['12/10/2026 0:15:00', 108, 30, '1 (12 AM)', '12/10/2026', 0, '', 'Wide', 'P', '', 'Tubed', '24. Cal'],
+      // Day 1 slot 6: switches to Nipple T
+      ['12/10/2026 17:15:00', 108, 20, '6 (5 PM)', '12/10/2026', 0, '', '', 'T', '', '', ''],
+      // Day 2 slot 1: switches to Discarded / None and 95 mL bottle
+      ['12/11/2026 2:15:00', 95, 10, '1 (2 AM)', '12/11/2026', 0, 'Reflux Meds', '', '', 'Morning note', 'Discarded', 'None'],
+      // Day 2 slot 2: blank bottle amount carries 95; blank notFinished/emesis/additions/note stay 0/empty
+      ['12/11/2026 5:15:00', '', '', '2 (5 AM)', '12/11/2026', '', '', '', '', '', '', ''],
+      // Backfilled Day 1 slot 7 entered late on Day 2: MUST inherit Day 1 slot 6 (Wide/T/Tubed/24), NOT Day 2 (Discarded/None)!
+      ['12/11/2026 23:00:00', 108, 12, '7 (8 PM)', '12/10/2026', '', 'Veg Oil', '', '', '', '', ''],
+    ]);
+
+    const { feeds } = app.processCSV(csv);
+    assert.equal(feeds.length, 5);
+
+    // Chronological order check: Day 1 slot 7 is index 2
+    const backfill = feeds[2];
+    assert.equal(backfill.dateKey, '2026-12-10');
+    assert.equal(backfill.slot, '7 (8 PM)');
+    assert.equal(backfill.bottleType, 'Wide');
+    assert.equal(backfill.nipple, 'T');
+    assert.equal(backfill.leftoverAction, 'Tubed');
+    assert.equal(backfill.fortInfo.kcalPerOz, 24);
+    assert.equal(backfill.amountTubed, 12);
+    assert.equal(backfill.amountDiscarded, 0);
+
+    // Day 2 slot 2 (index 4): carries bottle=95, Discarded, None; does NOT carry notFinished/additions/note
+    const day2Slot2 = feeds[4];
+    assert.equal(day2Slot2.amountBottle, 95);
+    assert.equal(day2Slot2.amountNotFinished, 0);
+    assert.equal(day2Slot2.emesis, 0);
+    assert.equal(day2Slot2.additions, '');
+    assert.equal(day2Slot2.note, '');
+    assert.equal(day2Slot2.isDiscarded, true);
+    assert.equal(day2Slot2.fortInfo.isUnfortified, true);
+  });
+});
+
+describe('Clinical & metric formulas', () => {
+  it('computes Amount Digested = Bottle - Discarded - Emesis (never double-counting discarded or subtracting tubed)', () => {
+    const { app } = createAppSandbox();
+    const csv = makeCSV([
+      // Tubed leftovers + emesis: 95 - 0 - 13 = 82 mL digested
+      ['12/12/2026 2:30:00', 95, 17, '1 (2 AM)', '12/12/2026', 13, '', 'Wide', 'T', '', 'Tubed', '24. Cal'],
+      // Discarded leftovers + 0 emesis: 95 - 8 - 0 = 87 mL digested (NOT 79!)
+      ['12/12/2026 11:30:00', 95, 8, '4 (11 AM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      // Extreme emesis clamping: emesis > entered clamps digested to 0
+      ['12/12/2026 14:30:00', 95, 15, '5 (2 PM)', '12/12/2026', 90, '', '', '', '', 'Discarded', 'None'],
+    ]);
+
+    const { feeds, daily } = app.processCSV(csv);
+
+    // Feed 1 (Tubed)
+    assert.equal(feeds[0].amountPO, 78);
+    assert.equal(feeds[0].amountTubed, 17);
+    assert.equal(feeds[0].amountDiscarded, 0);
+    assert.equal(feeds[0].amountDigested, 82);
+    assert.ok(Math.abs(feeds[0].digestedPO + feeds[0].digestedTubed - 82) < 1e-9);
+
+    // Feed 2 (Discarded)
+    assert.equal(feeds[1].amountPO, 87);
+    assert.equal(feeds[1].amountTubed, 0);
+    assert.equal(feeds[1].amountDiscarded, 8);
+    assert.equal(feeds[1].amountDigested, 87);
+    assert.equal(feeds[1].pctHeldDown, 1); // 0 emesis of 87 mL entered stomach
+    assert.ok(Math.abs(feeds[1].pctTargetDigested - 87 / 95) < 1e-9);
+    assert.ok(Math.abs(feeds[1].digestedKcal - 87 * (20 / 29.5735)) < 1e-6);
+
+    // Feed 3 (Clamped)
+    assert.equal(feeds[2].amountEntered, 80);
+    assert.equal(feeds[2].amountDigested, 0);
+    assert.equal(feeds[2].digestedPO, 0);
+    assert.equal(feeds[2].digestedTubed, 0);
+
+    // Daily aggregation
+    const d = daily[0];
+    assert.equal(d.totalFed, 285);
+    assert.equal(d.totalTubed, 17);
+    assert.equal(d.totalDiscarded, 23);
+    assert.equal(d.totalDigested, 169);
+    assert.ok(Math.abs(d.totalDigestedPO + d.totalDigestedTubed - 169) < 1e-9);
+  });
+
+  it('computes weighted linear regression and excludes partial latest day from rolling full-day volume averages', () => {
+    const { app } = createAppSandbox();
+    const csv = makeCSV([
+      // Day 1 (full: 200 mL offered, 50% PO, 0 emesis -> 200 digested)
+      ['12/10/2026 8:00:00', 100, 50, '3 (8 AM)', '12/10/2026', 0, '', '', '', '', 'Tubed', '24'],
+      ['12/10/2026 11:00:00', 100, 50, '4 (11 AM)', '12/10/2026', 0, '', '', '', '', 'Tubed', '24'],
+      // Day 2 (full: 200 mL offered, 70% PO, 20 emesis -> 180 digested)
+      ['12/11/2026 8:00:00', 100, 30, '3 (8 AM)', '12/11/2026', 20, '', '', '', '', 'Tubed', '24'],
+      ['12/11/2026 11:00:00', 100, 30, '4 (11 AM)', '12/11/2026', 0, '', '', '', '', 'Tubed', '24'],
+      // Day 3 (partial: 100 mL offered -> weight = 0.5, 90% PO, 0 emesis -> 100 digested)
+      ['12/12/2026 8:00:00', 100, 10, '3 (8 AM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+    ]);
+
+    const { daily, regression } = app.processCSV(csv);
+    assert.equal(daily[0].weight, 1);
+    assert.equal(daily[1].weight, 1);
+    assert.equal(daily[2].weight, 0.5);
+
+    // Slope is +20%/day -> hits 100% at serial(12/12) + 0.5 -> floor is 12/12 (0 days remaining)
+    assert.ok(Math.abs(regression.slope - 0.2) < 1e-9);
+    assert.equal(regression.projectedDate.shortLabel, '12/12');
+    assert.equal(regression.daysRemaining, 0);
+
+    // Rolling volume average excludes partial Day 3 (avg of 200 and 180 = 190 mL/day)
+    const roll3 = app.computeRollingStats(daily, 3);
+    assert.equal(roll3.isFullDaysOnly, true);
+    assert.equal(roll3.volCount, 2);
+    assert.equal(roll3.avgDigestedMl, 190);
+    assert.equal(roll3.avgEmesisMl, 10);
+  });
+
+  it('flags missing expected slots on completed days, skipped earlier slots today, and duplicates', () => {
+    const { app } = createAppSandbox();
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const makeDay = (offsetDays) => {
+      const dt = new Date();
+      dt.setDate(dt.getDate() + offsetDays);
+      return {
+        str: `${dt.getMonth() + 1}/${dt.getDate()}/${dt.getFullYear()}`,
+        label: `${MONTHS[dt.getMonth()]} ${dt.getDate()}`,
+      };
+    };
+    const d1 = makeDay(-2);
+    const d2 = makeDay(-1);
+    const d3 = makeDay(0);
+
+    const csv = makeCSV([
+      // Day 1 (2 days ago): slots 1, 2, 3
+      [`${d1.str} 0:15:00`, 100, 20, '1 (12 AM)', d1.str, 0, '', '', '', '', '', ''],
+      [`${d1.str} 4:15:00`, 100, 20, '2 (4 AM)', d1.str, 0, '', '', '', '', '', ''],
+      [`${d1.str} 8:15:00`, 100, 20, '3 (8 AM)', d1.str, 0, '', '', '', '', '', ''],
+      // Day 2 (yesterday): missing slot 2, duplicate slot 3
+      [`${d2.str} 0:15:00`, 100, 20, '1 (12 AM)', d2.str, 0, '', '', '', '', '', ''],
+      [`${d2.str} 8:15:00`, 100, 20, '3 (8 AM)', d2.str, 0, '', '', '', '', '', ''],
+      [`${d2.str} 8:45:00`, 100, 20, '3 (8 AM)', d2.str, 0, '', '', '', '', '', ''],
+      // Day 3 (today): skipped slot 1 before slot 2; slot 3 is future so should NOT warn
+      [`${d3.str} 4:15:00`, 100, 20, '2 (4 AM)', d3.str, 0, '', '', '', '', '', ''],
+    ]);
+
+    const { daily } = app.processCSV(csv);
+    const warnings = app.computeMissingDataWarnings(daily);
+    assert.ok(warnings.some((w) => w.type === 'missing-slots' && w.dateLabel === d2.label && w.chips.includes('2 (4/5 AM)')));
+    assert.ok(warnings.some((w) => w.type === 'duplicate-slots' && w.dateLabel === d2.label));
+    assert.ok(warnings.some((w) => w.type === 'skipped-slots' && w.dateLabel === d3.label && w.chips.includes('1 (12/2 AM)')));
+    assert.ok(!warnings.some((w) => w.dateLabel === d3.label && w.chips.includes('3 (8 AM)')));
+  });
+});
+
+describe('Charts, table & theme rendering invariants', () => {
+  function sampleCSV() {
+    return makeCSV([
+      ['12/10/2026 0:15:00', 100, 40, '1 (12 AM)', '12/10/2026', 10, 'Veg Oil', 'Wide', 'P', '', 'Tubed', '24. Cal'],
+      ['12/10/2026 4:15:00', 100, 30, '2 (4 AM)', '12/10/2026', 0, '', '', '', '', '', ''],
+      ['12/11/2026 0:15:00', 95, 20, '1 (2 AM)', '12/11/2026', 15, '', '', 'T', 'Longer clinical note here.', '', ''],
+      ['12/11/2026 4:15:00', 95, 10, '2 (5 AM)', '12/11/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/12/2026 2:15:00', 95, 8, '1 (2 AM)', '12/12/2026', 5, 'Reflux Meds', '', '', '', 'Discarded', 'None'],
+    ]);
+  }
+
+  it('renders all 7 charts cleanly across light/dark themes and date ranges', () => {
+    const { app, charts, setTheme } = createAppSandbox({ dark: false });
+    const parsed = app.processCSV(sampleCSV());
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.regression = parsed.regression;
+
+    const expectedCharts = [
+      'chart-po-ranges',
+      'chart-digested',
+      'chart-fortification',
+      'chart-emesis-held',
+      'chart-by-date-slot',
+      'chart-by-slot-date',
+      'chart-emesis-by-slot',
+    ];
+
+    for (const theme of ['light', 'dark']) {
+      setTheme(theme);
+      for (const range of ['7', '14', 'all']) {
+        app.state.range = range;
+        app.renderAll();
+        for (const id of expectedCharts) {
+          assert.ok(charts[id], `Expected chart ${id} to render in ${theme}/${range}`);
+        }
+      }
+    }
+  });
+
+  it('stacks Daily Volume Digested bars strictly up to exact daily offered total', () => {
+    const { app, charts } = createAppSandbox();
+    const parsed = app.processCSV(sampleCSV());
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.regression = parsed.regression;
+    app.renderAll();
+
+    const ch = charts['chart-digested'];
+    const barDatasets = ch.data.datasets.filter((d) => d.type === 'bar');
+    assert.deepEqual(
+      Array.from(barDatasets, (d) => d.label),
+      ['Digested (PO)', 'Digested (Tubed)', 'Emesis', 'Discarded']
+    );
+
+    parsed.daily.forEach((day, i) => {
+      const sum = barDatasets.reduce((acc, ds) => acc + ds.data[i], 0);
+      assert.equal(sum, Math.round(day.totalFed), `Stacked total mismatch on ${day.dateKey}`);
+    });
+  });
+
+  it('renders Fortification Impact on a single Y-axis in both kcal and mL modes', () => {
+    const { app, charts, getEl } = createAppSandbox();
+    const parsed = app.processCSV(sampleCSV());
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.regression = parsed.regression;
+
+    for (const unit of ['kcal', 'ml']) {
+      app.state.fortUnit = unit;
+      app.renderFortificationAnalysis(app.state.feeds, app.getPalette());
+      const ch = charts['chart-fortification'];
+      assert.deepEqual(Object.keys(ch.options.scales), ['x', 'y']);
+      assert.equal(ch.data.datasets.length, 3);
+      assert.ok(getEl('fortification-summary').innerHTML.includes('fort-verdict'));
+    }
+  });
+
+  it('expands Daily Summary rows with discarded, fortification, and note markup', () => {
+    const { app, getEl } = createAppSandbox();
+    const parsed = app.processCSV(sampleCSV());
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.regression = parsed.regression;
+    app.state.expandedDays.add('2026-12-11');
+    app.renderTable();
+
+    const html = getEl('summary-tbody').innerHTML;
+    assert.ok(html.includes('day-detail-row'));
+    assert.ok(html.includes('10 mL disc.'));
+    assert.ok(html.includes('Unfortified (20 kcal)'));
+    assert.ok(html.includes('Longer clinical note here.'));
+  });
+});
+
+if (process.env.LIVE_SHEET === '1') {
+  describe('Live Google Sheet smoke test', () => {
+    it('fetches, parses, and renders the live feeding log without errors', async () => {
+      const res = await fetch(`${LIVE_CSV_URL}&_=${Date.now()}`);
+      assert.equal(res.ok, true, `Live sheet HTTP error: ${res.status}`);
+      const csv = await res.text();
+      assert.ok(!csv.trim().startsWith('<!DOCTYPE'), 'Expected CSV, got HTML login/error page');
+
+      const { app, charts } = createAppSandbox();
+      const parsed = app.processCSV(csv);
+      assert.ok(parsed.feeds.length > 0);
+      assert.ok(parsed.daily.length > 0);
+
+      app.state.feeds = parsed.feeds;
+      app.state.daily = parsed.daily;
+      app.state.regression = parsed.regression;
+      app.renderAll();
+
+      const ch = charts['chart-digested'];
+      const barDatasets = ch.data.datasets.filter((d) => d.type === 'bar');
+      const visible = parsed.daily.slice(-7);
+      visible.forEach((day, i) => {
+        const sum = barDatasets.reduce((acc, ds) => acc + ds.data[i], 0);
+        assert.equal(sum, Math.round(day.totalFed), `Live stacked total mismatch on ${day.dateKey}`);
+      });
+    });
+  });
+}
