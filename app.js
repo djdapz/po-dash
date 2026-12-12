@@ -33,10 +33,21 @@
     daily: [],
     regression: null,
     range: '7', // '7' | '14' | 'all'
+    breakdownMode: 'nipple', // 'nipple' | 'volume'
+    expandedDays: new Set(),
     tableDesc: true,
     charts: {},
     lastFetchedAt: null,
   };
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
   // --- Theme helpers ---
   function isDarkMode() {
@@ -638,15 +649,113 @@
     },
   };
 
-  Chart.register(singleTooltipPlugin, crosshairPlugin, slotTrendPlugin);
+  // --- Horizontal milestone / goal reference line plugin (e.g., 80% PO) ---
+  const goalLinesPlugin = {
+    id: 'goalLines',
+    afterDatasetsDraw(chart) {
+      const cfg = chart.options.plugins?.goalLines;
+      if (!cfg || !cfg.enabled) return;
+      const yScale = chart.scales.y;
+      if (!yScale) return;
+
+      const { ctx, chartArea } = chart;
+      const palette = getPalette();
+      const y = yScale.getPixelForValue(cfg.value ?? 80);
+      if (y < chartArea.top || y > chartArea.bottom) return;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.25;
+      ctx.strokeStyle = palette.best;
+      ctx.globalAlpha = 0.65;
+      ctx.moveTo(chartArea.left, y);
+      ctx.lineTo(chartArea.right, y);
+      ctx.stroke();
+
+      if (cfg.label) {
+        ctx.globalAlpha = 0.9;
+        ctx.font = '600 10px Inter, -apple-system, sans-serif';
+        const textW = ctx.measureText(cfg.label).width;
+        const padX = 5;
+        const boxW = textW + padX * 2;
+        const boxH = 15;
+        const boxX = chartArea.right - boxW - 4;
+        const boxY = y - boxH - 3;
+
+        ctx.fillStyle = palette.pillBg;
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+        ctx.fillStyle = palette.best;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(cfg.label, chartArea.right - 4 - padX, boxY + boxH / 2 + 0.5);
+      }
+      ctx.restore();
+    },
+  };
+
+  // --- Episode-count pill labels above Emesis by Feed Window bars ---
+  const emesisEpisodeLabelsPlugin = {
+    id: 'emesisEpisodeLabels',
+    afterDatasetsDraw(chart) {
+      const cfg = chart.options.plugins?.emesisEpisodeLabels;
+      if (!cfg || !cfg.enabled || !Array.isArray(cfg.labels)) return;
+      const meta = chart.getDatasetMeta(0);
+      if (!meta || !meta.data) return;
+
+      const { ctx, chartArea } = chart;
+      const palette = getPalette();
+
+      ctx.save();
+      ctx.font = '600 10px Inter, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+
+      meta.data.forEach((bar, i) => {
+        const text = cfg.labels[i];
+        if (!text || !bar) return;
+        const y = Math.max(chartArea.top + 12, bar.y - 4);
+        ctx.fillStyle = palette.muted;
+        ctx.fillText(text, bar.x, y);
+      });
+      ctx.restore();
+    },
+  };
+
+  Chart.register(singleTooltipPlugin, crosshairPlugin, slotTrendPlugin, goalLinesPlugin, emesisEpisodeLabelsPlugin);
 
   // --- KPI rendering ---
+  function computeRollingStats(daily, windowDays) {
+    const slice = daily.slice(-windowDays);
+    if (!slice.length) return null;
+    const sumFed = slice.reduce((s, d) => s + d.totalFed, 0);
+    const sumPO = slice.reduce((s, d) => s + d.totalPO, 0);
+
+    // For daily net mL average, exclude an in-progress partial latest day so morning feeds
+    // don't artificially drag down the daily intake average.
+    const latest = daily[daily.length - 1];
+    const isLatestPartial = daily.length > 1 && latest.weight < 0.9;
+    const completedDays = isLatestPartial ? daily.slice(0, -1) : daily;
+    const netSlice = completedDays.slice(-windowDays);
+    const sumNet = netSlice.reduce((s, d) => s + (d.totalFed - d.emesis), 0);
+
+    return {
+      count: slice.length,
+      pctPO: sumFed > 0 ? sumPO / sumFed : null,
+      netCount: netSlice.length,
+      isFullDaysOnly: isLatestPartial,
+      avgNetMl: netSlice.length ? sumNet / netSlice.length : 0,
+    };
+  }
+
   function renderKPIs() {
     const daily = state.daily;
     if (!daily.length) return;
 
     const latest = daily[daily.length - 1];
     const prev = daily.length >= 2 ? daily[daily.length - 2] : null;
+    const roll3 = computeRollingStats(daily, 3);
+    const roll7 = daily.length >= 7 ? computeRollingStats(daily, 7) : null;
 
     // 1. Latest Day %PO
     document.getElementById('kpi-po-date').textContent = formatMonthDay(latest.dateInfo);
@@ -656,33 +765,57 @@
     document.getElementById('kpi-po-meta').innerHTML =
       `<span>${Math.round(latest.totalPO)} / ${Math.round(latest.totalFed)} mL • ${latest.feedCount} feed${latest.feedCount === 1 ? '' : 's'}</span>${poDeltaHtml}`;
 
+    const poRollParts = [];
+    if (roll3 && roll3.count >= 2) poRollParts.push(`<strong>${roll3.count}d rolling:</strong> ${formatPct(roll3.pctPO)}`);
+    if (roll7) poRollParts.push(`<strong>7d:</strong> ${formatPct(roll7.pctPO)}`);
+    document.getElementById('kpi-po-rolling').innerHTML = poRollParts.join(' • ');
+
     // 2. Latest Day % Held Down
+    const latestNet = Math.round(latest.totalFed - latest.emesis);
     document.getElementById('kpi-held-date').textContent = formatMonthDay(latest.dateInfo);
     document.getElementById('kpi-held-val').textContent = formatPct(latest.pctHeldDown);
 
     const heldDeltaHtml = prev ? formatDeltaBadge((latest.pctHeldDown - prev.pctHeldDown) * 100, '%', true) : '';
     document.getElementById('kpi-held-meta').innerHTML =
-      `<span>${Math.round(latest.emesis)} mL emesis</span>${heldDeltaHtml}`;
+      `<span>${latestNet} mL net (${Math.round(latest.emesis)} mL emesis)</span>${heldDeltaHtml}`;
+
+    if (roll3 && roll3.netCount >= 2) {
+      const label = roll3.isFullDaysOnly ? `${roll3.netCount} full-day avg net:` : `${roll3.netCount}d avg net:`;
+      document.getElementById('kpi-held-rolling').innerHTML =
+        `<strong>${label}</strong> ${Math.round(roll3.avgNetMl)} mL/day`;
+    } else {
+      document.getElementById('kpi-held-rolling').innerHTML = '';
+    }
 
     // 3. Projected 100% PO Date
     const reg = state.regression;
     const projValEl = document.getElementById('kpi-proj-val');
     const projDaysEl = document.getElementById('kpi-proj-days');
     const projMetaEl = document.getElementById('kpi-proj-meta');
+    const projSubEl = document.getElementById('kpi-proj-sub');
 
     if (latest.avgPct >= 0.999) {
       projValEl.textContent = '100% Reached!';
       projDaysEl.textContent = 'Goal met';
       projMetaEl.textContent = `Latest day avg ${formatPct(latest.avgPct)}`;
+      projSubEl.innerHTML = '';
     } else if (reg && reg.projectedDate && reg.slope > 0) {
       projValEl.textContent = formatMonthDayYear(reg.projectedDate);
       projDaysEl.textContent = reg.daysRemaining === 0 ? 'Today' : `~${reg.daysRemaining}d away`;
       const ratePct = (reg.slope * 100).toFixed(1);
       projMetaEl.textContent = `+${ratePct}% avg PO / day (weighted trend)`;
+      if (latest.avgPct < 0.8) {
+        const serial80 = (0.8 - reg.intercept) / reg.slope;
+        const d80 = serialToDateInfo(Math.floor(serial80));
+        projSubEl.innerHTML = `<strong>80% milestone est:</strong> ${formatMonthDay(d80)}`;
+      } else {
+        projSubEl.innerHTML = `<strong>80% milestone:</strong> Reached`;
+      }
     } else {
       projValEl.textContent = 'N/A';
       projDaysEl.textContent = 'No upward trend';
       projMetaEl.textContent = 'Needs upward daily trend to project';
+      projSubEl.innerHTML = '';
     }
   }
 
@@ -812,6 +945,7 @@
         interaction: { mode: 'index', intersect: false },
         plugins: {
           stockCrosshair: { enabled: true },
+          goalLines: { enabled: true, value: 80, label: '80% goal' },
           legend: {
             position: 'top',
             align: 'start',
@@ -1250,33 +1384,367 @@
     });
   }
 
-  // --- Daily Summary Table ---
+  // --- Insight Card 1: Emesis by Feed Window ---
+  function renderEmesisBySlotChart(days, slots, palette) {
+    destroyChart('emesisBySlot');
+    const ctx = document.getElementById('chart-emesis-by-slot');
+
+    const slotStats = slots.map((slot) => {
+      let totalMl = 0;
+      let feedCount = 0;
+      let episodeCount = 0;
+      const episodeDetails = [];
+
+      for (const d of days) {
+        const bucket = d.bySlot.get(slot);
+        if (!bucket || !bucket.length) continue;
+        feedCount += bucket.length;
+        const dayEmesis = bucket.reduce((s, f) => s + f.emesis, 0);
+        totalMl += dayEmesis;
+        const eps = bucket.filter((f) => f.emesis > 0);
+        episodeCount += eps.length;
+        if (dayEmesis > 0) {
+          episodeDetails.push(`${d.dateInfo.shortLabel}: ${Math.round(dayEmesis)} mL`);
+        }
+      }
+
+      return {
+        slot,
+        totalMl: Math.round(totalMl),
+        avgMl: feedCount > 0 ? totalMl / feedCount : 0,
+        feedCount,
+        episodeCount,
+        episodeDetails,
+        labelText: feedCount > 0 ? `${episodeCount}/${feedCount}` : '',
+      };
+    });
+
+    const maxMl = Math.max(...slotStats.map((s) => s.totalMl), 25);
+    const yMax = Math.ceil((maxMl * 1.28) / 10) * 10;
+
+    state.charts.emesisBySlot = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: slots.map((s) => s.replace(/^\d+\s*\((.*)\)$/, '$1')),
+        datasets: [
+          {
+            label: 'Total Emesis (mL)',
+            data: slotStats.map((s) => s.totalMl),
+            backgroundColor: palette.emesisBar,
+            hoverBackgroundColor: palette.emesisBarHover,
+            borderColor: palette.emesisBarBorder,
+            borderWidth: 1.25,
+            borderRadius: 6,
+            borderSkipped: false,
+            maxBarThickness: 38,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        layout: { padding: { top: 8 } },
+        events: baseEvents(),
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          stockCrosshair: { enabled: true },
+          emesisEpisodeLabels: { enabled: true, labels: slotStats.map((s) => s.labelText) },
+          legend: { display: false },
+          tooltip: {
+            ...baseTooltipConfig(palette),
+            callbacks: {
+              title(items) {
+                if (!items.length) return '';
+                return slotStats[items[0].dataIndex].slot;
+              },
+              label(context) {
+                const st = slotStats[context.dataIndex];
+                return ` Total Emesis: ${st.totalMl} mL`;
+              },
+              afterLabel(context) {
+                const st = slotStats[context.dataIndex];
+                const lines = [
+                  ` Avg per feed: ${st.avgMl.toFixed(1)} mL`,
+                  ` Episodes: ${st.episodeCount} of ${st.feedCount} feeds`,
+                ];
+                if (st.episodeDetails.length) {
+                  const shown = st.episodeDetails.slice(-4).join(' • ');
+                  lines.push(` Days: ${shown}`);
+                }
+                return lines;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: {
+              color: palette.muted,
+              font: { family: 'Inter, sans-serif', size: 10.5 },
+              maxRotation: 35,
+              minRotation: 0,
+            },
+          },
+          y: {
+            beginAtZero: true,
+            max: yMax,
+            grid: { color: palette.grid },
+            border: { display: false },
+            ticks: {
+              color: palette.muted,
+              font: { family: 'Inter, sans-serif', size: 11 },
+              callback: (v) => `${v} mL`,
+            },
+          },
+        },
+      },
+    });
+  }
+
+  // --- Insight Card 2: Bottle / Nipple & Bottle Size Breakdown ---
+  function computeBreakdownGroups(days, mode) {
+    const feeds = days.flatMap((d) => d.feeds);
+    const groups = new Map();
+    let unrecordedCount = 0;
+
+    for (const f of feeds) {
+      let key = '';
+      if (mode === 'nipple') {
+        const parts = [f.bottleType, f.nipple].filter(Boolean);
+        if (!parts.length) {
+          unrecordedCount++;
+          continue;
+        }
+        key = parts.join(' • ');
+      } else {
+        key = `${Math.round(f.amountBottle)} mL`;
+      }
+
+      if (!groups.has(key)) {
+        groups.set(key, {
+          label: key,
+          sortNum: mode === 'volume' ? f.amountBottle : 0,
+          feeds: [],
+        });
+      }
+      groups.get(key).feeds.push(f);
+    }
+
+    const items = Array.from(groups.values()).map((g) => {
+      const count = g.feeds.length;
+      const sumBottle = g.feeds.reduce((s, f) => s + f.amountBottle, 0);
+      const sumPO = g.feeds.reduce((s, f) => s + f.amountPO, 0);
+      const sumEmesis = g.feeds.reduce((s, f) => s + f.emesis, 0);
+      const episodes = g.feeds.filter((f) => f.emesis > 0).length;
+      const avgPctPO = g.feeds.reduce((s, f) => s + f.pctPO, 0) / count;
+      const avgEmesis = sumEmesis / count;
+      const pctHeldDown = sumBottle > 0 ? (sumBottle - sumEmesis) / sumBottle : null;
+      return {
+        label: g.label,
+        sortNum: g.sortNum,
+        count,
+        avgPctPO,
+        avgEmesis,
+        episodes,
+        pctHeldDown,
+        avgPOml: sumPO / count,
+      };
+    });
+
+    if (mode === 'volume') {
+      items.sort((a, b) => a.sortNum - b.sortNum);
+    } else {
+      items.sort((a, b) => b.avgPctPO - a.avgPctPO);
+    }
+
+    return { items, unrecordedCount, totalFeeds: feeds.length };
+  }
+
+  function renderBreakdown(days) {
+    const listEl = document.getElementById('breakdown-list');
+    const subEl = document.getElementById('breakdown-sub');
+    const footEl = document.getElementById('breakdown-footnote');
+
+    const mode = state.breakdownMode;
+    subEl.textContent =
+      mode === 'nipple'
+        ? 'Avg %PO vs. emesis by bottle & nipple type'
+        : 'Avg %PO vs. emesis by bottle size (mL)';
+
+    const { items, unrecordedCount, totalFeeds } = computeBreakdownGroups(days, mode);
+
+    if (!items.length) {
+      listEl.innerHTML =
+        mode === 'nipple'
+          ? '<div class="breakdown-empty">No bottle/nipple types recorded in this date range.</div>'
+          : '<div class="breakdown-empty">No feed data available.</div>';
+      footEl.textContent = '';
+      return;
+    }
+
+    listEl.innerHTML = items
+      .map((item) => {
+        const pctWidth = Math.max(0, Math.min(100, item.avgPctPO * 100)).toFixed(1);
+        const emesisCls = item.avgEmesis <= 6 ? 'low' : '';
+        return `
+          <div class="breakdown-row">
+            <div class="breakdown-top">
+              <div>
+                <span class="breakdown-label">${escapeHtml(item.label)}</span>
+                <span class="breakdown-count">${item.count} feed${item.count === 1 ? '' : 's'}</span>
+              </div>
+              <span class="breakdown-po">${formatPct(item.avgPctPO)} PO</span>
+            </div>
+            <div class="breakdown-bar-track">
+              <div class="breakdown-bar-fill" style="width: ${pctWidth}%"></div>
+            </div>
+            <div class="breakdown-metrics">
+              <span>Avg ${Math.round(item.avgPOml)} mL PO • ${formatPct(item.pctHeldDown)} held</span>
+              <span class="breakdown-emesis ${emesisCls}">Emesis: ${item.avgEmesis.toFixed(1)} mL/feed (${item.episodes}/${item.count})</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    if (mode === 'nipple' && unrecordedCount > 0) {
+      footEl.textContent = `${unrecordedCount} of ${totalFeeds} feeds in this range did not have nipple recorded.`;
+    } else {
+      footEl.textContent = `Based on ${totalFeeds} feeds in selected range.`;
+    }
+  }
+
+  // --- Daily Summary Table (with Net Retained mL & Tap-to-Expand Individual Feeds) ---
+  function parseAdditionsAndNote(feed) {
+    const chips = [];
+    const notes = [];
+
+    if (feed.bottleType || feed.nipple) {
+      const bn = [feed.bottleType, feed.nipple].filter(Boolean).join(' • ');
+      chips.push({ text: bn, kind: 'nipple' });
+    }
+
+    // Earlier rows stored free-text notes in Additions before the dedicated Note column existed.
+    if (feed.additions) {
+      const looksLikeTagList =
+        feed.additions.length <= 48 &&
+        !/[.!?:\n]/.test(feed.additions) &&
+        feed.additions.split(/\s+/).length <= 8;
+      if (looksLikeTagList) {
+        feed.additions
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .forEach((t) => chips.push({ text: t, kind: 'addition' }));
+      } else {
+        notes.push(feed.additions);
+      }
+    }
+
+    if (feed.note) {
+      notes.push(feed.note);
+    }
+
+    return { chips, notes };
+  }
+
+  function renderExpandedFeedsHtml(day) {
+    const sorted = [...day.feeds].sort((a, b) => {
+      const ia = CANONICAL_SLOTS.indexOf(a.slot);
+      const ib = CANONICAL_SLOTS.indexOf(b.slot);
+      const oa = ia === -1 ? 99 : ia;
+      const ob = ib === -1 ? 99 : ib;
+      if (oa !== ob) return oa - ob;
+      return a.timestamp - b.timestamp;
+    });
+
+    const itemsHtml = sorted
+      .map((f) => {
+        const { chips, notes } = parseAdditionsAndNote(f);
+        const timeStr = f.hasTimestampTime ? formatTime(f.timestamp) : '';
+        const emesisHtml =
+          f.emesis > 0 ? `<span class="feed-emesis-tag">${Math.round(f.emesis)} mL emesis</span>` : '';
+        const chipsHtml = chips.length
+          ? `<div class="feed-tags">${chips
+              .map((c) => `<span class="feed-chip ${c.kind === 'nipple' ? 'nipple' : ''}">${escapeHtml(c.text)}</span>`)
+              .join('')}</div>`
+          : '';
+        const notesHtml = notes.length
+          ? notes.map((n) => `<p class="feed-note">${escapeHtml(n)}</p>`).join('')
+          : '';
+
+        return `
+          <div class="feed-item">
+            <div class="feed-top">
+              <div class="feed-slot-group">
+                <span class="feed-slot">${escapeHtml(f.slot)}</span>
+                ${timeStr ? `<span class="feed-time">${escapeHtml(timeStr)}</span>` : ''}
+              </div>
+              <div class="feed-stats">
+                <span class="po-pill">${formatPct(f.pctPO)}</span>
+                <span class="feed-po-vol">${Math.round(f.amountPO)}/${Math.round(f.amountBottle)} mL (${Math.round(f.amountTubed)} tubed)</span>
+                ${emesisHtml}
+              </div>
+            </div>
+            ${chipsHtml}
+            ${notesHtml}
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <tr class="day-detail-row" data-detail-for="${day.dateKey}">
+        <td colspan="8" class="day-detail-cell">
+          <div class="day-detail-inner">${itemsHtml}</div>
+        </td>
+      </tr>
+    `;
+  }
+
   function renderTable() {
     const tbody = document.getElementById('summary-tbody');
     const rows = state.tableDesc ? [...state.daily].reverse() : [...state.daily];
 
     if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="7" class="table-empty">No feeding records yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8" class="table-empty">No feeding records yet.</td></tr>';
       return;
     }
 
     tbody.innerHTML = rows
       .map((d) => {
         const heldCls = d.pctHeldDown >= 0.94 ? 'high' : d.pctHeldDown >= 0.88 ? 'mid' : 'low';
-        return `
-          <tr>
+        const netMl = Math.round(d.totalFed - d.emesis);
+        const isExpanded = state.expandedDays.has(d.dateKey);
+        const hasNotes = d.feeds.some((f) => f.note || f.additions);
+
+        const mainRow = `
+          <tr class="day-row ${isExpanded ? 'is-expanded' : ''}" data-date-key="${d.dateKey}" aria-expanded="${isExpanded}">
             <td class="sticky-col">
-              ${d.dateInfo.shortLabel}
-              <span class="feed-count-sub">${d.feedCount} feed${d.feedCount === 1 ? '' : 's'}</span>
+              <div class="date-cell-flex">
+                <span class="day-chevron" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="9 6 15 12 9 18" />
+                  </svg>
+                </span>
+                <div>
+                  ${d.dateInfo.shortLabel}${hasNotes ? '<span class="note-dot" title="Contains feed notes or additions"></span>' : ''}
+                  <span class="feed-count-sub">${d.feedCount} feed${d.feedCount === 1 ? '' : 's'}</span>
+                </div>
+              </div>
             </td>
             <td class="num">${Math.round(d.totalFed)} mL</td>
             <td class="num">${Math.round(d.totalTubed)} mL</td>
             <td class="num"><span class="po-pill">${formatPct(d.pctPO)}</span></td>
             <td class="num">${formatPct(d.avgPct)}</td>
             <td class="num">${Math.round(d.emesis)} mL</td>
+            <td class="num">${netMl} mL</td>
             <td class="num"><span class="held-pill ${heldCls}">${formatPct(d.pctHeldDown)}</span></td>
           </tr>
         `;
+
+        return isExpanded ? mainRow + renderExpandedFeedsHtml(d) : mainRow;
       })
       .join('');
 
@@ -1423,6 +1891,7 @@
           : `Last ${state.range} days`;
     document.getElementById('tag-date-slot').textContent = label;
     document.getElementById('tag-slot-date').textContent = label;
+    document.getElementById('tag-emesis-slot').textContent = label;
   }
 
   function renderAll() {
@@ -1437,6 +1906,8 @@
     renderEmesisHeldChart(visibleDays, palette);
     renderByDateSlotChart(visibleDays, activeSlots, palette);
     renderBySlotDateChart(visibleDays, activeSlots, palette);
+    renderEmesisBySlotChart(visibleDays, activeSlots, palette);
+    renderBreakdown(visibleDays);
     renderTable();
     renderWarnings();
   }
@@ -1586,6 +2057,35 @@
     // Refresh & retry buttons
     document.getElementById('refresh-btn').addEventListener('click', () => loadData(true));
     document.getElementById('retry-btn').addEventListener('click', () => loadData(true));
+
+    // Breakdown toggle (Nipple / Bottle mL)
+    document.querySelectorAll('.mini-seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.breakdown;
+        if (nextMode === state.breakdownMode) return;
+        state.breakdownMode = nextMode;
+        document.querySelectorAll('.mini-seg-btn').forEach((b) => {
+          const active = b.dataset.breakdown === nextMode;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+        renderBreakdown(getVisibleDays());
+      });
+    });
+
+    // Tap-to-expand individual feed details in Daily Feeding Summary
+    document.getElementById('summary-tbody').addEventListener('click', (e) => {
+      const row = e.target.closest('tr.day-row');
+      if (!row) return;
+      const key = row.dataset.dateKey;
+      if (!key) return;
+      if (state.expandedDays.has(key)) {
+        state.expandedDays.delete(key);
+      } else {
+        state.expandedDays.add(key);
+      }
+      renderTable();
+    });
 
     // Table sort toggle
     document.getElementById('sort-table-btn').addEventListener('click', () => {

@@ -79,6 +79,7 @@
           </div>
           <div class="kpi-value" id="kpi-po-val">—</div>
           <div class="kpi-meta" id="kpi-po-meta">Loading…</div>
+          <div class="kpi-submeta" id="kpi-po-rolling"></div>
         </article>
 
         <article class="kpi-card">
@@ -88,6 +89,7 @@
           </div>
           <div class="kpi-value" id="kpi-held-val">—</div>
           <div class="kpi-meta" id="kpi-held-meta">Loading…</div>
+          <div class="kpi-submeta" id="kpi-held-rolling"></div>
         </article>
 
         <article class="kpi-card kpi-card-wide">
@@ -97,6 +99,7 @@
           </div>
           <div class="kpi-value" id="kpi-proj-val">—</div>
           <div class="kpi-meta" id="kpi-proj-meta">Weighted daily Avg %PO trend</div>
+          <div class="kpi-submeta" id="kpi-proj-sub"></div>
         </article>
       </section>
 
@@ -107,7 +110,7 @@
           <div class="card-header">
             <div>
               <h2>%PO Ranges by Day</h2>
-              <p class="card-sub">Best, average, and worst feed %PO per day with weighted trend</p>
+              <p class="card-sub">Best, average, and worst feed %PO per day with weighted trend &amp; 80% milestone</p>
             </div>
             <div class="scrub-hint" aria-hidden="true">Press &amp; slide to inspect</div>
           </div>
@@ -156,6 +159,38 @@
             <canvas id="chart-by-slot-date" aria-label="%PO by Time Started and Date chart"></canvas>
           </div>
         </article>
+
+        <!-- Insight Card 1: Emesis by Feed Window -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Emesis by Feed Window</h2>
+              <p class="card-sub">Total mL &amp; episode rate by time of day — tap a bar for dates</p>
+            </div>
+            <span class="range-tag" id="tag-emesis-slot">Last 7 days</span>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="chart-emesis-by-slot" aria-label="Emesis by Feed Window chart"></canvas>
+          </div>
+        </article>
+
+        <!-- Insight Card 2: Bottle / Nipple & Bottle Size Breakdown -->
+        <article class="card breakdown-card">
+          <div class="card-header">
+            <div>
+              <h2>Flow &amp; Volume Comparison</h2>
+              <p class="card-sub" id="breakdown-sub">Avg %PO vs. emesis by nipple type</p>
+            </div>
+            <div class="mini-segmented" role="group" aria-label="Comparison dimension">
+              <button type="button" class="mini-seg-btn active" data-breakdown="nipple" aria-pressed="true">Nipple</button>
+              <button type="button" class="mini-seg-btn" data-breakdown="volume" aria-pressed="false">Bottle mL</button>
+            </div>
+          </div>
+          <div class="breakdown-list" id="breakdown-list">
+            <div class="breakdown-empty">Loading breakdown…</div>
+          </div>
+          <p class="breakdown-footnote" id="breakdown-footnote"></p>
+        </article>
       </section>
 
       <!-- Daily Feeding Summary Table -->
@@ -163,7 +198,7 @@
         <div class="card-header">
           <div>
             <h2>Daily Feeding Summary</h2>
-            <p class="card-sub">Totals and averages calculated live from form responses</p>
+            <p class="card-sub">Tap any day to inspect individual feeds, additions &amp; notes</p>
           </div>
           <button type="button" class="sort-btn" id="sort-table-btn" title="Toggle date sort order">
             <span id="sort-label">Newest first</span>
@@ -179,16 +214,17 @@
               <tr>
                 <th class="sticky-col">Date</th>
                 <th class="num">Total Fed</th>
-                <th class="num">Tubed (mL)</th>
+                <th class="num">Tubed</th>
                 <th class="num">% PO</th>
                 <th class="num">Avg % PO</th>
-                <th class="num">Emesis (mL)</th>
-                <th class="num">% Held Down</th>
+                <th class="num">Emesis</th>
+                <th class="num">Net (mL)</th>
+                <th class="num">% Held</th>
               </tr>
             </thead>
             <tbody id="summary-tbody">
               <tr>
-                <td colspan="7" class="table-empty">Loading daily summary…</td>
+                <td colspan="8" class="table-empty">Loading daily summary…</td>
               </tr>
             </tbody>
           </table>
