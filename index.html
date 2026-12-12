@@ -116,38 +116,25 @@
           </div>
         </article>
 
-        <!-- Chart 2: % Held Down -->
-        <article class="card">
+        <!-- Chart 2: Emesis & % Held Down (Combined) -->
+        <article class="card card-full">
           <div class="card-header">
             <div>
-              <h2>% Held Down</h2>
-              <p class="card-sub">Daily share of total feed retained after emesis</p>
+              <h2>Emesis &amp; % Held Down</h2>
+              <p class="card-sub">Daily emesis volume (bars) vs. share of feed held down (line)</p>
             </div>
           </div>
-          <div class="chart-wrap">
-            <canvas id="chart-held-down" aria-label="% Held Down chart"></canvas>
+          <div class="chart-wrap chart-wrap-tall">
+            <canvas id="chart-emesis-held" aria-label="Emesis and % Held Down combined chart"></canvas>
           </div>
         </article>
 
-        <!-- Chart 3: Emesis (mL) -->
-        <article class="card">
-          <div class="card-header">
-            <div>
-              <h2>Emesis (mL)</h2>
-              <p class="card-sub">Total daily spit-up / vomit volume</p>
-            </div>
-          </div>
-          <div class="chart-wrap">
-            <canvas id="chart-emesis" aria-label="Emesis in milliliters chart"></canvas>
-          </div>
-        </article>
-
-        <!-- Chart 4: %PO by Date and Time Started -->
+        <!-- Chart 3: %PO by Date and Time Started -->
         <article class="card card-full">
           <div class="card-header">
             <div>
               <h2>%PO by Date and Time Started</h2>
-              <p class="card-sub">Each feed slot grouped by day — press any bar for mL details</p>
+              <p class="card-sub">Each feed slot grouped by day — tap any bar for mL details</p>
             </div>
             <span class="range-tag" id="tag-date-slot">Last 7 days</span>
           </div>
@@ -156,12 +143,12 @@
           </div>
         </article>
 
-        <!-- Chart 5: %PO by Time Started and Date -->
+        <!-- Chart 4: %PO by Time Started and Date (with per-window trends) -->
         <article class="card card-full">
           <div class="card-header">
             <div>
               <h2>%PO by Time Started and Date</h2>
-              <p class="card-sub">Compare performance at each feed time across days</p>
+              <p class="card-sub">Compare each feed time across days with per-window trend lines</p>
             </div>
             <span class="range-tag" id="tag-slot-date">Last 7 days</span>
           </div>
@@ -206,6 +193,21 @@
             </tbody>
           </table>
         </div>
+      </section>
+
+      <!-- Missed Data Warnings -->
+      <section class="card warnings-card" id="warnings-section" aria-label="Data completeness warnings">
+        <div class="card-header warnings-header">
+          <div class="warnings-title-group">
+            <span class="warnings-icon" id="warnings-icon" aria-hidden="true">!</span>
+            <div>
+              <h2>Data Completeness</h2>
+              <p class="card-sub" id="warnings-sub">Checking for missed feed windows…</p>
+            </div>
+          </div>
+          <a class="warnings-link" href="https://docs.google.com/spreadsheets/d/1GkyOyF334sP27ZbtpILwU3AFTpuj61q2iMQ41uSXr1g/edit?gid=873090269#gid=873090269" target="_blank" rel="noopener noreferrer">Edit Sheet</a>
+        </div>
+        <ul class="warnings-list" id="warnings-list"></ul>
       </section>
     </main>
 

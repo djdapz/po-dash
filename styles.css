@@ -88,6 +88,9 @@ body {
   color: var(--text);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .app-shell {
@@ -604,6 +607,122 @@ h2 {
   text-align: center;
   color: var(--text-muted);
   padding: 24px 12px !important;
+}
+
+/* Data Completeness / Missed Data Warnings */
+.warnings-card {
+  margin-top: 14px;
+}
+
+.warnings-card.has-warnings {
+  border-color: var(--warn);
+}
+
+.warnings-card.all-clear {
+  padding-bottom: 14px;
+}
+
+.warnings-header {
+  margin-bottom: 0;
+  align-items: center;
+}
+
+.warnings-card.has-warnings .warnings-header {
+  margin-bottom: 12px;
+}
+
+.warnings-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.warnings-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-size: 0.85rem;
+  font-weight: 700;
+  flex-shrink: 0;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
+.warnings-card.has-warnings .warnings-icon {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.warnings-card.all-clear .warnings-icon {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.warnings-link {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--primary);
+  text-decoration: none;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.warnings-link:hover {
+  border-color: var(--border-strong);
+}
+
+.warnings-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.warnings-list:empty {
+  display: none;
+}
+
+.warning-item {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  font-size: 0.82rem;
+  color: var(--text);
+}
+
+.warning-date {
+  font-weight: 700;
+  color: var(--warn);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.warning-detail {
+  color: var(--text);
+}
+
+.warning-chip {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.76rem;
+  font-weight: 600;
+  margin: 1px 2px;
 }
 
 /* Footer */

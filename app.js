@@ -62,6 +62,11 @@
       trend: dark ? '#b47aff' : '#7226BF',
       emesis: dark ? '#e3876e' : '#334951',
       emesisHover: dark ? '#f09a82' : '#1f3238',
+      emesisBar: dark ? 'rgba(240, 130, 105, 0.36)' : 'rgba(229, 114, 89, 0.32)',
+      emesisBarHover: dark ? 'rgba(240, 130, 105, 0.58)' : 'rgba(229, 114, 89, 0.52)',
+      emesisBarBorder: dark ? '#f08269' : '#d45d42',
+      surfaceHalo: dark ? '#131e23' : '#ffffff',
+      pillBg: dark ? 'rgba(19, 30, 35, 0.90)' : 'rgba(255, 255, 255, 0.92)',
       series: dark
         ? ['#3ab4c9', '#7dd3fc', '#43d398', '#fbbf77', '#b47aff', '#f08269', '#94a3b8', '#facc15', '#2dd4bf', '#c084fc', '#fb7185', '#60a5fa', '#a3e635', '#f472b6']
         : ['#006879', '#334951', '#68B6C9', '#3D4564', '#3EC08A', '#F29D63', '#8CA6B0', '#7226BF', '#E57259', '#2E8B8B', '#5C6F84', '#4EA87E', '#C97B5D', '#6D7F99'],
@@ -439,6 +444,42 @@
     return ordered;
   }
 
+  // --- Tooltip dismissal helpers (only one inspection box open at a time) ---
+  function dismissChartTooltip(chart) {
+    if (!chart) return;
+    const active = chart.tooltip?.getActiveElements?.() || [];
+    const activeEls = chart.getActiveElements?.() || [];
+    if (!active.length && !activeEls.length) return;
+    chart.setActiveElements([]);
+    if (chart.tooltip && typeof chart.tooltip.setActiveElements === 'function') {
+      chart.tooltip.setActiveElements([], { x: 0, y: 0 });
+    }
+    chart.update('none');
+  }
+
+  function dismissAllTooltips(exceptChart = null) {
+    for (const key of Object.keys(state.charts)) {
+      const ch = state.charts[key];
+      if (ch && ch !== exceptChart) {
+        dismissChartTooltip(ch);
+      }
+    }
+  }
+
+  // Ensures at most one chart tooltip is active across the whole dashboard
+  const singleTooltipPlugin = {
+    id: 'singleTooltip',
+    afterEvent(chart, args) {
+      const evType = args?.event?.type;
+      if (evType === 'mousemove' || evType === 'click' || evType === 'touchstart' || evType === 'touchmove') {
+        const active = chart.tooltip?.getActiveElements?.() || [];
+        if (active.length) {
+          dismissAllTooltips(chart);
+        }
+      }
+    },
+  };
+
   // --- Stock-graph vertical crosshair plugin ---
   const crosshairPlugin = {
     id: 'stockCrosshair',
@@ -465,7 +506,139 @@
     },
   };
 
-  Chart.register(crosshairPlugin);
+  // --- Per-feeding-window trend line & pill plugin ---
+  const slotTrendPlugin = {
+    id: 'slotTrend',
+    afterDatasetsDraw(chart) {
+      const cfg = chart.options.plugins?.slotTrend;
+      if (!cfg || !cfg.enabled || !Array.isArray(cfg.trends)) return;
+
+      const { ctx, chartArea, scales } = chart;
+      const yScale = scales.y;
+      if (!yScale) return;
+
+      const palette = getPalette();
+      const slotCount = chart.data.labels.length;
+      const dsCount = chart.data.datasets.length;
+      const compact = chart.width < 520;
+
+      ctx.save();
+
+      for (let sIdx = 0; sIdx < slotCount; sIdx++) {
+        const tr = cfg.trends[sIdx];
+        if (!tr || tr.count < 2) continue;
+
+        let firstX = null;
+        let lastX = null;
+        let minTopY = chartArea.bottom;
+
+        for (let dIdx = 0; dIdx < dsCount; dIdx++) {
+          const val = chart.data.datasets[dIdx].data[sIdx];
+          if (val === null || val === undefined) continue;
+          const meta = chart.getDatasetMeta(dIdx);
+          if (meta.hidden) continue;
+          const bar = meta.data[sIdx];
+          if (!bar) continue;
+          if (firstX === null) firstX = bar.x;
+          lastX = bar.x;
+          if (bar.y < minTopY) minTopY = bar.y;
+        }
+
+        if (firstX === null || lastX === null || firstX === lastX) continue;
+
+        const y1 = yScale.getPixelForValue(Math.max(0, Math.min(100, tr.startVal)));
+        const y2 = yScale.getPixelForValue(Math.max(0, Math.min(100, tr.endVal)));
+
+        const color =
+          tr.slope >= 0.5
+            ? palette.best
+            : tr.slope <= -0.5
+              ? palette.worst
+              : palette.muted;
+
+        // Halo stroke underneath for crisp readability over bars
+        ctx.beginPath();
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 4.5;
+        ctx.strokeStyle = palette.surfaceHalo;
+        ctx.moveTo(firstX, y1);
+        ctx.lineTo(lastX, y2);
+        ctx.stroke();
+
+        // Trend line
+        ctx.beginPath();
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = color;
+        ctx.moveTo(firstX, y1);
+        ctx.lineTo(lastX, y2);
+        ctx.stroke();
+
+        // Start & end dots
+        ctx.fillStyle = color;
+        ctx.strokeStyle = palette.surfaceHalo;
+        ctx.lineWidth = 1.5;
+
+        ctx.beginPath();
+        ctx.arc(firstX, y1, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(lastX, y2, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Compact slope pill centered above the cluster
+        const arrow = tr.slope >= 0.5 ? '↗' : tr.slope <= -0.5 ? '↘' : '→';
+        const rounded = Math.abs(tr.slope) >= 9.95 ? tr.slope.toFixed(0) : tr.slope.toFixed(1);
+        const sign = tr.slope > 0.05 ? '+' : '';
+        const text = compact ? `${arrow}${sign}${rounded}%` : `${arrow} ${sign}${rounded}%/d`;
+
+        ctx.font = `700 ${compact ? 9.5 : 10.5}px Inter, -apple-system, sans-serif`;
+        const textW = ctx.measureText(text).width;
+        const padX = compact ? 4 : 6;
+        const pillW = textW + padX * 2;
+        const pillH = compact ? 16 : 18;
+
+        const centerX = Math.max(
+          chartArea.left + pillW / 2 + 2,
+          Math.min(chartArea.right - pillW / 2 - 2, (firstX + lastX) / 2)
+        );
+        const highestVisualY = Math.min(minTopY, y1, y2);
+        const pillY = Math.max(chartArea.top - 18, highestVisualY - pillH - 6);
+        const pillX = centerX - pillW / 2;
+
+        // Rounded pill background
+        ctx.beginPath();
+        const r = 5;
+        ctx.moveTo(pillX + r, pillY);
+        ctx.lineTo(pillX + pillW - r, pillY);
+        ctx.quadraticCurveTo(pillX + pillW, pillY, pillX + pillW, pillY + r);
+        ctx.lineTo(pillX + pillW, pillY + pillH - r);
+        ctx.quadraticCurveTo(pillX + pillW, pillY + pillH, pillX + pillW - r, pillY + pillH);
+        ctx.lineTo(pillX + r, pillY + pillH);
+        ctx.quadraticCurveTo(pillX, pillY + pillH, pillX, pillY + pillH - r);
+        ctx.lineTo(pillX, pillY + r);
+        ctx.quadraticCurveTo(pillX, pillY, pillX + r, pillY);
+        ctx.closePath();
+
+        ctx.fillStyle = palette.pillBg;
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = color;
+        ctx.stroke();
+
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, centerX, pillY + pillH / 2 + 0.5);
+      }
+
+      ctx.restore();
+    },
+  };
+
+  Chart.register(singleTooltipPlugin, crosshairPlugin, slotTrendPlugin);
 
   // --- KPI rendering ---
   function renderKPIs() {
@@ -702,28 +875,50 @@
     });
   }
 
-  // --- Chart 2: % Held Down ---
-  function renderHeldDownChart(days, palette) {
-    destroyChart('heldDown');
-    const ctx = document.getElementById('chart-held-down');
+  // --- Chart 2: Emesis (mL) & % Held Down (Combined Dual-Axis) ---
+  function renderEmesisHeldChart(days, palette) {
+    destroyChart('emesisHeld');
+    const ctx = document.getElementById('chart-emesis-held');
 
-    const values = days.map((d) => +(d.pctHeldDown * 100).toFixed(2));
-    const minObserved = Math.min(...values);
-    const yMin = minObserved < 75 ? Math.max(0, Math.floor((minObserved - 5) / 5) * 5) : 75;
+    const heldValues = days.map((d) => +(d.pctHeldDown * 100).toFixed(2));
+    const emesisValues = days.map((d) => Math.round(d.emesis));
 
-    state.charts.heldDown = new Chart(ctx, {
-      type: 'bar',
+    const minHeld = Math.min(...heldValues);
+    const yHeldMin = minHeld < 75 ? Math.max(0, Math.floor((minHeld - 5) / 5) * 5) : 75;
+    const maxEmesis = Math.max(...emesisValues, 30);
+    const yEmesisMax = Math.ceil((maxEmesis * 1.25) / 10) * 10;
+
+    state.charts.emesisHeld = new Chart(ctx, {
       data: {
         labels: days.map((d) => d.dateInfo.shortLabel),
         datasets: [
           {
+            type: 'line',
             label: '% Held Down',
-            data: values,
+            data: heldValues,
+            yAxisID: 'yHeld',
+            borderColor: palette.primary,
             backgroundColor: palette.primary,
-            hoverBackgroundColor: palette.best,
+            borderWidth: 2.75,
+            pointRadius: 4.5,
+            pointHoverRadius: 7,
+            tension: 0.25,
+            fill: false,
+            order: 1,
+          },
+          {
+            type: 'bar',
+            label: 'Emesis (mL)',
+            data: emesisValues,
+            yAxisID: 'yEmesis',
+            backgroundColor: palette.emesisBar,
+            hoverBackgroundColor: palette.emesisBarHover,
+            borderColor: palette.emesisBarBorder,
+            borderWidth: 1.25,
             borderRadius: 6,
             borderSkipped: false,
-            maxBarThickness: 42,
+            maxBarThickness: 44,
+            order: 2,
           },
         ],
       },
@@ -734,7 +929,19 @@
         interaction: { mode: 'index', intersect: false },
         plugins: {
           stockCrosshair: { enabled: true },
-          legend: { display: false },
+          legend: {
+            position: 'top',
+            align: 'start',
+            labels: {
+              color: palette.muted,
+              usePointStyle: true,
+              pointStyle: 'circle',
+              boxWidth: 8,
+              boxHeight: 8,
+              padding: 14,
+              font: { family: 'Inter, sans-serif', size: 11.5, weight: '600' },
+            },
+          },
           tooltip: {
             ...baseTooltipConfig(palette),
             callbacks: {
@@ -743,15 +950,17 @@
                 return formatMonthDayYear(d.dateInfo);
               },
               label(context) {
-                return ` Held Down: ${context.parsed.y.toFixed(1)}%`;
+                if (context.dataset.yAxisID === 'yHeld') {
+                  return ` Held Down: ${context.parsed.y.toFixed(1)}%`;
+                }
+                return ` Emesis: ${context.parsed.y} mL`;
               },
-              afterLabel(context) {
-                const d = days[context.dataIndex];
+              footer(items) {
+                if (!items.length) return '';
+                const d = days[items[0].dataIndex];
                 const heldMl = Math.round(d.totalFed - d.emesis);
-                return [
-                  ` Retained: ${heldMl} / ${Math.round(d.totalFed)} mL`,
-                  ` Emesis: ${Math.round(d.emesis)} mL`,
-                ];
+                const episodes = d.feeds.filter((f) => f.emesis > 0).length;
+                return `Retained: ${heldMl} / ${Math.round(d.totalFed)} mL • Emesis in ${episodes}/${d.feedCount} feeds`;
               },
             },
           },
@@ -761,85 +970,29 @@
             grid: { display: false },
             ticks: { color: palette.muted, font: { family: 'Inter, sans-serif', size: 11 } },
           },
-          y: {
-            min: yMin,
+          yHeld: {
+            type: 'linear',
+            position: 'left',
+            min: yHeldMin,
             max: 100,
             grid: { color: palette.grid },
             border: { display: false },
             ticks: {
-              color: palette.muted,
-              font: { family: 'Inter, sans-serif', size: 11 },
+              color: palette.primary,
+              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
               callback: (v) => `${v}%`,
             },
           },
-        },
-      },
-    });
-  }
-
-  // --- Chart 3: Emesis (mL) ---
-  function renderEmesisChart(days, palette) {
-    destroyChart('emesis');
-    const ctx = document.getElementById('chart-emesis');
-
-    state.charts.emesis = new Chart(ctx, {
-      type: 'bar',
-      data: {
-        labels: days.map((d) => d.dateInfo.shortLabel),
-        datasets: [
-          {
-            label: 'Emesis (mL)',
-            data: days.map((d) => Math.round(d.emesis)),
-            backgroundColor: palette.emesis,
-            hoverBackgroundColor: palette.emesisHover,
-            borderRadius: 6,
-            borderSkipped: false,
-            maxBarThickness: 42,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        events: baseEvents(),
-        interaction: { mode: 'index', intersect: false },
-        plugins: {
-          stockCrosshair: { enabled: true },
-          legend: { display: false },
-          tooltip: {
-            ...baseTooltipConfig(palette),
-            callbacks: {
-              title(items) {
-                const d = days[items[0].dataIndex];
-                return formatMonthDayYear(d.dateInfo);
-              },
-              label(context) {
-                return ` Emesis: ${context.parsed.y} mL`;
-              },
-              afterLabel(context) {
-                const d = days[context.dataIndex];
-                const episodes = d.feeds.filter((f) => f.emesis > 0).length;
-                return [
-                  ` % Held Down: ${formatPct(d.pctHeldDown)}`,
-                  ` Feeds with emesis: ${episodes} of ${d.feedCount}`,
-                ];
-              },
-            },
-          },
-        },
-        scales: {
-          x: {
-            grid: { display: false },
-            ticks: { color: palette.muted, font: { family: 'Inter, sans-serif', size: 11 } },
-          },
-          y: {
-            beginAtZero: true,
-            suggestedMax: 40,
-            grid: { color: palette.grid },
+          yEmesis: {
+            type: 'linear',
+            position: 'right',
+            min: 0,
+            max: yEmesisMax,
+            grid: { drawOnChartArea: false },
             border: { display: false },
             ticks: {
-              color: palette.muted,
-              font: { family: 'Inter, sans-serif', size: 11 },
+              color: palette.emesisBarBorder,
+              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
               callback: (v) => `${v} mL`,
             },
           },
@@ -958,10 +1111,40 @@
     });
   }
 
-  // --- Chart 5: %PO by Time Started and Date ---
+  // --- Per-feeding-window linear trend helper ---
+  function computeSlotTrends(days, slots) {
+    return slots.map((slot) => {
+      const pts = [];
+      for (const d of days) {
+        const m = summarizeBucket(d.bySlot.get(slot));
+        if (m) pts.push({ x: d.serial, y: m.pct });
+      }
+      if (pts.length < 2) {
+        return { count: pts.length, slope: 0, startVal: null, endVal: null };
+      }
+      const n = pts.length;
+      const xBar = pts.reduce((s, p) => s + p.x, 0) / n;
+      const yBar = pts.reduce((s, p) => s + p.y, 0) / n;
+      let num = 0;
+      let den = 0;
+      for (const p of pts) {
+        const dx = p.x - xBar;
+        num += dx * (p.y - yBar);
+        den += dx * dx;
+      }
+      const slope = den > 0 ? num / den : 0; // percentage points per day
+      const intercept = yBar - slope * xBar;
+      const startVal = slope * pts[0].x + intercept;
+      const endVal = slope * pts[n - 1].x + intercept;
+      return { count: n, slope, intercept, startVal, endVal };
+    });
+  }
+
+  // --- Chart 4: %PO by Time Started and Date (with per-window trends) ---
   function renderBySlotDateChart(days, slots, palette) {
     destroyChart('bySlotDate');
     const ctx = document.getElementById('chart-by-slot-date');
+    const slotTrends = computeSlotTrends(days, slots);
 
     const datasets = days.map((d, dIdx) => {
       const color = palette.series[dIdx % palette.series.length];
@@ -988,9 +1171,13 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        layout: {
+          padding: { top: 8 },
+        },
         events: baseEvents(),
         interaction: { mode: 'nearest', axis: 'xy', intersect: false },
         plugins: {
+          slotTrend: { enabled: true, trends: slotTrends },
           legend: {
             position: 'top',
             align: 'start',
@@ -1000,7 +1187,7 @@
               pointStyle: 'rectRounded',
               boxWidth: 9,
               boxHeight: 9,
-              padding: 10,
+              padding: 12,
               font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
             },
           },
@@ -1025,6 +1212,13 @@
                 if (m.totalEmesis > 0) lines.push(` Emesis: ${m.totalEmesis} mL`);
                 if (m.count > 1) lines.push(` Avg of ${m.count} feeds in this slot`);
                 return lines;
+              },
+              footer(items) {
+                if (!items.length) return '';
+                const tr = slotTrends[items[0].dataIndex];
+                if (!tr || tr.count < 2) return '';
+                const sign = tr.slope > 0.05 ? '+' : '';
+                return `Window trend: ${sign}${tr.slope.toFixed(1)}%/day (${tr.count} days)`;
               },
             },
           },
@@ -1089,6 +1283,137 @@
     document.getElementById('sort-label').textContent = state.tableDesc ? 'Newest first' : 'Oldest first';
   }
 
+  // --- Missed Data Warnings ---
+  function computeMissingDataWarnings(daily) {
+    if (!daily.length) return [];
+
+    // Determine expected daily slots: any canonical slot appearing on >= 50% of logged days
+    // (defaults to slots 1-7 when history is very short)
+    let expectedSlots;
+    if (daily.length < 3) {
+      expectedSlots = CANONICAL_SLOTS.slice(0, 7);
+    } else {
+      const counts = new Map();
+      for (const d of daily) {
+        for (const s of d.bySlot.keys()) {
+          counts.set(s, (counts.get(s) || 0) + 1);
+        }
+      }
+      expectedSlots = CANONICAL_SLOTS.filter((s) => (counts.get(s) || 0) >= daily.length * 0.5);
+      if (!expectedSlots.length) expectedSlots = CANONICAL_SLOTS.slice(0, 7);
+    }
+
+    const now = new Date();
+    const todaySerial = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
+    const firstSerial = daily[0].serial;
+    const latestSerial = daily[daily.length - 1].serial;
+    const bySerial = new Map(daily.map((d) => [d.serial, d]));
+
+    const warnings = [];
+
+    for (let serial = firstSerial; serial <= latestSerial; serial++) {
+      const d = bySerial.get(serial);
+      const dInfo = d ? d.dateInfo : serialToDateInfo(serial);
+
+      if (!d) {
+        warnings.push({
+          serial,
+          dateLabel: formatMonthDay(dInfo),
+          type: 'missing-day',
+          message: 'No feeds logged for this entire day',
+          chips: [],
+        });
+        continue;
+      }
+
+      const isCompletedDay = serial < latestSerial || serial < todaySerial;
+      if (isCompletedDay) {
+        const missing = expectedSlots.filter((s) => !d.bySlot.has(s));
+        if (missing.length) {
+          warnings.push({
+            serial,
+            dateLabel: formatMonthDay(dInfo),
+            type: 'missing-slots',
+            message: `Missing ${missing.length === 1 ? 'feed window' : `${missing.length} feed windows`}:`,
+            chips: missing,
+          });
+        }
+      } else {
+        // Latest / in-progress day: only warn about skipped earlier slots before the latest logged slot
+        let maxLoggedIdx = -1;
+        for (const s of d.bySlot.keys()) {
+          const idx = expectedSlots.indexOf(s);
+          if (idx > maxLoggedIdx) maxLoggedIdx = idx;
+        }
+        if (maxLoggedIdx > 0) {
+          const skipped = expectedSlots.slice(0, maxLoggedIdx).filter((s) => !d.bySlot.has(s));
+          if (skipped.length) {
+            warnings.push({
+              serial,
+              dateLabel: formatMonthDay(dInfo),
+              type: 'skipped-slots',
+              message: `Skipped earlier ${skipped.length === 1 ? 'window' : 'windows'}:`,
+              chips: skipped,
+            });
+          }
+        }
+      }
+
+      // Check for accidental duplicate slot entries on the same day
+      const dupes = [];
+      for (const [slot, list] of d.bySlot.entries()) {
+        if (list.length > 1) dupes.push(`${slot} (×${list.length})`);
+      }
+      if (dupes.length) {
+        warnings.push({
+          serial,
+          dateLabel: formatMonthDay(dInfo),
+          type: 'duplicate-slots',
+          message: 'Duplicate entries logged:',
+          chips: dupes,
+        });
+      }
+    }
+
+    // Newest first
+    return warnings.sort((a, b) => b.serial - a.serial);
+  }
+
+  function renderWarnings() {
+    const section = document.getElementById('warnings-section');
+    const icon = document.getElementById('warnings-icon');
+    const sub = document.getElementById('warnings-sub');
+    const list = document.getElementById('warnings-list');
+
+    const warnings = computeMissingDataWarnings(state.daily);
+
+    if (!warnings.length) {
+      section.classList.remove('has-warnings');
+      section.classList.add('all-clear');
+      icon.textContent = '✓';
+      sub.textContent = `All expected feed windows are logged across ${state.daily.length} days.`;
+      list.innerHTML = '';
+      return;
+    }
+
+    section.classList.remove('all-clear');
+    section.classList.add('has-warnings');
+    icon.textContent = '!';
+    sub.textContent = `${warnings.length} missed or irregular ${warnings.length === 1 ? 'entry' : 'entries'} detected`;
+
+    list.innerHTML = warnings
+      .map((w) => {
+        const chipsHtml = w.chips.map((c) => `<span class="warning-chip">${c}</span>`).join('');
+        return `
+          <li class="warning-item">
+            <span class="warning-date">${w.dateLabel}</span>
+            <span class="warning-detail">${w.message} ${chipsHtml}</span>
+          </li>
+        `;
+      })
+      .join('');
+  }
+
   function updateRangeTags(visibleDays) {
     const label =
       state.range === 'all'
@@ -1109,11 +1434,11 @@
     renderKPIs();
     updateRangeTags(visibleDays);
     renderPoRangesChart(visibleDays, palette);
-    renderHeldDownChart(visibleDays, palette);
-    renderEmesisChart(visibleDays, palette);
+    renderEmesisHeldChart(visibleDays, palette);
     renderByDateSlotChart(visibleDays, activeSlots, palette);
     renderBySlotDateChart(visibleDays, activeSlots, palette);
     renderTable();
+    renderWarnings();
   }
 
   // --- Data fetching (CSV fetch + CORS-free JSONP fallback for file:// and strict environments) ---
@@ -1287,6 +1612,24 @@
       if (mq.addEventListener) mq.addEventListener('change', onSchemeChange);
       else if (mq.addListener) mq.addListener(onSchemeChange);
     }
+
+    // Dismiss chart tooltips when tapping/clicking outside any chart canvas,
+    // and clear all other charts immediately when tapping a different chart.
+    const handleOutsideOrSwitch = (e) => {
+      const target = e.target;
+      const canvas = target && target.closest ? target.closest('.chart-wrap canvas') : null;
+      if (!canvas) {
+        dismissAllTooltips();
+        return;
+      }
+      const targetChart = Object.values(state.charts).find((ch) => ch && ch.canvas === canvas) || null;
+      dismissAllTooltips(targetChart);
+    };
+
+    document.addEventListener('pointerdown', handleOutsideOrSwitch, { passive: true });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') dismissAllTooltips();
+    });
   }
 
   document.addEventListener('DOMContentLoaded', () => {
