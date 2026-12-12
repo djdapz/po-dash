@@ -34,7 +34,6 @@
     regression: null,
     range: '7', // '7' | '14' | 'all'
     fortUnit: 'kcal', // 'kcal' | 'ml'
-    breakdownMode: 'nipple', // 'nipple' | 'volume'
     expandedDays: new Set(),
     tableDesc: true,
     charts: {},
@@ -2309,83 +2308,59 @@
     });
   }
 
-  // --- Insight Card 2: Bottle / Nipple & Bottle Size Breakdown ---
-  function computeBreakdownGroups(days, mode) {
+  // --- Insight Card 2: Bottle & Nipple Comparison ---
+  function computeBreakdownGroups(days) {
     const feeds = days.flatMap((d) => d.feeds);
     const groups = new Map();
     let unrecordedCount = 0;
 
     for (const f of feeds) {
-      let key = '';
-      if (mode === 'nipple') {
-        const parts = [f.bottleType, f.nipple].filter(Boolean);
-        if (!parts.length) {
-          unrecordedCount++;
-          continue;
-        }
-        key = parts.join(' • ');
-      } else {
-        key = `${Math.round(f.amountBottle)} mL`;
+      const parts = [f.bottleType, f.nipple].filter(Boolean);
+      if (!parts.length) {
+        unrecordedCount++;
+        continue;
       }
+      const key = parts.join(' • ');
 
       if (!groups.has(key)) {
-        groups.set(key, {
-          label: key,
-          sortNum: mode === 'volume' ? f.amountBottle : 0,
-          feeds: [],
-        });
+        groups.set(key, { label: key, feeds: [] });
       }
       groups.get(key).feeds.push(f);
     }
 
-    const items = Array.from(groups.values()).map((g) => {
-      const count = g.feeds.length;
-      const sumEntered = g.feeds.reduce((s, f) => s + f.amountEntered, 0);
-      const sumPO = g.feeds.reduce((s, f) => s + f.amountPO, 0);
-      const sumEmesis = g.feeds.reduce((s, f) => s + f.emesis, 0);
-      const episodes = g.feeds.filter((f) => f.emesis > 0).length;
-      const avgPctPO = g.feeds.reduce((s, f) => s + f.pctPO, 0) / count;
-      const avgEmesis = sumEmesis / count;
-      const pctHeldDown = sumEntered > 0 ? Math.max(0, sumEntered - sumEmesis) / sumEntered : null;
-      return {
-        label: g.label,
-        sortNum: g.sortNum,
-        count,
-        avgPctPO,
-        avgEmesis,
-        episodes,
-        pctHeldDown,
-        avgPOml: sumPO / count,
-      };
-    });
-
-    if (mode === 'volume') {
-      items.sort((a, b) => a.sortNum - b.sortNum);
-    } else {
-      items.sort((a, b) => b.avgPctPO - a.avgPctPO);
-    }
+    const items = Array.from(groups.values())
+      .map((g) => {
+        const count = g.feeds.length;
+        const sumEntered = g.feeds.reduce((s, f) => s + f.amountEntered, 0);
+        const sumPO = g.feeds.reduce((s, f) => s + f.amountPO, 0);
+        const sumEmesis = g.feeds.reduce((s, f) => s + f.emesis, 0);
+        const episodes = g.feeds.filter((f) => f.emesis > 0).length;
+        const avgPctPO = g.feeds.reduce((s, f) => s + f.pctPO, 0) / count;
+        const avgEmesis = sumEmesis / count;
+        const pctHeldDown = sumEntered > 0 ? Math.max(0, sumEntered - sumEmesis) / sumEntered : null;
+        return {
+          label: g.label,
+          count,
+          avgPctPO,
+          avgEmesis,
+          episodes,
+          pctHeldDown,
+          avgPOml: sumPO / count,
+        };
+      })
+      .sort((a, b) => b.avgPctPO - a.avgPctPO);
 
     return { items, unrecordedCount, totalFeeds: feeds.length };
   }
 
   function renderBreakdown(days) {
     const listEl = document.getElementById('breakdown-list');
-    const subEl = document.getElementById('breakdown-sub');
     const footEl = document.getElementById('breakdown-footnote');
 
-    const mode = state.breakdownMode;
-    subEl.textContent =
-      mode === 'nipple'
-        ? 'Avg %PO vs. emesis by bottle & nipple type'
-        : 'Avg %PO vs. emesis by bottle size (mL)';
-
-    const { items, unrecordedCount, totalFeeds } = computeBreakdownGroups(days, mode);
+    const { items, unrecordedCount, totalFeeds } = computeBreakdownGroups(days);
 
     if (!items.length) {
-      listEl.innerHTML =
-        mode === 'nipple'
-          ? '<div class="breakdown-empty">No bottle/nipple types recorded in this date range.</div>'
-          : '<div class="breakdown-empty">No feed data available.</div>';
+      listEl.innerHTML = '<div class="breakdown-empty">No bottle/nipple types recorded in this date range.</div>';
       footEl.textContent = '';
       return;
     }
@@ -2415,7 +2390,7 @@
       })
       .join('');
 
-    if (mode === 'nipple' && unrecordedCount > 0) {
+    if (unrecordedCount > 0) {
       footEl.textContent = `${unrecordedCount} of ${totalFeeds} feeds in this range did not have nipple recorded.`;
     } else {
       footEl.textContent = `Based on ${totalFeeds} feeds in selected range.`;
@@ -2714,6 +2689,7 @@
     document.getElementById('tag-date-slot').textContent = label;
     document.getElementById('tag-slot-date').textContent = label;
     document.getElementById('tag-emesis-slot').textContent = label;
+    document.getElementById('tag-nipple').textContent = label;
   }
 
   function renderAll() {
@@ -2896,21 +2872,6 @@
         if (state.feeds.length) {
           renderFortificationAnalysis(state.feeds, getPalette());
         }
-      });
-    });
-
-    // Breakdown toggle (Nipple / Bottle mL)
-    document.querySelectorAll('.mini-seg-btn[data-breakdown]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextMode = btn.dataset.breakdown;
-        if (nextMode === state.breakdownMode) return;
-        state.breakdownMode = nextMode;
-        document.querySelectorAll('.mini-seg-btn[data-breakdown]').forEach((b) => {
-          const active = b.dataset.breakdown === nextMode;
-          b.classList.toggle('active', active);
-          b.setAttribute('aria-pressed', String(active));
-        });
-        renderBreakdown(getVisibleDays());
       });
     });
 

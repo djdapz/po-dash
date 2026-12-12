@@ -77,7 +77,7 @@ Context and invariants for coding agents working on this dashboard.
   3. Hero 2 (`.card-highlight` teal accent): `Daily Volume Digested & % of Target` (4-segment bars stacked to full daily offered volume: `Digested (PO)` teal + `Digested (Tubed)` sky-teal + `Emesis` sickly olive-green + `Discarded` light grey, paired with `% of Target` line).
   4. `Fortification Impact: Emesis vs. Digested Intake` (single Y-axis, tightly clumped stacked bars matching Chart 2's palette — `Digested` teal + `Emesis` olive-green + `Discarded` light grey = `Offered`, with `kcal` | `mL` header toggle, direct bar labels via `fortBarLabelsPlugin`, stat cards, and comparative takeaway banner).
   5. Combined `Emesis & % Held Down` dual-axis chart (do NOT split back into two redundant charts).
-  6. `%PO by Date and Time Started`, `%PO by Time Started and Date` (with per-window `slotTrendPlugin` trend lines + slope pills), `Emesis by Feed Window` (with `episodes/feeds` labels), and `Flow & Volume Comparison` (`Nipple` | `Bottle mL` toggle).
+  6. `%PO by Date and Time Started`, `%PO by Time Started and Date` (with per-window `slotTrendPlugin` trend lines + slope pills), `Emesis by Feed Window` (with `episodes/feeds` labels), and `Bottle & Nipple Comparison` (nipple/bottle flow only — `Bottle mL` breakdown removed as unhelpful).
   7. Expandable `Daily Feeding Summary` table (tap row to inspect individual feeds, chips & notes) + bottom `Data Completeness` warnings.
 - **Interaction Invariants (do not regress):**
   - **Global `user-select: none`** on `body` (prevents accidental mobile text highlighting when scrubbing/tapping).
@@ -89,10 +89,10 @@ Context and invariants for coding agents working on this dashboard.
 
 ## 5. Recent Changes, Open Items & Gotchas
 
-- **Recently Shipped:** Renamed `Amount Not Finished` support, chronological carry-forward for change columns, 4th KPI card (`Latest Day Digested`), 2nd highlighted `Daily Volume Digested & % of Target` chart (stacked up to full daily offered target with `Digested (PO)` + `Digested (Tubed)` + olive-green `Emesis` + light-grey `Discarded`), single-axis clumped stacked `Fortification Impact` chart (`kcal` | `mL` toggle + direct bar labels + calorie summary strip), and 8-column Daily Summary table (`Target | Tubed | Disc. | % PO | Emesis | Digested | % Target`).
+- **Recently Shipped:** Renamed `Amount Not Finished` support, chronological carry-forward for change columns, 4th KPI card (`Latest Day Digested`), 2nd highlighted `Daily Volume Digested & % of Target` chart (stacked up to full daily offered target with `Digested (PO)` + `Digested (Tubed)` + olive-green `Emesis` + light-grey `Discarded`), single-axis clumped stacked `Fortification Impact` chart (`kcal` | `mL` toggle + direct bar labels + calorie summary strip), simplified `Bottle & Nipple Comparison` card (removed `Bottle mL` toggle), and 8-column Daily Summary table (`Target | Tubed | Disc. | % PO | Emesis | Digested | % Target`).
 - **Open / Pending Feedback:**
   - Confirm whether user wants `Amount Not Finished` to remain an Event (blank = `0`) as implemented, vs. `Amount in Bottle` carrying forward when blank.
-- **Subtle Invariants:** Every `getElementById()` in `app.js` must match `index.html` (currently 48 IDs); `renderAll()` must re-render all charts cleanly on theme toggle and range (`7D`/`14D`/`All`) switch without leaking Chart.js instances (`destroyChart`); `.mini-seg-btn` listeners must stay scoped (`[data-fort-unit]` vs `[data-breakdown]`).
+- **Subtle Invariants:** Every `getElementById()` in `app.js` must match `index.html` (currently 48 IDs); `renderAll()` must re-render all charts cleanly on theme toggle and range (`7D`/`14D`/`All`) switch without leaking Chart.js instances (`destroyChart`).
 
 ---
 
