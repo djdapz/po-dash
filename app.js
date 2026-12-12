@@ -28,12 +28,15 @@
     8: '8 (11 PM)',
   };
 
+  const OVERNIGHT_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)', '8 (11 PM)']);
+
   const state = {
     feeds: [],
     daily: [],
     regression: null,
     range: '7', // '7' | '14' | 'all'
     fortUnit: 'kcal', // 'kcal' | 'pct'
+    trialScope: 'trial', // 'trial' | 'unfort'
     expandedDays: new Set(),
     tableDesc: true,
     charts: {},
@@ -1109,6 +1112,345 @@
     const cls = (isUp === positiveIsGood) ? 'up' : 'down';
     const sign = isUp ? '+' : '';
     return `<span class="delta ${cls}">${sign}${diff.toFixed(1)}${unit}</span>`;
+  }
+
+  // --- Trial Decision Dials (4 SVG Red / Yellow / Green Gauges) ---
+  function selectTrialFeeds(allFeeds, scope = state.trialScope) {
+    if (!allFeeds.length) {
+      return { feeds: [], label: 'No feeds logged yet' };
+    }
+
+    if (scope === 'unfort') {
+      const unfortFeeds = allFeeds.filter((f) => f.fortInfo && f.fortInfo.isUnfortified);
+      if (unfortFeeds.length) {
+        return { feeds: unfortFeeds, label: 'All unfortified feeds' };
+      }
+      return { feeds: allFeeds, label: 'All logged feeds (no unfortified feeds recorded yet)' };
+    }
+
+    // Current Trial: trailing contiguous streak matching the latest feed's trial state
+    const latest = allFeeds[allFeeds.length - 1];
+    const latestBoth = latest.isDiscarded && latest.fortInfo && latest.fortInfo.isUnfortified;
+    const latestUnfort = latest.fortInfo && latest.fortInfo.isUnfortified;
+    const latestDisc = latest.isDiscarded;
+
+    let predicate = null;
+    let prefix = '';
+    if (latestBoth) {
+      predicate = (f) => f.isDiscarded && f.fortInfo && f.fortInfo.isUnfortified;
+      prefix = 'Tube-free & unfortified since';
+    } else if (latestUnfort) {
+      predicate = (f) => f.fortInfo && f.fortInfo.isUnfortified;
+      prefix = 'Unfortified streak since';
+    } else if (latestDisc) {
+      predicate = (f) => f.isDiscarded;
+      prefix = 'Tube-free streak since';
+    }
+
+    if (predicate) {
+      let startIdx = allFeeds.length - 1;
+      while (startIdx > 0 && predicate(allFeeds[startIdx - 1])) {
+        startIdx--;
+      }
+      const streak = allFeeds.slice(startIdx);
+      const first = streak[0];
+      const slotShort = first.slot ? first.slot.replace(/^\d+\s*\(([^)]+)\)$/, '$1') : '';
+      return {
+        feeds: streak,
+        label: `${prefix} ${formatMonthDay(first.dateInfo)}${slotShort ? ` ${slotShort}` : ''}`,
+      };
+    }
+
+    // Fallback: latest 2 days
+    const maxSerial = latest.serial;
+    const recent = allFeeds.filter((f) => f.serial >= maxSerial - 1);
+    return { feeds: recent, label: 'Latest 2 days' };
+  }
+
+  function computeTrialDials(allFeeds, daily = state.daily, scope = state.trialScope) {
+    const { feeds, label } = selectTrialFeeds(allFeeds, scope);
+    const fullDays = (daily || []).filter((d) => d.weight >= 0.9);
+    const refDailyMl = fullDays.length
+      ? fullDays[fullDays.length - 1].totalFed
+      : daily && daily.length
+        ? daily[daily.length - 1].totalFed
+        : 760;
+
+    const dayFullMlMap = new Map();
+    for (const d of daily || []) {
+      const fullMl = d.weight >= 0.9 || !fullDays.length ? d.totalFed : refDailyMl;
+      dayFullMlMap.set(d.dateKey, fullMl);
+    }
+
+    let dayEquivalents = 0;
+    let sumDigestedShare = 0;
+    let sumEmesisShare = 0;
+    let sumBottle = 0;
+    let sumPO = 0;
+    let episodes = 0;
+
+    let nightBottle = 0;
+    let nightPO = 0;
+    let nightCount = 0;
+
+    for (const f of feeds) {
+      const dayFullMl = dayFullMlMap.get(f.dateKey) || refDailyMl || f.amountBottle;
+      const invDay = dayFullMl > 0 ? 1 / dayFullMl : 0;
+
+      dayEquivalents += f.amountBottle * invDay;
+      sumDigestedShare += f.amountDigested * invDay;
+      sumEmesisShare += f.emesis * invDay;
+      sumBottle += f.amountBottle;
+      sumPO += f.amountPO;
+      if (f.emesis > 0) episodes++;
+
+      if (OVERNIGHT_SLOTS.has(f.slot)) {
+        nightBottle += f.amountBottle;
+        nightPO += f.amountPO;
+        nightCount++;
+      }
+    }
+
+    const pctDigested = dayEquivalents > 0 ? sumDigestedShare / dayEquivalents : null;
+    const dailyDigestedMl = pctDigested !== null ? pctDigested * refDailyMl : null;
+    const overallPctPO = sumBottle > 0 ? (sumPO / sumBottle) * 100 : null;
+    const overnightPctPO = nightBottle > 0 ? (nightPO / nightBottle) * 100 : null;
+    const emesisPct = dayEquivalents > 0 ? (sumEmesisShare / dayEquivalents) * 100 : null;
+    const dailyEmesisMl = emesisPct !== null ? (emesisPct / 100) * refDailyMl : null;
+
+    const digMax = Math.max(780, Math.ceil(refDailyMl / 20) * 20);
+    const dials = [
+      {
+        id: 'digested',
+        title: 'Daily Digested Pace',
+        value: dailyDigestedMl,
+        displayValue: dailyDigestedMl !== null ? `${Math.round(dailyDigestedMl)} mL/d` : '—',
+        status:
+          dailyDigestedMl === null
+            ? 'waiting'
+            : dailyDigestedMl >= 650
+              ? 'win'
+              : dailyDigestedMl >= 580
+                ? 'mixed'
+                : 'danger',
+        min: 400,
+        max: digMax,
+        t1: 580,
+        t2: 650,
+        t1Label: '580',
+        t2Label: '650',
+        zones: ['danger', 'mixed', 'win'],
+        detail:
+          pctDigested !== null
+            ? `${(pctDigested * 100).toFixed(1)}% of ${Math.round(refDailyMl)} mL target`
+            : 'Waiting for feeds',
+        goal: 'Win ≥ 650 • Red < 580 mL',
+      },
+      {
+        id: 'overall-po',
+        title: 'Overall %PO',
+        value: overallPctPO,
+        displayValue: overallPctPO !== null ? `${overallPctPO.toFixed(1)}%` : '—',
+        status:
+          overallPctPO === null
+            ? 'waiting'
+            : overallPctPO >= 85
+              ? 'win'
+              : overallPctPO >= 75
+                ? 'mixed'
+                : 'danger',
+        min: 40,
+        max: 100,
+        t1: 75,
+        t2: 85,
+        t1Label: '75%',
+        t2Label: '85%',
+        zones: ['danger', 'mixed', 'win'],
+        detail:
+          sumBottle > 0
+            ? `${Math.round(sumPO)} / ${Math.round(sumBottle)} mL • ${feeds.length} feed${feeds.length === 1 ? '' : 's'}`
+            : 'Waiting for feeds',
+        goal: 'Win ≥ 85% • Red < 75%',
+      },
+      {
+        id: 'overnight-po',
+        title: 'Overnight %PO',
+        value: overnightPctPO,
+        displayValue: overnightPctPO !== null ? `${overnightPctPO.toFixed(1)}%` : '—',
+        status:
+          overnightPctPO === null
+            ? 'waiting'
+            : overnightPctPO >= 80
+              ? 'win'
+              : overnightPctPO >= 65
+                ? 'mixed'
+                : 'danger',
+        min: 35,
+        max: 100,
+        t1: 65,
+        t2: 80,
+        t1Label: '65%',
+        t2Label: '80%',
+        zones: ['danger', 'mixed', 'win'],
+        detail:
+          nightCount > 0
+            ? `${Math.round(nightPO)} / ${Math.round(nightBottle)} mL • ${nightCount} night feed${nightCount === 1 ? '' : 's'}`
+            : 'No overnight feeds yet (11p/2a/5a)',
+        goal: 'Win ≥ 80% • Red < 65%',
+      },
+      {
+        id: 'emesis-rate',
+        title: 'Emesis Rate',
+        value: emesisPct,
+        displayValue: emesisPct !== null ? `${emesisPct.toFixed(1)}%` : '—',
+        status:
+          emesisPct === null
+            ? 'waiting'
+            : emesisPct < 5
+              ? 'win'
+              : emesisPct < 8
+                ? 'mixed'
+                : 'danger',
+        min: 0,
+        max: 15,
+        t1: 5,
+        t2: 8,
+        t1Label: '5%',
+        t2Label: '8%',
+        zones: ['win', 'mixed', 'danger'],
+        detail:
+          dailyEmesisMl !== null
+            ? `${episodes}/${feeds.length} feeds • ${Math.round(dailyEmesisMl)} mL/d`
+            : 'Waiting for feeds',
+        goal: 'Win < 5% • Red ≥ 8%',
+      },
+    ];
+
+    return {
+      feeds,
+      label,
+      dayEquivalents,
+      refDailyMl,
+      dials,
+    };
+  }
+
+  function buildDialSvg(dial) {
+    const cx = 100;
+    const cy = 104;
+    const r = 72;
+    const sw = 15;
+    const gap = 0.008;
+
+    const zoneColor = {
+      win: 'var(--dial-win)',
+      mixed: 'var(--dial-mixed)',
+      danger: 'var(--dial-danger)',
+      waiting: 'var(--border-strong)',
+    };
+
+    const pt = (t, rad = r) => {
+      const ang = Math.PI * (1 - t);
+      return [cx + rad * Math.cos(ang), cy - rad * Math.sin(ang)];
+    };
+
+    const arcPath = (t0, t1) => {
+      const [x0, y0] = pt(t0);
+      const [x1, y1] = pt(t1);
+      return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+    };
+
+    const p1 = (dial.t1 - dial.min) / (dial.max - dial.min);
+    const p2 = (dial.t2 - dial.min) / (dial.max - dial.min);
+    const dimOpacity = dial.status === 'waiting' ? '0.32' : '0.92';
+
+    const [sx, sy] = pt(0);
+    const [ex, ey] = pt(1);
+
+    // Threshold labels positioned just outside the gauge arc
+    const [l1x, l1y] = pt(p1, r + 15);
+    const [l2x, l2y] = pt(p2, r + 15);
+
+    let needleHtml = '';
+    if (dial.value !== null) {
+      const tVal = Math.max(0, Math.min(1, (dial.value - dial.min) / (dial.max - dial.min)));
+      const ang = Math.PI * (1 - tVal);
+      const tipLen = r - 11;
+      const tailLen = 9;
+      const halfW = 3.2;
+
+      const tipX = cx + tipLen * Math.cos(ang);
+      const tipY = cy - tipLen * Math.sin(ang);
+      const tailX = cx - tailLen * Math.cos(ang);
+      const tailY = cy + tailLen * Math.sin(ang);
+      const perpX = Math.sin(ang) * halfW;
+      const perpY = Math.cos(ang) * halfW;
+
+      const points = [
+        `${tipX.toFixed(2)},${tipY.toFixed(2)}`,
+        `${(tailX + perpX).toFixed(2)},${(tailY + perpY).toFixed(2)}`,
+        `${(tailX - perpX).toFixed(2)},${(tailY - perpY).toFixed(2)}`,
+      ].join(' ');
+
+      const activeCol = zoneColor[dial.status] || 'var(--text)';
+      needleHtml = `
+        <polygon points="${points}" fill="var(--text)" opacity="0.92" />
+        <circle cx="${cx}" cy="${cy}" r="7.5" fill="${activeCol}" stroke="var(--surface-subtle)" stroke-width="2.5" />
+      `;
+    } else {
+      needleHtml = `<circle cx="${cx}" cy="${cy}" r="6" fill="var(--border-strong)" stroke="var(--surface-subtle)" stroke-width="2" />`;
+    }
+
+    return `
+      <svg class="dial-svg" viewBox="0 0 200 122" role="img" aria-label="${escapeHtml(dial.title)}: ${escapeHtml(dial.displayValue)}">
+        <g opacity="${dimOpacity}">
+          <circle cx="${sx.toFixed(2)}" cy="${sy.toFixed(2)}" r="${sw / 2}" fill="${zoneColor[dial.zones[0]]}" />
+          <circle cx="${ex.toFixed(2)}" cy="${ey.toFixed(2)}" r="${sw / 2}" fill="${zoneColor[dial.zones[2]]}" />
+          <path d="${arcPath(0, p1 - gap)}" fill="none" stroke="${zoneColor[dial.zones[0]]}" stroke-width="${sw}" stroke-linecap="butt" />
+          <path d="${arcPath(p1 + gap, p2 - gap)}" fill="none" stroke="${zoneColor[dial.zones[1]]}" stroke-width="${sw}" stroke-linecap="butt" />
+          <path d="${arcPath(p2 + gap, 1)}" fill="none" stroke="${zoneColor[dial.zones[2]]}" stroke-width="${sw}" stroke-linecap="butt" />
+        </g>
+        <text x="${l1x.toFixed(1)}" y="${l1y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="var(--text-faint)" font-size="9.5" font-weight="600">${escapeHtml(dial.t1Label)}</text>
+        <text x="${l2x.toFixed(1)}" y="${l2y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="var(--text-faint)" font-size="9.5" font-weight="600">${escapeHtml(dial.t2Label)}</text>
+        ${needleHtml}
+      </svg>
+    `;
+  }
+
+  function renderTrialDials() {
+    const gridEl = document.getElementById('trial-dials');
+    if (!gridEl) return;
+    const subEl = document.getElementById('dials-sub');
+
+    const result = computeTrialDials(state.feeds, state.daily, state.trialScope);
+    const fmtDays = (d) => `${d >= 10 ? d.toFixed(0) : d.toFixed(1)}d`;
+    if (subEl) {
+      subEl.textContent = `${result.label} (${result.feeds.length} feed${result.feeds.length === 1 ? '' : 's'} • ~${fmtDays(result.dayEquivalents)})`;
+    }
+
+    const statusLabels = {
+      win: 'Clear Win',
+      mixed: 'Mixed',
+      danger: 'Re-evaluate',
+      waiting: 'Waiting',
+    };
+
+    gridEl.innerHTML = result.dials
+      .map(
+        (d) => `
+          <div class="dial-tile zone-${d.status}" data-dial="${d.id}">
+            <div class="dial-title">${escapeHtml(d.title)}</div>
+            ${buildDialSvg(d)}
+            <div class="dial-val-row">
+              <span class="dial-value">${escapeHtml(d.displayValue)}</span>
+              <span class="dial-pill ${d.status}">${statusLabels[d.status]}</span>
+            </div>
+            <div class="dial-detail">${escapeHtml(d.detail)}</div>
+            <div class="dial-goal">${escapeHtml(d.goal)}</div>
+          </div>
+        `
+      )
+      .join('');
   }
 
   // --- Common Chart.js config helpers ---
@@ -2772,6 +3114,7 @@
     const palette = getPalette();
 
     renderKPIs();
+    renderTrialDials();
     updateRangeTags(visibleDays);
     renderPoRangesChart(visibleDays, palette);
     renderDigestedChart(visibleDays, palette);
@@ -2931,7 +3274,24 @@
     document.getElementById('refresh-btn').addEventListener('click', () => loadData(true));
     document.getElementById('retry-btn').addEventListener('click', () => loadData(true));
 
-    // Fortification chart unit toggle (kcal / mL)
+    // Trial Decision Dials scope toggle (Current Trial / All Unfort.)
+    document.querySelectorAll('.mini-seg-btn[data-trial-scope]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextScope = btn.dataset.trialScope;
+        if (nextScope === state.trialScope) return;
+        state.trialScope = nextScope;
+        document.querySelectorAll('.mini-seg-btn[data-trial-scope]').forEach((b) => {
+          const active = b.dataset.trialScope === nextScope;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+        if (state.feeds.length) {
+          renderTrialDials();
+        }
+      });
+    });
+
+    // Fortification chart unit toggle (kcal/day / % Offered)
     document.querySelectorAll('.mini-seg-btn[data-fort-unit]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextUnit = btn.dataset.fortUnit;

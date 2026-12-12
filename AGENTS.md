@@ -74,12 +74,13 @@ Context and invariants for coding agents working on this dashboard.
 
 - **Mobile-first, single-glance hierarchy:**
   1. 4 KPI cards (2×2 on mobile/tablet, 4-across at `>= 980px`): `Latest Day %PO`, `Latest Day Digested`, `Latest Day % Held Down`, `Projected 100% PO`.
-  2. Hero 1: `%PO Ranges by Day` (Best/Avg/Worst shaded band, dashed weighted trend + 4-day projection, 80% goal line).
-  3. Hero 2 (`.card-highlight` teal accent): `Daily Volume Digested & % of Target` (4-segment bars stacked to full daily offered volume: `Digested (PO)` teal + `Digested (Tubed)` sky-teal + `Emesis` sickly olive-green + `Discarded` light grey, paired with `% of Target` line).
-  4. `Fortification Impact: Emesis vs. Digested Intake` (single Y-axis, tightly clumped stacked bars matching Chart 2's palette — `Digested` teal + `Emesis` olive-green + `Discarded` light grey — day-share normalized with `kcal/day` | `% Offered` header toggle, direct bar labels via `fortBarLabelsPlugin`, normalized stat cards showing day-equivalents, and comparative takeaway banner).
-  5. Combined `Emesis & % Held Down` dual-axis chart (do NOT split back into two redundant charts).
-  6. `%PO by Date and Time Started`, `%PO by Time Started and Date` (with per-window `slotTrendPlugin` trend lines + slope pills), `Emesis by Feed Window` (with `episodes/feeds` labels), and `Bottle & Nipple Comparison` (nipple/bottle flow only — `Bottle mL` breakdown removed as unhelpful).
-  7. Expandable `Daily Feeding Summary` table (tap row to inspect individual feeds, chips & notes) + bottom `Data Completeness` warnings.
+  2. `Trial Decision Dials` (2×2 on mobile, 4-across at `>= 980px`, `Current Trial` | `All Unfort.` toggle): 4 red/yellow/green SVG gauges tracking the tube-free unfortified trial against decision zones — `Daily Digested Pace` (`<580` red / `580–650` yellow / `≥650 mL/d` green), `Overall %PO` (`<75%` / `75–85%` / `≥85%`), `Overnight %PO` for `11 PM / 2 AM / 5 AM` (`<65%` / `65–80%` / `≥80%`, or `Waiting` when none logged in streak), and `Emesis Rate` (`<5%` green / `5–8%` yellow / `≥8%` red).
+  3. Hero 1: `%PO Ranges by Day` (Best/Avg/Worst shaded band, dashed weighted trend + 4-day projection, 80% goal line).
+  4. Hero 2 (`.card-highlight` teal accent): `Daily Volume Digested & % of Target` (4-segment bars stacked to full daily offered volume: `Digested (PO)` teal + `Digested (Tubed)` sky-teal + `Emesis` sickly olive-green + `Discarded` light grey, paired with `% of Target` line).
+  5. `Fortification Impact: Emesis vs. Digested Intake` (single Y-axis, tightly clumped stacked bars matching Chart 2's palette — `Digested` teal + `Emesis` olive-green + `Discarded` light grey — day-share normalized with `kcal/day` | `% Offered` header toggle, direct bar labels via `fortBarLabelsPlugin`, normalized stat cards showing day-equivalents, and comparative takeaway banner).
+  6. Combined `Emesis & % Held Down` dual-axis chart (do NOT split back into two redundant charts).
+  7. `%PO by Date and Time Started`, `%PO by Time Started and Date` (with per-window `slotTrendPlugin` trend lines + slope pills), `Emesis by Feed Window` (with `episodes/feeds` labels), and `Bottle & Nipple Comparison` (nipple/bottle flow only — `Bottle mL` breakdown removed as unhelpful).
+  8. Expandable `Daily Feeding Summary` table (tap row to inspect individual feeds, chips & notes) + bottom `Data Completeness` warnings.
 - **Interaction Invariants (do not regress):**
   - **Global `user-select: none`** on `body` (prevents accidental mobile text highlighting when scrubbing/tapping).
   - **At most one tooltip open across the entire page** (`singleTooltipPlugin`) + **tap outside any canvas or press `Escape` to dismiss** (`dismissAllTooltips`).

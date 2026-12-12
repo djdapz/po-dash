@@ -120,7 +120,7 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
 
   // Expose internals cleanly inside the VM only
   const hook =
-    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeFortificationGroups, computeBreakdownGroups, computeMissingDataWarnings, parseAdditionsAndNote, renderAll, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
+    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeFortificationGroups, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
   const instrumented = APP_JS.replace(
     "document.addEventListener('DOMContentLoaded'",
     `${hook} document.addEventListener('DOMContentLoaded'`
@@ -545,6 +545,55 @@ describe('Charts, table & theme rendering invariants', () => {
     app.renderAll();
     assert.ok(charts['chart-digested']);
     assert.ok(charts['chart-fortification']);
+  });
+
+  it('computes and renders the 4 Trial Decision Dials across Current Trial and All Unfort. scopes', () => {
+    const { app, getEl } = createAppSandbox();
+    const rows = [];
+    // Day 1 (full 760 mL unfortified tubed day): mixed PO (~78%), night ~75%, emesis ~6%
+    const slots8 = ['1 (2 AM)', '2 (5 AM)', '3 (8 AM)', '4 (11 AM)', '5 (2 PM)', '6 (5 PM)', '7 (8 PM)', '8 (11 PM)'];
+    slots8.forEach((slot, i) => {
+      const notFin = i === 0 ? 24 : i === 1 ? 24 : 18;
+      const em = i === 0 ? 20 : i === 7 ? 26 : 0;
+      rows.push([`12/11/2026 ${i * 3}:15:00`, 95, notFin, slot, '12/11/2026', em, '', 'Wide', 'T', '', 'Tubed', 'None']);
+    });
+    // Day 2 morning: 2 fortified feeds (breaks streak)
+    rows.push(['12/12/2026 2:15:00', 95, 20, '1 (2 AM)', '12/12/2026', 13, '', '', '', '', 'Tubed', '24. Cal']);
+    rows.push(['12/12/2026 5:15:00', 95, 40, '2 (5 AM)', '12/12/2026', 5, '', '', '', '', 'Tubed', '24. Cal']);
+    // Day 2 daytime: 3 tube-free unfortified feeds (Current Trial streak: 0 night feeds, 97.2% PO, 0% emesis)
+    rows.push(['12/12/2026 8:15:00', 95, 0, '3 (8 AM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
+    rows.push(['12/12/2026 11:15:00', 95, 8, '4 (11 AM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
+    rows.push(['12/12/2026 14:15:00', 95, 0, '5 (2 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
+
+    const parsed = app.processCSV(makeCSV(rows));
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.regression = parsed.regression;
+
+    // Current Trial scope: only trailing 3 tube-free unfortified feeds
+    const trialRes = app.computeTrialDials(parsed.feeds, parsed.daily, 'trial');
+    assert.equal(trialRes.feeds.length, 3);
+    const byId = Object.fromEntries(trialRes.dials.map((d) => [d.id, d]));
+    assert.equal(byId.digested.status, 'win');
+    assert.equal(byId['overall-po'].status, 'win');
+    assert.equal(byId['overnight-po'].status, 'waiting');
+    assert.equal(byId['emesis-rate'].status, 'win');
+
+    // All Unfort. scope: all 11 unfortified feeds (includes Day 1 overnight feeds)
+    const unfortRes = app.computeTrialDials(parsed.feeds, parsed.daily, 'unfort');
+    assert.equal(unfortRes.feeds.length, 11);
+    const uById = Object.fromEntries(unfortRes.dials.map((d) => [d.id, d]));
+    assert.equal(uById.digested.status, 'win');
+    assert.equal(uById['overall-po'].status, 'mixed');
+    assert.equal(uById['overnight-po'].status, 'mixed');
+    assert.equal(uById['emesis-rate'].status, 'win'); // 46 / 1045 = 4.4% < 5%
+
+    // Renders 4 SVG dials cleanly
+    app.renderTrialDials();
+    const html = getEl('trial-dials').innerHTML;
+    assert.equal((html.match(/<svg class="dial-svg"/g) || []).length, 4);
+    assert.ok(html.includes('Clear Win'));
+    assert.ok(html.includes('Waiting'));
   });
 });
 

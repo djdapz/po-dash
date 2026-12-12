@@ -18,6 +18,13 @@
   --purple: #7226bf;
   --purple-soft: rgba(114, 38, 191, 0.1);
 
+  --dial-win: #1c9c6b;
+  --dial-win-soft: rgba(28, 156, 107, 0.13);
+  --dial-mixed: #d49617;
+  --dial-mixed-soft: rgba(212, 150, 23, 0.15);
+  --dial-danger: #d94c4c;
+  --dial-danger-soft: rgba(217, 76, 76, 0.13);
+
   --shadow-sm: 0 1px 2px rgba(15, 35, 43, 0.04), 0 1px 3px rgba(15, 35, 43, 0.03);
   --radius: 14px;
   --radius-sm: 10px;
@@ -44,6 +51,13 @@
     --purple: #b47aff;
     --purple-soft: rgba(180, 122, 255, 0.15);
 
+    --dial-win: #35cc91;
+    --dial-win-soft: rgba(53, 204, 145, 0.16);
+    --dial-mixed: #f0b93b;
+    --dial-mixed-soft: rgba(240, 185, 59, 0.16);
+    --dial-danger: #f06a6a;
+    --dial-danger-soft: rgba(240, 106, 106, 0.16);
+
     --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
   }
 }
@@ -67,6 +81,13 @@
   --warn-soft: rgba(240, 130, 105, 0.15);
   --purple: #b47aff;
   --purple-soft: rgba(180, 122, 255, 0.15);
+
+  --dial-win: #35cc91;
+  --dial-win-soft: rgba(53, 204, 145, 0.16);
+  --dial-mixed: #f0b93b;
+  --dial-mixed-soft: rgba(240, 185, 59, 0.16);
+  --dial-danger: #f06a6a;
+  --dial-danger-soft: rgba(240, 106, 106, 0.16);
 
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
@@ -443,6 +464,137 @@ h1 {
 .delta.flat {
   background: var(--surface-subtle);
   color: var(--text-muted);
+}
+
+/* Trial Decision Dials */
+.dials-card {
+  margin-bottom: 14px;
+}
+
+.dials-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dial-tile {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 8px 11px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 0;
+}
+
+.dial-tile.zone-win {
+  border-color: color-mix(in srgb, var(--dial-win) 42%, var(--border));
+}
+
+.dial-tile.zone-mixed {
+  border-color: color-mix(in srgb, var(--dial-mixed) 48%, var(--border));
+}
+
+.dial-tile.zone-danger {
+  border-color: color-mix(in srgb, var(--dial-danger) 50%, var(--border));
+}
+
+.dial-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 2px;
+  line-height: 1.25;
+}
+
+.dial-svg {
+  width: 100%;
+  max-width: 174px;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.dial-val-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: -2px;
+}
+
+.dial-value {
+  font-size: 1.18rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.dial-tile.zone-win .dial-value {
+  color: var(--dial-win);
+}
+
+.dial-tile.zone-mixed .dial-value {
+  color: var(--dial-mixed);
+}
+
+.dial-tile.zone-danger .dial-value {
+  color: var(--dial-danger);
+}
+
+.dial-tile.zone-waiting .dial-value {
+  color: var(--text-faint);
+}
+
+.dial-pill {
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.dial-pill.win {
+  background: var(--dial-win-soft);
+  color: var(--dial-win);
+}
+
+.dial-pill.mixed {
+  background: var(--dial-mixed-soft);
+  color: var(--dial-mixed);
+}
+
+.dial-pill.danger {
+  background: var(--dial-danger-soft);
+  color: var(--dial-danger);
+}
+
+.dial-pill.waiting {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-faint);
+}
+
+.dial-detail {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.dial-goal {
+  font-size: 0.67rem;
+  color: var(--text-faint);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Charts Grid */
@@ -1277,6 +1429,18 @@ h2 {
     font-size: 1.55rem;
   }
 
+  .dials-card {
+    margin-bottom: 18px;
+  }
+
+  .dials-grid {
+    gap: 12px;
+  }
+
+  .dial-tile {
+    padding: 12px 12px 13px;
+  }
+
   .fort-grid {
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 10px;
@@ -1311,7 +1475,8 @@ h2 {
 }
 
 @media (min-width: 980px) {
-  .kpi-grid {
+  .kpi-grid,
+  .dials-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
