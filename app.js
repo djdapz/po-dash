@@ -80,6 +80,10 @@
       digestedPoHover: dark ? '#3ab4c9' : '#006879',
       digestedTubeBar: dark ? 'rgba(125, 211, 252, 0.52)' : 'rgba(104, 182, 201, 0.52)',
       digestedTubeHover: dark ? 'rgba(125, 211, 252, 0.78)' : 'rgba(104, 182, 201, 0.78)',
+      digestedEmesisBar: dark ? 'rgba(181, 191, 72, 0.82)' : 'rgba(154, 163, 46, 0.85)',
+      digestedEmesisHover: dark ? '#c7d457' : '#858f1f',
+      discardedBar: dark ? 'rgba(148, 163, 173, 0.42)' : 'rgba(196, 206, 212, 0.82)',
+      discardedHover: dark ? 'rgba(168, 183, 193, 0.62)' : 'rgba(170, 184, 192, 0.95)',
       kcalBar: dark ? 'rgba(180, 122, 255, 0.38)' : 'rgba(114, 38, 191, 0.30)',
       kcalBarHover: dark ? 'rgba(180, 122, 255, 0.62)' : 'rgba(114, 38, 191, 0.52)',
       kcalBarBorder: dark ? '#b47aff' : '#7226BF',
@@ -1229,7 +1233,20 @@
 
     const poDigValues = days.map((d) => Math.round(d.totalDigestedPO));
     const tubeDigValues = days.map((d) => Math.round(d.totalDigested) - Math.round(d.totalDigestedPO));
+    const discValues = days.map((d) => Math.round(d.totalDiscarded));
+    // Emesis portion of the offered bar so (PO + Tubed + Emesis + Discarded) === exact offered target mL
+    const emesisStackValues = days.map((d, i) =>
+      Math.max(0, Math.round(d.totalFed) - poDigValues[i] - tubeDigValues[i] - discValues[i])
+    );
     const pctTargetValues = days.map((d) => +(d.pctTargetDigested * 100).toFixed(2));
+
+    const stackArrays = [poDigValues, tubeDigValues, emesisStackValues, discValues];
+    const stackTopRadius = (context) => {
+      const idx = context.dataIndex;
+      const pos = context.dataset._stackPos;
+      const isTop = stackArrays.slice(pos + 1).every((arr) => !arr[idx]);
+      return isTop ? { topLeft: 5, topRight: 5, bottomLeft: 0, bottomRight: 0 } : 0;
+    };
 
     const maxMl = Math.max(...days.map((d) => d.totalFed), 200);
     const yMlMax = Math.ceil((maxMl * 1.12) / 50) * 50;
@@ -1258,26 +1275,58 @@
           {
             type: 'bar',
             label: 'Digested (PO)',
+            _stackPos: 0,
             data: poDigValues,
             yAxisID: 'yMl',
-            stack: 'digested',
+            stack: 'offered',
             backgroundColor: palette.digestedPoBar,
             hoverBackgroundColor: palette.digestedPoHover,
-            borderRadius: 4,
+            borderRadius: stackTopRadius,
+            borderSkipped: false,
             maxBarThickness: 46,
             order: 2,
           },
           {
             type: 'bar',
             label: 'Digested (Tubed)',
+            _stackPos: 1,
             data: tubeDigValues,
             yAxisID: 'yMl',
-            stack: 'digested',
+            stack: 'offered',
             backgroundColor: palette.digestedTubeBar,
             hoverBackgroundColor: palette.digestedTubeHover,
-            borderRadius: 4,
+            borderRadius: stackTopRadius,
+            borderSkipped: false,
             maxBarThickness: 46,
             order: 3,
+          },
+          {
+            type: 'bar',
+            label: 'Emesis',
+            _stackPos: 2,
+            data: emesisStackValues,
+            yAxisID: 'yMl',
+            stack: 'offered',
+            backgroundColor: palette.digestedEmesisBar,
+            hoverBackgroundColor: palette.digestedEmesisHover,
+            borderRadius: stackTopRadius,
+            borderSkipped: false,
+            maxBarThickness: 46,
+            order: 4,
+          },
+          {
+            type: 'bar',
+            label: 'Discarded',
+            _stackPos: 3,
+            data: discValues,
+            yAxisID: 'yMl',
+            stack: 'offered',
+            backgroundColor: palette.discardedBar,
+            hoverBackgroundColor: palette.discardedHover,
+            borderRadius: stackTopRadius,
+            borderSkipped: false,
+            maxBarThickness: 46,
+            order: 5,
           },
         ],
       },
@@ -1297,8 +1346,8 @@
               pointStyle: 'circle',
               boxWidth: 8,
               boxHeight: 8,
-              padding: 14,
-              font: { family: 'Inter, sans-serif', size: 11.5, weight: '600' },
+              padding: 12,
+              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
             },
           },
           tooltip: {
@@ -1314,20 +1363,20 @@
                 if (context.dataset.yAxisID === 'yPct') {
                   return ` % of Target: ${context.parsed.y.toFixed(1)}%`;
                 }
+                const d = days[context.dataIndex];
+                if (context.dataset.label === 'Emesis') {
+                  const em = Math.round(d.emesis);
+                  if (em === 0) return null;
+                  return ` Emesis: ${em} mL`;
+                }
                 const v = context.parsed.y;
-                if (v === 0 && context.dataset.label === 'Digested (Tubed)') return null;
+                if (v === 0 && context.dataset.label !== 'Digested (PO)') return null;
                 return ` ${context.dataset.label}: ${v} mL`;
               },
               footer(items) {
                 if (!items.length) return '';
                 const d = days[items[0].dataIndex];
-                const lostParts = [];
-                if (d.totalDiscarded > 0) lostParts.push(`${Math.round(d.totalDiscarded)} mL disc.`);
-                lostParts.push(`${Math.round(d.emesis)} mL emesis`);
-                return [
-                  `Total Digested: ${Math.round(d.totalDigested)} / ${Math.round(d.totalFed)} mL target (${d.feedCount} feeds)`,
-                  `Not digested: ${lostParts.join(' • ')}`,
-                ];
+                return `Digested: ${Math.round(d.totalDigested)} / ${Math.round(d.totalFed)} mL offered (${d.feedCount} feeds)`;
               },
             },
           },
