@@ -33,6 +33,7 @@
     daily: [],
     regression: null,
     range: '7', // '7' | '14' | 'all'
+    fortUnit: 'kcal', // 'kcal' | 'ml'
     breakdownMode: 'nipple', // 'nipple' | 'volume'
     expandedDays: new Set(),
     tableDesc: true,
@@ -915,7 +916,72 @@
     },
   };
 
-  Chart.register(singleTooltipPlugin, crosshairPlugin, slotTrendPlugin, goalLinesPlugin, emesisEpisodeLabelsPlugin);
+  // --- Direct value callouts on single-axis Fortification stacked bars ---
+  const fortBarLabelsPlugin = {
+    id: 'fortBarLabels',
+    afterDatasetsDraw(chart) {
+      const cfg = chart.options.plugins?.fortBarLabels;
+      if (!cfg || !cfg.enabled || !Array.isArray(cfg.items)) return;
+
+      const digMeta = chart.getDatasetMeta(0);
+      if (!digMeta || !digMeta.data) return;
+
+      const { ctx, chartArea } = chart;
+      const palette = getPalette();
+
+      ctx.save();
+      ctx.textAlign = 'center';
+
+      digMeta.data.forEach((digBar, i) => {
+        const item = cfg.items[i];
+        if (!item || !digBar) return;
+
+        // 1. Inside teal Digested bar: bold digested amount + % held
+        const barH = Math.abs(digBar.base - digBar.y);
+        if (barH >= 28) {
+          const midY = (digBar.y + digBar.base) / 2;
+          ctx.fillStyle = '#ffffff';
+          ctx.textBaseline = 'middle';
+          ctx.font = '700 12px Inter, -apple-system, sans-serif';
+          if (barH >= 48 && item.subLabel) {
+            ctx.fillText(item.digLabel, digBar.x, midY - 7);
+            ctx.font = '600 10px Inter, -apple-system, sans-serif';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+            ctx.fillText(item.subLabel, digBar.x, midY + 8);
+          } else {
+            ctx.fillText(item.digLabel, digBar.x, midY);
+          }
+        }
+
+        // 2. Above the topmost stacked segment: total offered
+        let topY = digBar.y;
+        for (let dsIdx = 1; dsIdx < chart.data.datasets.length; dsIdx++) {
+          const m = chart.getDatasetMeta(dsIdx);
+          if (m && !m.hidden && m.data[i] && chart.data.datasets[dsIdx].data[i] > 0) {
+            if (m.data[i].y < topY) topY = m.data[i].y;
+          }
+        }
+        if (item.topLabel) {
+          const y = Math.max(chartArea.top + 12, topY - 6);
+          ctx.font = '600 10.5px Inter, -apple-system, sans-serif';
+          ctx.fillStyle = palette.muted;
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(item.topLabel, digBar.x, y);
+        }
+      });
+
+      ctx.restore();
+    },
+  };
+
+  Chart.register(
+    singleTooltipPlugin,
+    crosshairPlugin,
+    slotTrendPlugin,
+    goalLinesPlugin,
+    emesisEpisodeLabelsPlugin,
+    fortBarLabelsPlugin
+  );
 
   // --- KPI rendering ---
   function computeRollingStats(daily, windowDays) {
@@ -1419,7 +1485,7 @@
     });
   }
 
-  // --- Chart 3: Fortification Impact (Emesis vs. Digested Intake & Est. Calories) ---
+  // --- Chart 3: Fortification Impact (Single-Axis Stacked Bar Comparison) ---
   function computeFortificationGroups(allFeeds) {
     const map = new Map();
     for (const f of allFeeds) {
@@ -1444,25 +1510,39 @@
         const sumDigested = g.feeds.reduce((s, f) => s + f.amountDigested, 0);
         const episodes = g.feeds.filter((f) => f.emesis > 0).length;
 
+        const avgOffered = sumBottle / count;
         const avgEmesis = sumEmesis / count;
         const avgDigested = sumDigested / count;
         const avgDiscarded = sumDiscarded / count;
+        const avgEmesisStack = Math.max(0, avgOffered - avgDigested - avgDiscarded);
         const avgPctPO = sumBottle > 0 ? sumPO / sumBottle : null;
         const pctHeldDown = sumEntered > 0 ? Math.max(0, sumEntered - sumEmesis) / sumEntered : null;
         const episodeRate = episodes / count;
-        const avgKcal = g.kcalPerOz !== null ? avgDigested * (g.kcalPerOz / ML_PER_OZ) : null;
+
+        const kcalFactor = g.kcalPerOz !== null ? g.kcalPerOz / ML_PER_OZ : null;
+        const avgKcal = kcalFactor !== null ? avgDigested * kcalFactor : null;
+        const avgOfferedKcal = kcalFactor !== null ? avgOffered * kcalFactor : null;
+        const avgEmesisKcal = kcalFactor !== null ? avgEmesis * kcalFactor : null;
+        const avgEmesisStackKcal = kcalFactor !== null ? avgEmesisStack * kcalFactor : null;
+        const avgDiscardedKcal = kcalFactor !== null ? avgDiscarded * kcalFactor : null;
 
         return {
           ...g,
           count,
           episodes,
           episodeRate,
+          avgOffered,
           avgEmesis,
+          avgEmesisStack,
           avgDigested,
           avgDiscarded,
           avgPctPO,
           pctHeldDown,
           avgKcal,
+          avgOfferedKcal,
+          avgEmesisKcal,
+          avgEmesisStackKcal,
+          avgDiscardedKcal,
         };
       })
       .sort((a, b) => a.sortOrder - b.sortOrder || b.count - a.count);
@@ -1472,119 +1552,105 @@
     destroyChart('fortification');
     const ctx = document.getElementById('chart-fortification');
     const summaryEl = document.getElementById('fortification-summary');
-    const tagEl = document.getElementById('tag-fortification');
+    const subEl = document.getElementById('fort-sub');
 
     const groups = computeFortificationGroups(allFeeds);
-    tagEl.textContent = `All ${allFeeds.length} feeds`;
+    const kcalGroups = groups.filter((g) => g.avgKcal !== null);
+    const useKcal = state.fortUnit === 'kcal' && kcalGroups.length > 0;
+    const plotted = useKcal ? kcalGroups : groups;
+    const unit = useKcal ? 'kcal' : 'mL';
 
-    const hasAnyKcal = groups.some((g) => g.avgKcal !== null);
-    const maxMl = Math.max(...groups.map((g) => Math.max(g.avgDigested, g.avgEmesis)), 40);
-    const yMlMax = Math.ceil((maxMl * 1.2) / 10) * 10;
-    const maxKcal = hasAnyKcal ? Math.max(...groups.map((g) => g.avgKcal || 0), 40) : 80;
-    const yKcalMax = Math.ceil((maxKcal * 1.25) / 10) * 10;
+    subEl.textContent = useKcal
+      ? `Avg kcal per feed across all ${allFeeds.length} feeds — stacked to offered calories`
+      : `Avg mL per feed across all ${allFeeds.length} feeds — stacked to offered volume`;
 
-    const datasets = [
-      {
-        label: 'Avg Digested (mL)',
-        data: groups.map((g) => +g.avgDigested.toFixed(1)),
-        yAxisID: 'yMl',
-        backgroundColor: palette.digestedPoBar,
-        hoverBackgroundColor: palette.digestedPoHover,
-        borderRadius: 6,
-        borderSkipped: false,
-        maxBarThickness: 40,
-      },
-      {
-        label: 'Avg Emesis (mL)',
-        data: groups.map((g) => +g.avgEmesis.toFixed(1)),
-        yAxisID: 'yMl',
-        backgroundColor: palette.emesisBar,
-        hoverBackgroundColor: palette.emesisBarHover,
-        borderColor: palette.emesisBarBorder,
-        borderWidth: 1.25,
-        borderRadius: 6,
-        borderSkipped: false,
-        maxBarThickness: 40,
-      },
-    ];
+    const digVals = plotted.map((g) => +(useKcal ? g.avgKcal : g.avgDigested).toFixed(1));
+    const emVals = plotted.map((g) => +(useKcal ? g.avgEmesisStackKcal : g.avgEmesisStack).toFixed(1));
+    const discVals = plotted.map((g) => +(useKcal ? g.avgDiscardedKcal : g.avgDiscarded).toFixed(1));
+    const offeredVals = plotted.map((g) => +(useKcal ? g.avgOfferedKcal : g.avgOffered).toFixed(1));
 
-    if (hasAnyKcal) {
-      datasets.push({
-        label: 'Est. Net Calories (kcal)',
-        data: groups.map((g) => (g.avgKcal !== null ? +g.avgKcal.toFixed(1) : null)),
-        yAxisID: 'yKcal',
-        backgroundColor: palette.kcalBar,
-        hoverBackgroundColor: palette.kcalBarHover,
-        borderColor: palette.kcalBarBorder,
-        borderWidth: 1.25,
-        borderRadius: 6,
-        borderSkipped: false,
-        maxBarThickness: 40,
-      });
-    }
-
-    const scales = {
-      x: {
-        grid: { display: false },
-        ticks: {
-          color: palette.muted,
-          font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
-        },
-      },
-      yMl: {
-        type: 'linear',
-        position: 'left',
-        beginAtZero: true,
-        max: yMlMax,
-        grid: { color: palette.grid },
-        border: { display: false },
-        ticks: {
-          color: palette.primary,
-          font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
-          callback: (v) => `${v} mL`,
-        },
-      },
+    const stackArrays = [digVals, emVals, discVals];
+    const stackTopRadius = (context) => {
+      const idx = context.dataIndex;
+      const pos = context.dataset._stackPos;
+      const isTop = stackArrays.slice(pos + 1).every((arr) => !arr[idx]);
+      return isTop ? { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 } : 0;
     };
 
-    if (hasAnyKcal) {
-      scales.yKcal = {
-        type: 'linear',
-        position: 'right',
-        beginAtZero: true,
-        max: yKcalMax,
-        grid: { drawOnChartArea: false },
-        border: { display: false },
-        ticks: {
-          color: palette.kcalBarBorder,
-          font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
-          callback: (v) => `${v} kcal`,
-        },
-      };
-    }
+    const maxOffered = Math.max(...offeredVals, useKcal ? 60 : 80);
+    const yMax = Math.ceil((maxOffered * 1.2) / 10) * 10;
+
+    const barLabels = plotted.map((g, i) => ({
+      digLabel: `${digVals[i].toFixed(1)} ${unit}`,
+      subLabel: g.pctHeldDown !== null ? `${Math.round(g.pctHeldDown * 100)}% held` : '',
+      topLabel: `${offeredVals[i].toFixed(0)} ${unit} offered`,
+    }));
 
     state.charts.fortification = new Chart(ctx, {
       type: 'bar',
       data: {
-        labels: groups.map((g) => [g.label, `${g.count} feed${g.count === 1 ? '' : 's'}`]),
-        datasets,
+        labels: plotted.map((g) => [g.label, `${g.count} feed${g.count === 1 ? '' : 's'}`]),
+        datasets: [
+          {
+            label: `Digested (${unit})`,
+            _stackPos: 0,
+            data: digVals,
+            stack: 'fort',
+            backgroundColor: palette.digestedPoBar,
+            hoverBackgroundColor: palette.digestedPoHover,
+            borderRadius: stackTopRadius,
+            borderSkipped: false,
+            barPercentage: 0.72,
+            categoryPercentage: 0.56,
+            maxBarThickness: 84,
+          },
+          {
+            label: `Emesis (${unit})`,
+            _stackPos: 1,
+            data: emVals,
+            stack: 'fort',
+            backgroundColor: palette.digestedEmesisBar,
+            hoverBackgroundColor: palette.digestedEmesisHover,
+            borderRadius: stackTopRadius,
+            borderSkipped: false,
+            barPercentage: 0.72,
+            categoryPercentage: 0.56,
+            maxBarThickness: 84,
+          },
+          {
+            label: `Discarded (${unit})`,
+            _stackPos: 2,
+            data: discVals,
+            stack: 'fort',
+            backgroundColor: palette.discardedBar,
+            hoverBackgroundColor: palette.discardedHover,
+            borderRadius: stackTopRadius,
+            borderSkipped: false,
+            barPercentage: 0.72,
+            categoryPercentage: 0.56,
+            maxBarThickness: 84,
+          },
+        ],
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        layout: { padding: { top: 8 } },
         events: baseEvents(),
         interaction: { mode: 'index', intersect: false },
         plugins: {
+          fortBarLabels: { enabled: true, items: barLabels },
           legend: {
             position: 'top',
             align: 'start',
             labels: {
               color: palette.muted,
               usePointStyle: true,
-              pointStyle: 'rectRounded',
-              boxWidth: 9,
-              boxHeight: 9,
+              pointStyle: 'circle',
+              boxWidth: 8,
+              boxHeight: 8,
               padding: 12,
-              font: { family: 'Inter, sans-serif', size: 11.5, weight: '600' },
+              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
             },
           },
           tooltip: {
@@ -1592,37 +1658,68 @@
             callbacks: {
               title(items) {
                 if (!items.length) return '';
-                const g = groups[items[0].dataIndex];
+                const g = plotted[items[0].dataIndex];
                 return `${g.label} (${g.count} feed${g.count === 1 ? '' : 's'})`;
               },
               label(context) {
-                const v = context.parsed.y;
-                if (v === null || v === undefined) return null;
-                if (context.dataset.yAxisID === 'yKcal') {
-                  return ` Est. Net Calories: ${v.toFixed(1)} kcal/feed (~${Math.round(v * 7)} kcal / 7 feeds)`;
+                const g = plotted[context.dataIndex];
+                const pos = context.dataset._stackPos;
+                if (pos === 0) {
+                  if (useKcal) {
+                    return ` Digested: ${g.avgKcal.toFixed(1)} kcal (${g.avgDigested.toFixed(1)} mL • ~${Math.round(g.avgKcal * 7)} kcal/7 feeds)`;
+                  }
+                  const kcalTxt = g.avgKcal !== null ? ` • ${g.avgKcal.toFixed(1)} kcal` : '';
+                  return ` Digested: ${g.avgDigested.toFixed(1)} mL/feed${kcalTxt}`;
                 }
-                if (context.dataset.label.includes('Digested')) {
-                  return ` Avg Digested: ${v.toFixed(1)} mL/feed (~${Math.round(v * 7)} mL / 7 feeds)`;
+                if (pos === 1) {
+                  if (g.avgEmesis < 0.05) return ` Emesis: 0.0 ${unit} (0/${g.count} feeds)`;
+                  if (useKcal) {
+                    return ` Emesis: ${g.avgEmesisKcal.toFixed(1)} kcal (${g.avgEmesis.toFixed(1)} mL • ${g.episodes}/${g.count} feeds)`;
+                  }
+                  return ` Emesis: ${g.avgEmesis.toFixed(1)} mL (${g.episodes}/${g.count} feeds)`;
                 }
-                const g = groups[context.dataIndex];
-                return ` Avg Emesis: ${v.toFixed(1)} mL/feed (${g.episodes}/${g.count} feeds)`;
+                if (pos === 2) {
+                  if (g.avgDiscarded < 0.05) return null;
+                  if (useKcal) {
+                    return ` Discarded: ${g.avgDiscardedKcal.toFixed(1)} kcal (${g.avgDiscarded.toFixed(1)} mL)`;
+                  }
+                  return ` Discarded: ${g.avgDiscarded.toFixed(1)} mL`;
+                }
+                return null;
               },
               footer(items) {
                 if (!items.length) return '';
-                const g = groups[items[0].dataIndex];
-                const parts = [
-                  `Avg %PO: ${formatPct(g.avgPctPO)}`,
-                  `Held Down: ${formatPct(g.pctHeldDown)}`,
-                ];
-                if (g.avgDiscarded > 0.05) {
-                  parts.push(`Discarded: ${g.avgDiscarded.toFixed(1)} mL/feed`);
-                }
-                return parts.join(' • ');
+                const g = plotted[items[0].dataIndex];
+                const offeredStr = useKcal
+                  ? `${g.avgOfferedKcal.toFixed(1)} kcal (${g.avgOffered.toFixed(0)} mL)`
+                  : `${g.avgOffered.toFixed(1)} mL`;
+                return `Offered: ${offeredStr} • Avg %PO: ${formatPct(g.avgPctPO)} • Held: ${formatPct(g.pctHeldDown)}`;
               },
             },
           },
         },
-        scales,
+        scales: {
+          x: {
+            stacked: true,
+            grid: { display: false },
+            ticks: {
+              color: palette.muted,
+              font: { family: 'Inter, sans-serif', size: 11.5, weight: '600' },
+            },
+          },
+          y: {
+            stacked: true,
+            beginAtZero: true,
+            max: yMax,
+            grid: { color: palette.grid },
+            border: { display: false },
+            ticks: {
+              color: palette.muted,
+              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+              callback: (v) => `${v} ${unit}`,
+            },
+          },
+        },
       },
     });
 
@@ -2785,13 +2882,30 @@
     document.getElementById('refresh-btn').addEventListener('click', () => loadData(true));
     document.getElementById('retry-btn').addEventListener('click', () => loadData(true));
 
+    // Fortification chart unit toggle (kcal / mL)
+    document.querySelectorAll('.mini-seg-btn[data-fort-unit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextUnit = btn.dataset.fortUnit;
+        if (nextUnit === state.fortUnit) return;
+        state.fortUnit = nextUnit;
+        document.querySelectorAll('.mini-seg-btn[data-fort-unit]').forEach((b) => {
+          const active = b.dataset.fortUnit === nextUnit;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+        if (state.feeds.length) {
+          renderFortificationAnalysis(state.feeds, getPalette());
+        }
+      });
+    });
+
     // Breakdown toggle (Nipple / Bottle mL)
-    document.querySelectorAll('.mini-seg-btn').forEach((btn) => {
+    document.querySelectorAll('.mini-seg-btn[data-breakdown]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextMode = btn.dataset.breakdown;
         if (nextMode === state.breakdownMode) return;
         state.breakdownMode = nextMode;
-        document.querySelectorAll('.mini-seg-btn').forEach((b) => {
+        document.querySelectorAll('.mini-seg-btn[data-breakdown]').forEach((b) => {
           const active = b.dataset.breakdown === nextMode;
           b.classList.toggle('active', active);
           b.setAttribute('aria-pressed', String(active));

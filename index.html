@@ -143,14 +143,17 @@
           </div>
         </article>
 
-        <!-- Chart 3: Fortification Impact (Emesis, Digested Volume & Net Calories) -->
+        <!-- Chart 3: Fortification Impact (Single-Axis Stacked Bar Comparison) -->
         <article class="card card-full">
           <div class="card-header">
             <div>
               <h2>Fortification Impact: Emesis vs. Digested Intake</h2>
-              <p class="card-sub">Per-feed comparison across fortification levels (emesis, digested mL &amp; est. calories)</p>
+              <p class="card-sub" id="fort-sub">Avg per feed stacked to offered total (Digested, Emesis &amp; Discarded)</p>
             </div>
-            <span class="range-tag" id="tag-fortification">All feeds</span>
+            <div class="mini-segmented" role="group" aria-label="Fortification chart unit">
+              <button type="button" class="mini-seg-btn active" data-fort-unit="kcal" aria-pressed="true">kcal</button>
+              <button type="button" class="mini-seg-btn" data-fort-unit="ml" aria-pressed="false">mL</button>
+            </div>
           </div>
           <div class="chart-wrap">
             <canvas id="chart-fortification" aria-label="Fortification comparison chart"></canvas>

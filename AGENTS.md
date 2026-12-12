@@ -75,7 +75,7 @@ Context and invariants for coding agents working on this dashboard.
   1. 4 KPI cards (2×2 on mobile/tablet, 4-across at `>= 980px`): `Latest Day %PO`, `Latest Day Digested`, `Latest Day % Held Down`, `Projected 100% PO`.
   2. Hero 1: `%PO Ranges by Day` (Best/Avg/Worst shaded band, dashed weighted trend + 4-day projection, 80% goal line).
   3. Hero 2 (`.card-highlight` teal accent): `Daily Volume Digested & % of Target` (4-segment bars stacked to full daily offered volume: `Digested (PO)` teal + `Digested (Tubed)` sky-teal + `Emesis` sickly olive-green + `Discarded` light grey, paired with `% of Target` line).
-  4. `Fortification Impact: Emesis vs. Digested Intake` (grouped dual-axis bars + stat cards + comparative takeaway banner).
+  4. `Fortification Impact: Emesis vs. Digested Intake` (single Y-axis, tightly clumped stacked bars matching Chart 2's palette — `Digested` teal + `Emesis` olive-green + `Discarded` light grey = `Offered`, with `kcal` | `mL` header toggle, direct bar labels via `fortBarLabelsPlugin`, stat cards, and comparative takeaway banner).
   5. Combined `Emesis & % Held Down` dual-axis chart (do NOT split back into two redundant charts).
   6. `%PO by Date and Time Started`, `%PO by Time Started and Date` (with per-window `slotTrendPlugin` trend lines + slope pills), `Emesis by Feed Window` (with `episodes/feeds` labels), and `Flow & Volume Comparison` (`Nipple` | `Bottle mL` toggle).
   7. Expandable `Daily Feeding Summary` table (tap row to inspect individual feeds, chips & notes) + bottom `Data Completeness` warnings.
@@ -89,12 +89,10 @@ Context and invariants for coding agents working on this dashboard.
 
 ## 5. Recent Changes, Open Items & Gotchas
 
-- **Recently Shipped:** Renamed `Amount Not Finished` support, chronological carry-forward for change columns, 4th KPI card (`Latest Day Digested`), 2nd highlighted `Daily Volume Digested & % of Target` chart (stacked up to full daily offered target with `Digested (PO)` + `Digested (Tubed)` + olive-green `Emesis` + light-grey `Discarded`), `Fortification Impact` chart + calorie summary strip, and 8-column Daily Summary table (`Target | Tubed | Disc. | % PO | Emesis | Digested | % Target`).
+- **Recently Shipped:** Renamed `Amount Not Finished` support, chronological carry-forward for change columns, 4th KPI card (`Latest Day Digested`), 2nd highlighted `Daily Volume Digested & % of Target` chart (stacked up to full daily offered target with `Digested (PO)` + `Digested (Tubed)` + olive-green `Emesis` + light-grey `Discarded`), single-axis clumped stacked `Fortification Impact` chart (`kcal` | `mL` toggle + direct bar labels + calorie summary strip), and 8-column Daily Summary table (`Target | Tubed | Disc. | % PO | Emesis | Digested | % Target`).
 - **Open / Pending Feedback:**
-  - User plans to backfill baseline values (`Tubed` leftovers, `24` fortification) in Row 1 of the sheet — once added, `Unrecorded` feeds will automatically move into `24 kcal/oz` and activate the Unfortified vs. Fortified verdict banner.
-  - User asked to see the first draft of the `Fortification Impact` chart and will provide feedback on layout/metrics.
   - Confirm whether user wants `Amount Not Finished` to remain an Event (blank = `0`) as implemented, vs. `Amount in Bottle` carrying forward when blank.
-- **Subtle Invariants:** Every `getElementById()` in `app.js` must match `index.html` (currently 48 IDs); `renderAll()` must re-render all charts cleanly on theme toggle and range (`7D`/`14D`/`All`) switch without leaking Chart.js instances (`destroyChart`).
+- **Subtle Invariants:** Every `getElementById()` in `app.js` must match `index.html` (currently 48 IDs); `renderAll()` must re-render all charts cleanly on theme toggle and range (`7D`/`14D`/`All`) switch without leaking Chart.js instances (`destroyChart`); `.mini-seg-btn` listeners must stay scoped (`[data-fort-unit]` vs `[data-breakdown]`).
 
 ---
 
