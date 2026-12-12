@@ -84,6 +84,16 @@
 
         <article class="kpi-card">
           <div class="kpi-header">
+            <span class="kpi-label">Latest Day Digested</span>
+            <span class="kpi-badge" id="kpi-dig-pct">—</span>
+          </div>
+          <div class="kpi-value" id="kpi-dig-val">—</div>
+          <div class="kpi-meta" id="kpi-dig-meta">Loading…</div>
+          <div class="kpi-submeta" id="kpi-dig-rolling"></div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-header">
             <span class="kpi-label">Latest Day % Held Down</span>
             <span class="kpi-badge" id="kpi-held-date">—</span>
           </div>
@@ -92,12 +102,12 @@
           <div class="kpi-submeta" id="kpi-held-rolling"></div>
         </article>
 
-        <article class="kpi-card kpi-card-wide">
+        <article class="kpi-card">
           <div class="kpi-header">
-            <span class="kpi-label">Projected 100% PO Date</span>
+            <span class="kpi-label">Projected 100% PO</span>
             <span class="kpi-badge accent" id="kpi-proj-days">—</span>
           </div>
-          <div class="kpi-value" id="kpi-proj-val">—</div>
+          <div class="kpi-value kpi-value-date" id="kpi-proj-val">—</div>
           <div class="kpi-meta" id="kpi-proj-meta">Weighted daily Avg %PO trend</div>
           <div class="kpi-submeta" id="kpi-proj-sub"></div>
         </article>
@@ -105,7 +115,7 @@
 
       <!-- Charts Grid -->
       <section class="charts-grid" aria-label="Feeding charts">
-        <!-- Chart 1: %PO Ranges by Day -->
+        <!-- Chart 1 (Hero): %PO Ranges by Day -->
         <article class="card card-full">
           <div class="card-header">
             <div>
@@ -119,7 +129,36 @@
           </div>
         </article>
 
-        <!-- Chart 2: Emesis & % Held Down (Combined) -->
+        <!-- Chart 2 (2nd Highlighted Hero): Daily Volume Digested & % of Target -->
+        <article class="card card-full card-highlight">
+          <div class="card-header">
+            <div>
+              <h2>Daily Volume Digested &amp; % of Target</h2>
+              <p class="card-sub">Gross mL digested (Bottle &minus; Discarded &minus; Emesis) vs. daily offered target</p>
+            </div>
+            <span class="range-tag" id="tag-digested">Last 7 days</span>
+          </div>
+          <div class="chart-wrap chart-wrap-tall">
+            <canvas id="chart-digested" aria-label="Daily Volume Digested and Percent of Target chart"></canvas>
+          </div>
+        </article>
+
+        <!-- Chart 3: Fortification Impact (Emesis, Digested Volume & Net Calories) -->
+        <article class="card card-full">
+          <div class="card-header">
+            <div>
+              <h2>Fortification Impact: Emesis vs. Digested Intake</h2>
+              <p class="card-sub">Per-feed comparison across fortification levels (emesis, digested mL &amp; est. calories)</p>
+            </div>
+            <span class="range-tag" id="tag-fortification">All feeds</span>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="chart-fortification" aria-label="Fortification comparison chart"></canvas>
+          </div>
+          <div class="fort-summary" id="fortification-summary"></div>
+        </article>
+
+        <!-- Chart 4: Emesis & % Held Down (Combined) -->
         <article class="card card-full">
           <div class="card-header">
             <div>
@@ -132,7 +171,7 @@
           </div>
         </article>
 
-        <!-- Chart 3: %PO by Date and Time Started -->
+        <!-- Chart 5: %PO by Date and Time Started -->
         <article class="card card-full">
           <div class="card-header">
             <div>
@@ -146,7 +185,7 @@
           </div>
         </article>
 
-        <!-- Chart 4: %PO by Time Started and Date (with per-window trends) -->
+        <!-- Chart 6: %PO by Time Started and Date (with per-window trends) -->
         <article class="card card-full">
           <div class="card-header">
             <div>
@@ -213,13 +252,13 @@
             <thead>
               <tr>
                 <th class="sticky-col">Date</th>
-                <th class="num">Total Fed</th>
+                <th class="num">Target</th>
                 <th class="num">Tubed</th>
+                <th class="num">Disc.</th>
                 <th class="num">% PO</th>
-                <th class="num">Avg % PO</th>
                 <th class="num">Emesis</th>
-                <th class="num">Net (mL)</th>
-                <th class="num">% Held</th>
+                <th class="num">Digested</th>
+                <th class="num">% Target</th>
               </tr>
             </thead>
             <tbody id="summary-tbody">

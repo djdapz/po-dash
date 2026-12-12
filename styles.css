@@ -367,13 +367,30 @@ h1 {
   color: var(--purple);
 }
 
+.kpi-badge.good {
+  background: var(--good-soft);
+  border-color: transparent;
+  color: var(--good);
+}
+
+.kpi-badge.warn {
+  background: var(--warn-soft);
+  border-color: transparent;
+  color: var(--warn);
+}
+
 .kpi-value {
-  font-size: 1.75rem;
+  font-size: 1.7rem;
   font-weight: 700;
   letter-spacing: -0.03em;
   color: var(--primary);
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
+}
+
+.kpi-value-date {
+  font-size: 1.38rem;
+  letter-spacing: -0.025em;
 }
 
 .kpi-meta {
@@ -445,6 +462,11 @@ h1 {
   min-width: 0;
 }
 
+.card-highlight {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary-soft), var(--shadow-sm);
+}
+
 .card-header {
   display: flex;
   align-items: flex-start;
@@ -494,6 +516,129 @@ h2 {
   touch-action: pan-y;
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* Fortification Impact Summary Strip */
+.fort-summary {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fort-summary:empty {
+  display: none;
+}
+
+.fort-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.fort-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fort-card.is-unfort {
+  border-color: var(--good);
+}
+
+.fort-card.is-unrecorded {
+  border-style: dashed;
+}
+
+.fort-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fort-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.fort-n {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.fort-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fort-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.fort-stat-label {
+  font-size: 0.67rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-faint);
+}
+
+.fort-stat-val {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.fort-stat-val.good {
+  color: var(--good);
+}
+
+.fort-stat-val.warn {
+  color: var(--warn);
+}
+
+.fort-stat-val.kcal {
+  color: var(--purple);
+}
+
+.fort-stat-sub {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+}
+
+.fort-verdict {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.fort-verdict strong {
+  color: var(--primary);
+}
+
+.fort-note {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  padding: 0 2px;
 }
 
 /* Summary Table */
@@ -895,6 +1040,15 @@ h2 {
   font-size: 0.72rem;
 }
 
+.feed-disc-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--purple-soft);
+  color: var(--purple);
+  font-weight: 600;
+  font-size: 0.72rem;
+}
+
 .feed-tags {
   display: flex;
   flex-wrap: wrap;
@@ -915,6 +1069,27 @@ h2 {
   background: var(--primary-soft);
   border-color: transparent;
   color: var(--primary);
+}
+
+.feed-chip.fort {
+  background: var(--purple-soft);
+  border-color: transparent;
+  color: var(--purple);
+}
+
+.feed-chip.unfort {
+  background: var(--good-soft);
+  border-color: transparent;
+  color: var(--good);
+}
+
+.num-muted {
+  color: var(--text-faint);
+}
+
+.num-disc {
+  color: var(--purple);
+  font-weight: 600;
 }
 
 .feed-note {
@@ -1081,13 +1256,13 @@ h2 {
   }
 
   .kpi-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px;
     margin-bottom: 18px;
   }
 
   .kpi-card {
-    padding: 18px 20px;
+    padding: 16px 18px;
   }
 
   .kpi-card-wide {
@@ -1095,7 +1270,16 @@ h2 {
   }
 
   .kpi-value {
-    font-size: 2.05rem;
+    font-size: 1.95rem;
+  }
+
+  .kpi-value-date {
+    font-size: 1.55rem;
+  }
+
+  .fort-grid {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
   }
 
   .charts-grid {
@@ -1123,5 +1307,19 @@ h2 {
   .table-scroll {
     margin: 0;
     padding: 0;
+  }
+}
+
+@media (min-width: 980px) {
+  .kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .kpi-value {
+    font-size: 1.85rem;
+  }
+
+  .kpi-value-date {
+    font-size: 1.45rem;
   }
 }

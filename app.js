@@ -76,6 +76,13 @@
       emesisBar: dark ? 'rgba(240, 130, 105, 0.36)' : 'rgba(229, 114, 89, 0.32)',
       emesisBarHover: dark ? 'rgba(240, 130, 105, 0.58)' : 'rgba(229, 114, 89, 0.52)',
       emesisBarBorder: dark ? '#f08269' : '#d45d42',
+      digestedPoBar: dark ? 'rgba(58, 180, 201, 0.85)' : 'rgba(0, 104, 121, 0.85)',
+      digestedPoHover: dark ? '#3ab4c9' : '#006879',
+      digestedTubeBar: dark ? 'rgba(125, 211, 252, 0.52)' : 'rgba(104, 182, 201, 0.52)',
+      digestedTubeHover: dark ? 'rgba(125, 211, 252, 0.78)' : 'rgba(104, 182, 201, 0.78)',
+      kcalBar: dark ? 'rgba(180, 122, 255, 0.38)' : 'rgba(114, 38, 191, 0.30)',
+      kcalBarHover: dark ? 'rgba(180, 122, 255, 0.62)' : 'rgba(114, 38, 191, 0.52)',
+      kcalBarBorder: dark ? '#b47aff' : '#7226BF',
       surfaceHalo: dark ? '#131e23' : '#ffffff',
       pillBg: dark ? 'rgba(19, 30, 35, 0.90)' : 'rgba(255, 255, 255, 0.92)',
       series: dark
@@ -211,6 +218,8 @@
     return Number.isFinite(n) ? n : null;
   }
 
+  const ML_PER_OZ = 29.5735;
+
   function normalizeSlot(raw) {
     const s = (raw || '').trim();
     if (!s) return 'Other';
@@ -222,7 +231,76 @@
     return s;
   }
 
-  // --- Data processing (exact parity with spreadsheet formulas) ---
+  function getSlotOrder(slot) {
+    const idx = CANONICAL_SLOTS.indexOf(slot);
+    return idx === -1 ? 99 : idx;
+  }
+
+  // Normalize Milk Fortification values strictly from sheet text (no hardcoded baseline defaults).
+  function parseFortification(raw) {
+    const s = (raw || '').trim();
+    if (!s) {
+      return {
+        key: 'unrecorded',
+        label: 'Unrecorded',
+        shortLabel: 'Unrecorded',
+        kcalPerOz: null,
+        isUnfortified: false,
+        isRecorded: false,
+        sortOrder: 99,
+      };
+    }
+
+    const low = s.toLowerCase();
+    const numMatch = low.match(/(\d+(?:\.\d+)?)/);
+
+    if (
+      low === 'none' ||
+      low === 'unfortified' ||
+      low === 'no' ||
+      low === 'plain' ||
+      low.includes('unfort') ||
+      (numMatch && Number(numMatch[1]) === 0)
+    ) {
+      return {
+        key: 'unfortified-20',
+        label: 'Unfortified (20 kcal)',
+        shortLabel: 'Unfortified',
+        kcalPerOz: 20,
+        isUnfortified: true,
+        isRecorded: true,
+        sortOrder: 20,
+      };
+    }
+
+    if (numMatch) {
+      const kcal = Number(numMatch[1]);
+      if (kcal >= 15 && kcal <= 35) {
+        const isUnfort = Math.abs(kcal - 20) < 0.01;
+        return {
+          key: isUnfort ? 'unfortified-20' : `kcal-${kcal}`,
+          label: isUnfort ? 'Unfortified (20 kcal)' : `${kcal} kcal/oz`,
+          shortLabel: isUnfort ? 'Unfortified' : `${kcal} kcal`,
+          kcalPerOz: kcal,
+          isUnfortified: isUnfort,
+          isRecorded: true,
+          sortOrder: kcal,
+        };
+      }
+    }
+
+    return {
+      key: `custom-${low}`,
+      label: s,
+      shortLabel: s,
+      kcalPerOz: null,
+      isUnfortified: false,
+      isRecorded: true,
+      sortOrder: 50,
+    };
+  }
+
+  // --- Data processing (exact parity with spreadsheet formulas + chronological carry-forward) ---
   function gvizCellToString(cell) {
     if (!cell) return '';
     if (cell.f !== undefined && cell.f !== null && String(cell.f).trim() !== '') {
@@ -272,7 +350,7 @@
     const idx = {
       timestamp: headers.findIndex((h) => h.includes('timestamp')),
       bottle: headers.findIndex((h) => h.includes('amount in bottle')),
-      tubed: headers.findIndex((h) => h.includes('amount not finished') || h.includes('amount tubed')),
+      notFinished: headers.findIndex((h) => h.includes('amount not finished') || h.includes('amount tubed')),
       timeStarted: headers.findIndex((h) => h.includes('time started')),
       feedDate: headers.findIndex((h) => h.includes('date to count')),
       emesis: headers.findIndex((h) => h.includes('emesis')),
@@ -280,13 +358,16 @@
       bottleType: headers.findIndex((h) => h === 'bottle'),
       nipple: headers.findIndex((h) => h === 'nipple'),
       note: headers.findIndex((h) => h === 'note'),
+      leftoverAction: headers.findIndex((h) => h.includes('leftover')),
+      fortification: headers.findIndex((h) => h.includes('fortification')),
     };
 
-    if (idx.bottle === -1 || idx.tubed === -1) {
+    if (idx.bottle === -1 || idx.notFinished === -1) {
       throw new Error('Expected columns ("Amount in Bottle", "Amount Not Finished") were not found.');
     }
 
-    const feeds = [];
+    // Pass 1: parse raw rows
+    const rawFeeds = [];
     for (let i = 1; i < rawRows.length; i++) {
       const r = rawRows[i];
       if (!r || r.every((c) => !String(c || '').trim())) continue;
@@ -295,39 +376,133 @@
       const tsInfo = parseDateParts(tsRaw);
       const explicitDateInfo = idx.feedDate >= 0 ? parseDateParts(r[idx.feedDate]) : null;
       const dateInfo = explicitDateInfo || tsInfo;
+      if (!dateInfo) continue;
 
-      const amountBottle = parseNum(r[idx.bottle]);
-      const amountTubedRaw = parseNum(r[idx.tubed]);
-      if (!dateInfo || amountBottle === null || amountBottle <= 0) continue;
-
-      const amountTubed = amountTubedRaw !== null ? amountTubedRaw : 0;
-      const amountPO = amountBottle - amountTubed;
-      const pctPO = amountPO / amountBottle;
-      const emesis = idx.emesis >= 0 ? (parseNum(r[idx.emesis]) || 0) : 0;
-      const amountHeldDown = amountBottle - emesis;
-      const pctHeldDown = amountHeldDown / amountBottle;
+      const rawBottleAmount = parseNum(r[idx.bottle]);
+      const rawNotFinished = parseNum(r[idx.notFinished]);
+      const rawEmesis = idx.emesis >= 0 ? parseNum(r[idx.emesis]) : null;
       const rawSlot = idx.timeStarted >= 0 ? (r[idx.timeStarted] || '').trim() : '';
       const slot = normalizeSlot(rawSlot);
 
-      feeds.push({
+      rawFeeds.push({
+        rowIndex: i,
         timestamp: tsInfo ? tsInfo.dateObj : dateInfo.dateObj,
         hasTimestampTime: tsInfo ? tsInfo.hasTime : false,
         dateInfo,
         dateKey: dateInfo.key,
         serial: dateInfo.serial,
+        rawSlot,
+        slot,
+        slotOrder: getSlotOrder(slot),
+        rawBottleAmount,
+        rawNotFinished,
+        rawEmesis,
+        additions: idx.additions >= 0 ? (r[idx.additions] || '').trim() : '',
+        rawBottleType: idx.bottleType >= 0 ? (r[idx.bottleType] || '').trim() : '',
+        rawNipple: idx.nipple >= 0 ? (r[idx.nipple] || '').trim() : '',
+        note: idx.note >= 0 ? (r[idx.note] || '').trim() : '',
+        rawLeftoverAction: idx.leftoverAction >= 0 ? (r[idx.leftoverAction] || '').trim() : '',
+        rawFortification: idx.fortification >= 0 ? (r[idx.fortification] || '').trim() : '',
+      });
+    }
+
+    // Sort in chronological feed order (date -> feed window -> timestamp) so backfills
+    // inherit prior state accurately and never overwrite later days.
+    rawFeeds.sort(
+      (a, b) =>
+        a.serial - b.serial ||
+        a.slotOrder - b.slotOrder ||
+        a.timestamp - b.timestamp ||
+        a.rowIndex - b.rowIndex
+    );
+
+    // Pass 2: propagate Change columns chronologically (starts empty — NO hardcoded baselines!)
+    let carryBottleAmount = null;
+    let carryBottleType = '';
+    let carryNipple = '';
+    let carryLeftoverAction = '';
+    let carryFortification = '';
+
+    const feeds = [];
+    for (const f of rawFeeds) {
+      if (f.rawBottleAmount !== null && f.rawBottleAmount > 0) {
+        carryBottleAmount = f.rawBottleAmount;
+      }
+      const amountBottle =
+        f.rawBottleAmount !== null && f.rawBottleAmount > 0 ? f.rawBottleAmount : carryBottleAmount;
+      if (amountBottle === null || amountBottle <= 0) continue;
+
+      if (f.rawBottleType) carryBottleType = f.rawBottleType;
+      if (f.rawNipple) carryNipple = f.rawNipple;
+      if (f.rawLeftoverAction) carryLeftoverAction = f.rawLeftoverAction;
+      if (f.rawFortification) carryFortification = f.rawFortification;
+
+      const bottleType = carryBottleType;
+      const nipple = carryNipple;
+      const leftoverAction = carryLeftoverAction;
+      const fortification = carryFortification;
+
+      // Event columns: blank always means 0 (never carried forward)
+      const amountNotFinished = f.rawNotFinished !== null ? f.rawNotFinished : 0;
+      const emesis = f.rawEmesis !== null ? f.rawEmesis : 0;
+
+      const amountPO = amountBottle - amountNotFinished;
+      const pctPO = amountPO / amountBottle;
+
+      const isDiscarded = leftoverAction.toLowerCase().includes('discard');
+      const amountDiscarded = isDiscarded ? amountNotFinished : 0;
+      const amountTubed = isDiscarded ? 0 : amountNotFinished;
+
+      // Confirmed formula: Amount Digested = Amount in Bottle - Amount Discarded - Emesis
+      // (Tubed leftovers enter the stomach and are NOT subtracted.)
+      const amountEntered = Math.max(0, amountBottle - amountDiscarded);
+      const amountDigested = Math.max(0, amountBottle - amountDiscarded - emesis);
+      const pctTargetDigested = amountBottle > 0 ? amountDigested / amountBottle : null;
+      const pctHeldDown = amountEntered > 0 ? Math.max(0, amountEntered - emesis) / amountEntered : 1;
+
+      // Proportional PO vs. Tube split of digested volume (sums strictly to amountDigested)
+      let digestedPO = 0;
+      let digestedTubed = 0;
+      if (amountEntered > 0) {
+        digestedPO = amountDigested * (Math.max(0, amountPO) / amountEntered);
+        digestedTubed = amountDigested - digestedPO;
+      }
+
+      const fortInfo = parseFortification(fortification);
+      const digestedKcal =
+        fortInfo.kcalPerOz !== null ? amountDigested * (fortInfo.kcalPerOz / ML_PER_OZ) : null;
+
+      feeds.push({
+        timestamp: f.timestamp,
+        hasTimestampTime: f.hasTimestampTime,
+        dateInfo: f.dateInfo,
+        dateKey: f.dateKey,
+        serial: f.serial,
         amountBottle,
+        amountNotFinished,
         amountTubed,
+        amountDiscarded,
         amountPO,
         pctPO,
         emesis,
-        amountHeldDown,
+        amountEntered,
+        amountDigested,
+        digestedPO,
+        digestedTubed,
+        pctTargetDigested,
+        amountHeldDown: amountDigested,
         pctHeldDown,
-        rawSlot,
-        slot,
-        additions: idx.additions >= 0 ? (r[idx.additions] || '').trim() : '',
-        bottleType: idx.bottleType >= 0 ? (r[idx.bottleType] || '').trim() : '',
-        nipple: idx.nipple >= 0 ? (r[idx.nipple] || '').trim() : '',
-        note: idx.note >= 0 ? (r[idx.note] || '').trim() : '',
+        rawSlot: f.rawSlot,
+        slot: f.slot,
+        additions: f.additions,
+        bottleType,
+        nipple,
+        leftoverAction,
+        isDiscarded,
+        fortification,
+        fortInfo,
+        digestedKcal,
+        note: f.note,
       });
     }
 
@@ -353,11 +528,18 @@
       .sort((a, b) => a.serial - b.serial)
       .map((d) => {
         const totalFed = d.feeds.reduce((s, f) => s + f.amountBottle, 0);
+        const totalNotFinished = d.feeds.reduce((s, f) => s + f.amountNotFinished, 0);
         const totalTubed = d.feeds.reduce((s, f) => s + f.amountTubed, 0);
-        const totalPO = totalFed - totalTubed;
+        const totalDiscarded = d.feeds.reduce((s, f) => s + f.amountDiscarded, 0);
+        const totalPO = totalFed - totalNotFinished;
         const pctPO = totalFed > 0 ? totalPO / totalFed : null;
         const emesis = d.feeds.reduce((s, f) => s + f.emesis, 0);
-        const pctHeldDown = totalFed > 0 ? (totalFed - emesis) / totalFed : null;
+        const totalEntered = Math.max(0, totalFed - totalDiscarded);
+        const totalDigested = d.feeds.reduce((s, f) => s + f.amountDigested, 0);
+        const totalDigestedPO = d.feeds.reduce((s, f) => s + f.digestedPO, 0);
+        const totalDigestedTubed = d.feeds.reduce((s, f) => s + f.digestedTubed, 0);
+        const pctTargetDigested = totalFed > 0 ? totalDigested / totalFed : null;
+        const pctHeldDown = totalEntered > 0 ? Math.max(0, totalEntered - emesis) / totalEntered : null;
 
         const pcts = d.feeds.map((f) => f.pctPO);
         const bestPct = Math.max(...pcts);
@@ -378,7 +560,9 @@
         return {
           ...d,
           totalFed,
+          totalNotFinished,
           totalTubed,
+          totalDiscarded,
           totalPO,
           pctPO,
           avgPct,
@@ -387,6 +571,11 @@
           bestMl,
           worstMl,
           emesis,
+          totalEntered,
+          totalDigested,
+          totalDigestedPO,
+          totalDigestedTubed,
+          pctTargetDigested,
           pctHeldDown,
           feedCount: d.feeds.length,
           bySlot,
@@ -731,20 +920,24 @@
     const sumFed = slice.reduce((s, d) => s + d.totalFed, 0);
     const sumPO = slice.reduce((s, d) => s + d.totalPO, 0);
 
-    // For daily net mL average, exclude an in-progress partial latest day so morning feeds
-    // don't artificially drag down the daily intake average.
+    // For daily volume averages (digested mL, emesis mL), exclude an in-progress partial latest day
+    // so morning feeds don't artificially drag down full-day intake totals.
     const latest = daily[daily.length - 1];
     const isLatestPartial = daily.length > 1 && latest.weight < 0.9;
     const completedDays = isLatestPartial ? daily.slice(0, -1) : daily;
-    const netSlice = completedDays.slice(-windowDays);
-    const sumNet = netSlice.reduce((s, d) => s + (d.totalFed - d.emesis), 0);
+    const volSlice = completedDays.slice(-windowDays);
+    const sumDigested = volSlice.reduce((s, d) => s + d.totalDigested, 0);
+    const sumVolFed = volSlice.reduce((s, d) => s + d.totalFed, 0);
+    const sumEmesis = volSlice.reduce((s, d) => s + d.emesis, 0);
 
     return {
       count: slice.length,
       pctPO: sumFed > 0 ? sumPO / sumFed : null,
-      netCount: netSlice.length,
+      volCount: volSlice.length,
       isFullDaysOnly: isLatestPartial,
-      avgNetMl: netSlice.length ? sumNet / netSlice.length : 0,
+      avgDigestedMl: volSlice.length ? sumDigested / volSlice.length : 0,
+      avgPctTargetDigested: sumVolFed > 0 ? sumDigested / sumVolFed : null,
+      avgEmesisMl: volSlice.length ? sumEmesis / volSlice.length : 0,
     };
   }
 
@@ -770,24 +963,44 @@
     if (roll7) poRollParts.push(`<strong>7d:</strong> ${formatPct(roll7.pctPO)}`);
     document.getElementById('kpi-po-rolling').innerHTML = poRollParts.join(' • ');
 
-    // 2. Latest Day % Held Down
-    const latestNet = Math.round(latest.totalFed - latest.emesis);
+    // 2. Latest Day Digested (Gross mL + % of Target)
+    const digBadge = document.getElementById('kpi-dig-pct');
+    digBadge.textContent = `${formatPct(latest.pctTargetDigested)} target`;
+    digBadge.className = `kpi-badge ${latest.pctTargetDigested >= 0.9 ? 'good' : latest.pctTargetDigested < 0.8 ? 'warn' : ''}`.trim();
+    document.getElementById('kpi-dig-val').textContent = `${Math.round(latest.totalDigested)} mL`;
+
+    const digDeltaHtml = prev
+      ? formatDeltaBadge((latest.pctTargetDigested - prev.pctTargetDigested) * 100, '%', true)
+      : '';
+    document.getElementById('kpi-dig-meta').innerHTML =
+      `<span>of ${Math.round(latest.totalFed)} mL target</span>${digDeltaHtml}`;
+
+    if (roll3 && roll3.volCount >= 2) {
+      const label = roll3.isFullDaysOnly ? `${roll3.volCount} full-day avg:` : `${roll3.volCount}d avg:`;
+      document.getElementById('kpi-dig-rolling').innerHTML =
+        `<strong>${label}</strong> ${Math.round(roll3.avgDigestedMl)} mL/day (${formatPct(roll3.avgPctTargetDigested)})`;
+    } else {
+      document.getElementById('kpi-dig-rolling').innerHTML = '';
+    }
+
+    // 3. Latest Day % Held Down
     document.getElementById('kpi-held-date').textContent = formatMonthDay(latest.dateInfo);
     document.getElementById('kpi-held-val').textContent = formatPct(latest.pctHeldDown);
 
     const heldDeltaHtml = prev ? formatDeltaBadge((latest.pctHeldDown - prev.pctHeldDown) * 100, '%', true) : '';
+    const discNote = latest.totalDiscarded > 0 ? ` • ${Math.round(latest.totalDiscarded)} mL disc.` : '';
     document.getElementById('kpi-held-meta').innerHTML =
-      `<span>${latestNet} mL net (${Math.round(latest.emesis)} mL emesis)</span>${heldDeltaHtml}`;
+      `<span>${Math.round(latest.emesis)} mL emesis${discNote}</span>${heldDeltaHtml}`;
 
-    if (roll3 && roll3.netCount >= 2) {
-      const label = roll3.isFullDaysOnly ? `${roll3.netCount} full-day avg net:` : `${roll3.netCount}d avg net:`;
+    if (roll3 && roll3.volCount >= 2) {
+      const label = roll3.isFullDaysOnly ? `${roll3.volCount} full-day avg emesis:` : `${roll3.volCount}d avg emesis:`;
       document.getElementById('kpi-held-rolling').innerHTML =
-        `<strong>${label}</strong> ${Math.round(roll3.avgNetMl)} mL/day`;
+        `<strong>${label}</strong> ${Math.round(roll3.avgEmesisMl)} mL/day`;
     } else {
       document.getElementById('kpi-held-rolling').innerHTML = '';
     }
 
-    // 3. Projected 100% PO Date
+    // 4. Projected 100% PO Date
     const reg = state.regression;
     const projValEl = document.getElementById('kpi-proj-val');
     const projDaysEl = document.getElementById('kpi-proj-days');
@@ -1009,7 +1222,442 @@
     });
   }
 
-  // --- Chart 2: Emesis (mL) & % Held Down (Combined Dual-Axis) ---
+  // --- Chart 2 (2nd Highlighted Hero): Daily Volume Digested & % of Target ---
+  function renderDigestedChart(days, palette) {
+    destroyChart('digested');
+    const ctx = document.getElementById('chart-digested');
+
+    const poDigValues = days.map((d) => Math.round(d.totalDigestedPO));
+    const tubeDigValues = days.map((d) => Math.round(d.totalDigested) - Math.round(d.totalDigestedPO));
+    const pctTargetValues = days.map((d) => +(d.pctTargetDigested * 100).toFixed(2));
+
+    const maxMl = Math.max(...days.map((d) => d.totalFed), 200);
+    const yMlMax = Math.ceil((maxMl * 1.12) / 50) * 50;
+
+    const minPct = Math.min(...pctTargetValues);
+    const yPctMin = minPct < 60 ? Math.max(0, Math.floor((minPct - 10) / 10) * 10) : 50;
+
+    state.charts.digested = new Chart(ctx, {
+      data: {
+        labels: days.map((d) => d.dateInfo.shortLabel),
+        datasets: [
+          {
+            type: 'line',
+            label: '% of Target',
+            data: pctTargetValues,
+            yAxisID: 'yPct',
+            borderColor: palette.best,
+            backgroundColor: palette.best,
+            borderWidth: 2.75,
+            pointRadius: 4.5,
+            pointHoverRadius: 7,
+            tension: 0.25,
+            fill: false,
+            order: 1,
+          },
+          {
+            type: 'bar',
+            label: 'Digested (PO)',
+            data: poDigValues,
+            yAxisID: 'yMl',
+            stack: 'digested',
+            backgroundColor: palette.digestedPoBar,
+            hoverBackgroundColor: palette.digestedPoHover,
+            borderRadius: 4,
+            maxBarThickness: 46,
+            order: 2,
+          },
+          {
+            type: 'bar',
+            label: 'Digested (Tubed)',
+            data: tubeDigValues,
+            yAxisID: 'yMl',
+            stack: 'digested',
+            backgroundColor: palette.digestedTubeBar,
+            hoverBackgroundColor: palette.digestedTubeHover,
+            borderRadius: 4,
+            maxBarThickness: 46,
+            order: 3,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        events: baseEvents(),
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          stockCrosshair: { enabled: true },
+          legend: {
+            position: 'top',
+            align: 'start',
+            labels: {
+              color: palette.muted,
+              usePointStyle: true,
+              pointStyle: 'circle',
+              boxWidth: 8,
+              boxHeight: 8,
+              padding: 14,
+              font: { family: 'Inter, sans-serif', size: 11.5, weight: '600' },
+            },
+          },
+          tooltip: {
+            ...baseTooltipConfig(palette),
+            callbacks: {
+              title(items) {
+                if (!items.length) return '';
+                const d = days[items[0].dataIndex];
+                const partialTag = d.weight < 0.9 ? ' (In progress)' : '';
+                return `${formatMonthDayYear(d.dateInfo)}${partialTag}`;
+              },
+              label(context) {
+                if (context.dataset.yAxisID === 'yPct') {
+                  return ` % of Target: ${context.parsed.y.toFixed(1)}%`;
+                }
+                const v = context.parsed.y;
+                if (v === 0 && context.dataset.label === 'Digested (Tubed)') return null;
+                return ` ${context.dataset.label}: ${v} mL`;
+              },
+              footer(items) {
+                if (!items.length) return '';
+                const d = days[items[0].dataIndex];
+                const lostParts = [];
+                if (d.totalDiscarded > 0) lostParts.push(`${Math.round(d.totalDiscarded)} mL disc.`);
+                lostParts.push(`${Math.round(d.emesis)} mL emesis`);
+                return [
+                  `Total Digested: ${Math.round(d.totalDigested)} / ${Math.round(d.totalFed)} mL target (${d.feedCount} feeds)`,
+                  `Not digested: ${lostParts.join(' • ')}`,
+                ];
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            stacked: true,
+            grid: { display: false },
+            ticks: { color: palette.muted, font: { family: 'Inter, sans-serif', size: 11 } },
+          },
+          yMl: {
+            type: 'linear',
+            position: 'left',
+            stacked: true,
+            beginAtZero: true,
+            max: yMlMax,
+            grid: { color: palette.grid },
+            border: { display: false },
+            ticks: {
+              color: palette.primary,
+              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+              callback: (v) => `${v} mL`,
+            },
+          },
+          yPct: {
+            type: 'linear',
+            position: 'right',
+            min: yPctMin,
+            max: 100,
+            grid: { drawOnChartArea: false },
+            border: { display: false },
+            ticks: {
+              color: palette.best,
+              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+              callback: (v) => `${v}%`,
+            },
+          },
+        },
+      },
+    });
+  }
+
+  // --- Chart 3: Fortification Impact (Emesis vs. Digested Intake & Est. Calories) ---
+  function computeFortificationGroups(allFeeds) {
+    const map = new Map();
+    for (const f of allFeeds) {
+      const info = f.fortInfo;
+      if (!map.has(info.key)) {
+        map.set(info.key, {
+          ...info,
+          feeds: [],
+        });
+      }
+      map.get(info.key).feeds.push(f);
+    }
+
+    return Array.from(map.values())
+      .map((g) => {
+        const count = g.feeds.length;
+        const sumBottle = g.feeds.reduce((s, f) => s + f.amountBottle, 0);
+        const sumPO = g.feeds.reduce((s, f) => s + f.amountPO, 0);
+        const sumEmesis = g.feeds.reduce((s, f) => s + f.emesis, 0);
+        const sumDiscarded = g.feeds.reduce((s, f) => s + f.amountDiscarded, 0);
+        const sumEntered = g.feeds.reduce((s, f) => s + f.amountEntered, 0);
+        const sumDigested = g.feeds.reduce((s, f) => s + f.amountDigested, 0);
+        const episodes = g.feeds.filter((f) => f.emesis > 0).length;
+
+        const avgEmesis = sumEmesis / count;
+        const avgDigested = sumDigested / count;
+        const avgDiscarded = sumDiscarded / count;
+        const avgPctPO = sumBottle > 0 ? sumPO / sumBottle : null;
+        const pctHeldDown = sumEntered > 0 ? Math.max(0, sumEntered - sumEmesis) / sumEntered : null;
+        const episodeRate = episodes / count;
+        const avgKcal = g.kcalPerOz !== null ? avgDigested * (g.kcalPerOz / ML_PER_OZ) : null;
+
+        return {
+          ...g,
+          count,
+          episodes,
+          episodeRate,
+          avgEmesis,
+          avgDigested,
+          avgDiscarded,
+          avgPctPO,
+          pctHeldDown,
+          avgKcal,
+        };
+      })
+      .sort((a, b) => a.sortOrder - b.sortOrder || b.count - a.count);
+  }
+
+  function renderFortificationAnalysis(allFeeds, palette) {
+    destroyChart('fortification');
+    const ctx = document.getElementById('chart-fortification');
+    const summaryEl = document.getElementById('fortification-summary');
+    const tagEl = document.getElementById('tag-fortification');
+
+    const groups = computeFortificationGroups(allFeeds);
+    tagEl.textContent = `All ${allFeeds.length} feeds`;
+
+    const hasAnyKcal = groups.some((g) => g.avgKcal !== null);
+    const maxMl = Math.max(...groups.map((g) => Math.max(g.avgDigested, g.avgEmesis)), 40);
+    const yMlMax = Math.ceil((maxMl * 1.2) / 10) * 10;
+    const maxKcal = hasAnyKcal ? Math.max(...groups.map((g) => g.avgKcal || 0), 40) : 80;
+    const yKcalMax = Math.ceil((maxKcal * 1.25) / 10) * 10;
+
+    const datasets = [
+      {
+        label: 'Avg Digested (mL)',
+        data: groups.map((g) => +g.avgDigested.toFixed(1)),
+        yAxisID: 'yMl',
+        backgroundColor: palette.digestedPoBar,
+        hoverBackgroundColor: palette.digestedPoHover,
+        borderRadius: 6,
+        borderSkipped: false,
+        maxBarThickness: 40,
+      },
+      {
+        label: 'Avg Emesis (mL)',
+        data: groups.map((g) => +g.avgEmesis.toFixed(1)),
+        yAxisID: 'yMl',
+        backgroundColor: palette.emesisBar,
+        hoverBackgroundColor: palette.emesisBarHover,
+        borderColor: palette.emesisBarBorder,
+        borderWidth: 1.25,
+        borderRadius: 6,
+        borderSkipped: false,
+        maxBarThickness: 40,
+      },
+    ];
+
+    if (hasAnyKcal) {
+      datasets.push({
+        label: 'Est. Net Calories (kcal)',
+        data: groups.map((g) => (g.avgKcal !== null ? +g.avgKcal.toFixed(1) : null)),
+        yAxisID: 'yKcal',
+        backgroundColor: palette.kcalBar,
+        hoverBackgroundColor: palette.kcalBarHover,
+        borderColor: palette.kcalBarBorder,
+        borderWidth: 1.25,
+        borderRadius: 6,
+        borderSkipped: false,
+        maxBarThickness: 40,
+      });
+    }
+
+    const scales = {
+      x: {
+        grid: { display: false },
+        ticks: {
+          color: palette.muted,
+          font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+        },
+      },
+      yMl: {
+        type: 'linear',
+        position: 'left',
+        beginAtZero: true,
+        max: yMlMax,
+        grid: { color: palette.grid },
+        border: { display: false },
+        ticks: {
+          color: palette.primary,
+          font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+          callback: (v) => `${v} mL`,
+        },
+      },
+    };
+
+    if (hasAnyKcal) {
+      scales.yKcal = {
+        type: 'linear',
+        position: 'right',
+        beginAtZero: true,
+        max: yKcalMax,
+        grid: { drawOnChartArea: false },
+        border: { display: false },
+        ticks: {
+          color: palette.kcalBarBorder,
+          font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+          callback: (v) => `${v} kcal`,
+        },
+      };
+    }
+
+    state.charts.fortification = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: groups.map((g) => [g.label, `${g.count} feed${g.count === 1 ? '' : 's'}`]),
+        datasets,
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        events: baseEvents(),
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: {
+            position: 'top',
+            align: 'start',
+            labels: {
+              color: palette.muted,
+              usePointStyle: true,
+              pointStyle: 'rectRounded',
+              boxWidth: 9,
+              boxHeight: 9,
+              padding: 12,
+              font: { family: 'Inter, sans-serif', size: 11.5, weight: '600' },
+            },
+          },
+          tooltip: {
+            ...baseTooltipConfig(palette),
+            callbacks: {
+              title(items) {
+                if (!items.length) return '';
+                const g = groups[items[0].dataIndex];
+                return `${g.label} (${g.count} feed${g.count === 1 ? '' : 's'})`;
+              },
+              label(context) {
+                const v = context.parsed.y;
+                if (v === null || v === undefined) return null;
+                if (context.dataset.yAxisID === 'yKcal') {
+                  return ` Est. Net Calories: ${v.toFixed(1)} kcal/feed (~${Math.round(v * 7)} kcal / 7 feeds)`;
+                }
+                if (context.dataset.label.includes('Digested')) {
+                  return ` Avg Digested: ${v.toFixed(1)} mL/feed (~${Math.round(v * 7)} mL / 7 feeds)`;
+                }
+                const g = groups[context.dataIndex];
+                return ` Avg Emesis: ${v.toFixed(1)} mL/feed (${g.episodes}/${g.count} feeds)`;
+              },
+              footer(items) {
+                if (!items.length) return '';
+                const g = groups[items[0].dataIndex];
+                const parts = [
+                  `Avg %PO: ${formatPct(g.avgPctPO)}`,
+                  `Held Down: ${formatPct(g.pctHeldDown)}`,
+                ];
+                if (g.avgDiscarded > 0.05) {
+                  parts.push(`Discarded: ${g.avgDiscarded.toFixed(1)} mL/feed`);
+                }
+                return parts.join(' • ');
+              },
+            },
+          },
+        },
+        scales,
+      },
+    });
+
+    // Render companion summary cards & comparative takeaway below chart
+    const cardsHtml = groups
+      .map((g) => {
+        const cls = g.isUnfortified ? 'is-unfort' : !g.isRecorded ? 'is-unrecorded' : '';
+        const emesisCls = g.avgEmesis <= 5 ? 'good' : g.avgEmesis >= 10 ? 'warn' : '';
+        const kcalBlock =
+          g.avgKcal !== null
+            ? `<div class="fort-stat">
+                 <span class="fort-stat-label">Net kcal / feed</span>
+                 <span class="fort-stat-val kcal">${g.avgKcal.toFixed(1)}</span>
+                 <span class="fort-stat-sub">~${Math.round(g.avgKcal * 7)} / 7 feeds</span>
+               </div>`
+            : `<div class="fort-stat">
+                 <span class="fort-stat-label">Avg %PO</span>
+                 <span class="fort-stat-val">${formatPct(g.avgPctPO)}</span>
+                 <span class="fort-stat-sub">${formatPct(g.pctHeldDown)} held</span>
+               </div>`;
+
+        return `
+          <div class="fort-card ${cls}">
+            <div class="fort-card-head">
+              <span class="fort-title">${escapeHtml(g.label)}</span>
+              <span class="fort-n">${g.count} feed${g.count === 1 ? '' : 's'}</span>
+            </div>
+            <div class="fort-stats">
+              <div class="fort-stat">
+                <span class="fort-stat-label">Avg Digested</span>
+                <span class="fort-stat-val">${g.avgDigested.toFixed(1)} mL</span>
+                <span class="fort-stat-sub">${formatPct(g.avgPctPO)} PO</span>
+              </div>
+              <div class="fort-stat">
+                <span class="fort-stat-label">Avg Emesis</span>
+                <span class="fort-stat-val ${emesisCls}">${g.avgEmesis.toFixed(1)} mL</span>
+                <span class="fort-stat-sub">${g.episodes}/${g.count} (${Math.round(g.episodeRate * 100)}%)</span>
+              </div>
+              ${kcalBlock}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    // Build comparative takeaway if both unfortified and fortified (with kcal) are present
+    const unfort = groups.find((g) => g.isUnfortified);
+    const fortified = groups
+      .filter((g) => g.isRecorded && !g.isUnfortified && g.kcalPerOz !== null)
+      .sort((a, b) => b.count - a.count)[0];
+
+    let verdictHtml = '';
+    if (unfort && fortified) {
+      const emesisDiff = fortified.avgEmesis - unfort.avgEmesis;
+      const kcalDiff = unfort.avgKcal - fortified.avgKcal;
+      const emesisPhrase =
+        Math.abs(emesisDiff) < 0.5
+          ? 'similar emesis'
+          : emesisDiff > 0
+            ? `${emesisDiff.toFixed(1)} mL/feed less emesis`
+            : `${Math.abs(emesisDiff).toFixed(1)} mL/feed more emesis`;
+      const kcalPhrase =
+        Math.abs(kcalDiff) < 0.5
+          ? 'roughly the same net calories'
+          : kcalDiff > 0
+            ? `+${kcalDiff.toFixed(1)} kcal/feed (+${Math.round(kcalDiff * 7)} kcal/7 feeds) net`
+            : `${kcalDiff.toFixed(1)} kcal/feed (${Math.round(kcalDiff * 7)} kcal/7 feeds) net`;
+      const lowN = Math.min(unfort.count, fortified.count) < 5;
+      const sampleNote = lowN
+        ? ` <em>(Early signal — ${unfort.count} unfortified vs. ${fortified.count} ${escapeHtml(fortified.shortLabel)} feeds so far.)</em>`
+        : '';
+
+      verdictHtml = `<div class="fort-verdict"><strong>Unfortified vs. ${escapeHtml(fortified.shortLabel)}:</strong> ${emesisPhrase} and ${kcalPhrase}.${sampleNote}</div>`;
+    }
+
+    const unrecorded = groups.find((g) => !g.isRecorded);
+    const noteHtml = unrecorded
+      ? `<div class="fort-note">${unrecorded.count} earlier feed${unrecorded.count === 1 ? '' : 's'} had no prior Milk Fortification value in the sheet — once a baseline is entered on the earliest row, they will automatically carry forward into their fortification group.</div>`
+      : '';
+
+    summaryEl.innerHTML = `<div class="fort-grid">${cardsHtml}</div>${verdictHtml}${noteHtml}`;
+  }
+
+  // --- Chart 4: Emesis (mL) & % Held Down (Combined Dual-Axis) ---
   function renderEmesisHeldChart(days, palette) {
     destroyChart('emesisHeld');
     const ctx = document.getElementById('chart-emesis-held');
@@ -1092,9 +1740,8 @@
               footer(items) {
                 if (!items.length) return '';
                 const d = days[items[0].dataIndex];
-                const heldMl = Math.round(d.totalFed - d.emesis);
                 const episodes = d.feeds.filter((f) => f.emesis > 0).length;
-                return `Retained: ${heldMl} / ${Math.round(d.totalFed)} mL • Emesis in ${episodes}/${d.feedCount} feeds`;
+                return `Digested: ${Math.round(d.totalDigested)} / ${Math.round(d.totalEntered)} mL taken • Emesis in ${episodes}/${d.feedCount} feeds`;
               },
             },
           },
@@ -1142,12 +1789,16 @@
     const totalPO = bucket.reduce((s, f) => s + f.amountPO, 0);
     const totalBottle = bucket.reduce((s, f) => s + f.amountBottle, 0);
     const totalTubed = bucket.reduce((s, f) => s + f.amountTubed, 0);
+    const totalDiscarded = bucket.reduce((s, f) => s + f.amountDiscarded, 0);
+    const totalDigested = bucket.reduce((s, f) => s + f.amountDigested, 0);
     const totalEmesis = bucket.reduce((s, f) => s + f.emesis, 0);
     return {
       pct: +(avgPct * 100).toFixed(2),
       totalPO: Math.round(totalPO),
       totalBottle: Math.round(totalBottle),
       totalTubed: Math.round(totalTubed),
+      totalDiscarded: Math.round(totalDiscarded),
+      totalDigested: Math.round(totalDigested),
       totalEmesis: Math.round(totalEmesis),
       count: bucket.length,
     };
@@ -1215,8 +1866,13 @@
               afterLabel(context) {
                 const m = context.dataset._meta[context.dataIndex];
                 if (!m) return [];
-                const lines = [` Bottle PO: ${m.totalPO} / ${m.totalBottle} mL (${m.totalTubed} mL tubed)`];
-                if (m.totalEmesis > 0) lines.push(` Emesis: ${m.totalEmesis} mL`);
+                const leftParts = [];
+                if (m.totalTubed > 0) leftParts.push(`${m.totalTubed} mL tubed`);
+                if (m.totalDiscarded > 0) leftParts.push(`${m.totalDiscarded} mL discarded`);
+                const leftStr = leftParts.length ? ` (${leftParts.join(', ')})` : '';
+                const lines = [` Bottle PO: ${m.totalPO} / ${m.totalBottle} mL${leftStr}`];
+                if (m.totalEmesis > 0) lines.push(` Emesis: ${m.totalEmesis} mL • Digested: ${m.totalDigested} mL`);
+                else if (m.totalDiscarded > 0) lines.push(` Digested: ${m.totalDigested} mL`);
                 if (m.count > 1) lines.push(` Avg of ${m.count} feeds in this slot`);
                 return lines;
               },
@@ -1342,8 +1998,13 @@
               afterLabel(context) {
                 const m = context.dataset._meta[context.dataIndex];
                 if (!m) return [];
-                const lines = [` Bottle PO: ${m.totalPO} / ${m.totalBottle} mL (${m.totalTubed} mL tubed)`];
-                if (m.totalEmesis > 0) lines.push(` Emesis: ${m.totalEmesis} mL`);
+                const leftParts = [];
+                if (m.totalTubed > 0) leftParts.push(`${m.totalTubed} mL tubed`);
+                if (m.totalDiscarded > 0) leftParts.push(`${m.totalDiscarded} mL discarded`);
+                const leftStr = leftParts.length ? ` (${leftParts.join(', ')})` : '';
+                const lines = [` Bottle PO: ${m.totalPO} / ${m.totalBottle} mL${leftStr}`];
+                if (m.totalEmesis > 0) lines.push(` Emesis: ${m.totalEmesis} mL • Digested: ${m.totalDigested} mL`);
+                else if (m.totalDiscarded > 0) lines.push(` Digested: ${m.totalDigested} mL`);
                 if (m.count > 1) lines.push(` Avg of ${m.count} feeds in this slot`);
                 return lines;
               },
@@ -1533,13 +2194,13 @@
 
     const items = Array.from(groups.values()).map((g) => {
       const count = g.feeds.length;
-      const sumBottle = g.feeds.reduce((s, f) => s + f.amountBottle, 0);
+      const sumEntered = g.feeds.reduce((s, f) => s + f.amountEntered, 0);
       const sumPO = g.feeds.reduce((s, f) => s + f.amountPO, 0);
       const sumEmesis = g.feeds.reduce((s, f) => s + f.emesis, 0);
       const episodes = g.feeds.filter((f) => f.emesis > 0).length;
       const avgPctPO = g.feeds.reduce((s, f) => s + f.pctPO, 0) / count;
       const avgEmesis = sumEmesis / count;
-      const pctHeldDown = sumBottle > 0 ? (sumBottle - sumEmesis) / sumBottle : null;
+      const pctHeldDown = sumEntered > 0 ? Math.max(0, sumEntered - sumEmesis) / sumEntered : null;
       return {
         label: g.label,
         sortNum: g.sortNum,
@@ -1615,7 +2276,7 @@
     }
   }
 
-  // --- Daily Summary Table (with Net Retained mL & Tap-to-Expand Individual Feeds) ---
+  // --- Daily Summary Table (with Digested mL, % of Target & Tap-to-Expand Individual Feeds) ---
   function parseAdditionsAndNote(feed) {
     const chips = [];
     const notes = [];
@@ -1623,6 +2284,13 @@
     if (feed.bottleType || feed.nipple) {
       const bn = [feed.bottleType, feed.nipple].filter(Boolean).join(' • ');
       chips.push({ text: bn, kind: 'nipple' });
+    }
+
+    if (feed.fortInfo && feed.fortInfo.isRecorded) {
+      chips.push({
+        text: feed.fortInfo.label,
+        kind: feed.fortInfo.isUnfortified ? 'unfort' : 'fort',
+      });
     }
 
     // Earlier rows stored free-text notes in Additions before the dedicated Note column existed.
@@ -1651,10 +2319,8 @@
 
   function renderExpandedFeedsHtml(day) {
     const sorted = [...day.feeds].sort((a, b) => {
-      const ia = CANONICAL_SLOTS.indexOf(a.slot);
-      const ib = CANONICAL_SLOTS.indexOf(b.slot);
-      const oa = ia === -1 ? 99 : ia;
-      const ob = ib === -1 ? 99 : ib;
+      const oa = getSlotOrder(a.slot);
+      const ob = getSlotOrder(b.slot);
       if (oa !== ob) return oa - ob;
       return a.timestamp - b.timestamp;
     });
@@ -1663,11 +2329,19 @@
       .map((f) => {
         const { chips, notes } = parseAdditionsAndNote(f);
         const timeStr = f.hasTimestampTime ? formatTime(f.timestamp) : '';
+        const discHtml =
+          f.amountDiscarded > 0
+            ? `<span class="feed-disc-tag">${Math.round(f.amountDiscarded)} mL disc.</span>`
+            : '';
+        const tubedStr = f.amountTubed > 0 ? ` (${Math.round(f.amountTubed)} tubed)` : '';
         const emesisHtml =
           f.emesis > 0 ? `<span class="feed-emesis-tag">${Math.round(f.emesis)} mL emesis</span>` : '';
         const chipsHtml = chips.length
           ? `<div class="feed-tags">${chips
-              .map((c) => `<span class="feed-chip ${c.kind === 'nipple' ? 'nipple' : ''}">${escapeHtml(c.text)}</span>`)
+              .map((c) => {
+                const cls = c.kind === 'nipple' || c.kind === 'fort' || c.kind === 'unfort' ? c.kind : '';
+                return `<span class="feed-chip ${cls}">${escapeHtml(c.text)}</span>`;
+              })
               .join('')}</div>`
           : '';
         const notesHtml = notes.length
@@ -1683,7 +2357,8 @@
               </div>
               <div class="feed-stats">
                 <span class="po-pill">${formatPct(f.pctPO)}</span>
-                <span class="feed-po-vol">${Math.round(f.amountPO)}/${Math.round(f.amountBottle)} mL (${Math.round(f.amountTubed)} tubed)</span>
+                <span class="feed-po-vol">${Math.round(f.amountPO)}/${Math.round(f.amountBottle)} mL${tubedStr} • ${Math.round(f.amountDigested)} dig.</span>
+                ${discHtml}
                 ${emesisHtml}
               </div>
             </div>
@@ -1714,8 +2389,8 @@
 
     tbody.innerHTML = rows
       .map((d) => {
-        const heldCls = d.pctHeldDown >= 0.94 ? 'high' : d.pctHeldDown >= 0.88 ? 'mid' : 'low';
-        const netMl = Math.round(d.totalFed - d.emesis);
+        const digCls = d.pctTargetDigested >= 0.9 ? 'high' : d.pctTargetDigested >= 0.8 ? 'mid' : 'low';
+        const discCls = d.totalDiscarded > 0 ? 'num-disc' : 'num-muted';
         const isExpanded = state.expandedDays.has(d.dateKey);
         const hasNotes = d.feeds.some((f) => f.note || f.additions);
 
@@ -1736,11 +2411,11 @@
             </td>
             <td class="num">${Math.round(d.totalFed)} mL</td>
             <td class="num">${Math.round(d.totalTubed)} mL</td>
+            <td class="num ${discCls}">${Math.round(d.totalDiscarded)} mL</td>
             <td class="num"><span class="po-pill">${formatPct(d.pctPO)}</span></td>
-            <td class="num">${formatPct(d.avgPct)}</td>
             <td class="num">${Math.round(d.emesis)} mL</td>
-            <td class="num">${netMl} mL</td>
-            <td class="num"><span class="held-pill ${heldCls}">${formatPct(d.pctHeldDown)}</span></td>
+            <td class="num"><strong>${Math.round(d.totalDigested)} mL</strong></td>
+            <td class="num"><span class="held-pill ${digCls}">${formatPct(d.pctTargetDigested)}</span></td>
           </tr>
         `;
 
@@ -1889,6 +2564,7 @@
         : visibleDays.length < Number(state.range)
           ? `All ${visibleDays.length} days`
           : `Last ${state.range} days`;
+    document.getElementById('tag-digested').textContent = label;
     document.getElementById('tag-date-slot').textContent = label;
     document.getElementById('tag-slot-date').textContent = label;
     document.getElementById('tag-emesis-slot').textContent = label;
@@ -1903,6 +2579,8 @@
     renderKPIs();
     updateRangeTags(visibleDays);
     renderPoRangesChart(visibleDays, palette);
+    renderDigestedChart(visibleDays, palette);
+    renderFortificationAnalysis(state.feeds, palette);
     renderEmesisHeldChart(visibleDays, palette);
     renderByDateSlotChart(visibleDays, activeSlots, palette);
     renderBySlotDateChart(visibleDays, activeSlots, palette);
