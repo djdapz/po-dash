@@ -693,9 +693,150 @@ h2 {
   user-select: none;
 }
 
+/* Daily Goal Range & Weight Stepper (Fortification Impact) */
+.fort-goal-bar {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--good-soft);
+  border: 1px solid color-mix(in srgb, var(--good) 32%, var(--border));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.fort-goal-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fort-goal-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fort-goal-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 10px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--good) 24%, transparent);
+  border: 1px dashed var(--good);
+  flex-shrink: 0;
+}
+
+.fort-goal-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.fort-goal-badge {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--good);
+  font-variant-numeric: tabular-nums;
+}
+
+.fort-goal-range {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--good);
+  font-variant-numeric: tabular-nums;
+}
+
+.fort-goal-meta {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.weight-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.weight-control-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.weight-inputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 8px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.weight-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.weight-num {
+  width: 44px;
+  padding: 4px 5px;
+  font-size: 0.82rem;
+}
+
+.weight-oz-num {
+  width: 50px;
+}
+
+.weight-arrows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 2px;
+}
+
+.weight-arrow-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 17px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.weight-arrow-btn:hover {
+  color: var(--text);
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.weight-arrow-btn:active {
+  transform: scale(0.94);
+}
+
 /* Between-Feed Emesis Interactive Adjustment */
 .fort-adjust {
-  margin-top: 12px;
+  margin-top: 10px;
   padding: 11px 12px 12px;
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);

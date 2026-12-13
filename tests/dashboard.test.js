@@ -129,7 +129,7 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
 
   // Expose internals cleanly inside the VM only
   const hook =
-    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeFortificationGroups, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
+    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeFortificationGroups, computeIntakeGuideline, splitWeightOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
   const instrumented = APP_JS.replace(
     "document.addEventListener('DOMContentLoaded'",
     `${hook} document.addEventListener('DOMContentLoaded'`
@@ -663,6 +663,69 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(html.includes('kcal/d'));
     assert.ok(getEl('dials-context').innerHTML.includes('~40 mL/day'));
     assert.ok(getEl('dials-context').innerHTML.includes('~7 mL/day'));
+  });
+
+  it('computes DOB- and weight-based intake guideline bands and updates live via weight up/down arrows', () => {
+    const { app, charts, getEl } = createAppSandbox();
+    const parsed = app.processCSV(sampleCSV());
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.regression = parsed.regression;
+
+    // Default weight is 10 lbs 3.1 oz (163.1 oz = 4.624 kg)
+    assert.equal(app.state.weightOz, 163.1);
+    const dec12Serial = Math.floor(Date.UTC(2026, 11, 12) / 86400000);
+    const gNow = app.computeIntakeGuideline(app.state.weightOz, dec12Serial);
+    assert.equal(gNow.lbs, 10);
+    assert.equal(gNow.oz, 3.1);
+    assert.equal(gNow.ageDays, 72);
+    assert.equal(gNow.ageBand, '0–3 mo');
+    assert.equal(gNow.kcalMin, 462);
+    assert.equal(gNow.kcalMax, 555);
+    assert.equal(gNow.mlMin, 647);
+    assert.equal(gNow.mlMax, 740);
+
+    // At 4.5 months (Feb 15, 2027), guideline automatically shifts to 3–6 mo bracket (90–110 kcal/kg/d)
+    const feb15Serial = Math.floor(Date.UTC(2027, 1, 15) / 86400000);
+    const gOlder = app.computeIntakeGuideline(12 * 16, feb15Serial);
+    assert.equal(gOlder.ageBand, '3–6 mo');
+    assert.equal(gOlder.kcalPerKgMin, 90);
+    assert.equal(gOlder.kcalPerKgMax, 110);
+
+    // Renders targetRangeBand behind Fortification chart in kcal/day mode
+    app.initControls();
+    assert.equal(getEl('weight-lbs').value, '10');
+    assert.equal(getEl('weight-oz').value, '3.1');
+    app.state.fortUnit = 'kcal';
+    app.renderFortificationAnalysis(app.state.feeds, app.getPalette(), app.state.daily);
+    let band = charts['chart-fortification'].options.plugins.targetRangeBand;
+    assert.equal(band.enabled, true);
+    assert.equal(band.min, 462);
+    assert.equal(band.max, 555);
+    assert.ok(getEl('fort-goal-summary').textContent.includes('462–555 kcal/day'));
+
+    // Renders targetRangeBand in % Offered mode as share of refDailyMl
+    app.state.fortUnit = 'pct';
+    app.renderFortificationAnalysis(app.state.feeds, app.getPalette(), app.state.daily);
+    band = charts['chart-fortification'].options.plugins.targetRangeBand;
+    assert.equal(band.enabled, true);
+    assert.ok(band.min > 0 && band.max > band.min);
+    assert.ok(band.label.includes('647–740 mL/d'));
+
+    // Up/down arrow buttons step cleanly by 1 oz with lb <-> oz rollover
+    app.state.fortUnit = 'kcal';
+    app.state.weightOz = 10 * 16 + 15.1;
+    getEl('weight-up-btn').dispatch('click');
+    assert.equal(app.state.weightOz, 11 * 16 + 0.1);
+    assert.equal(getEl('weight-lbs').value, '11');
+    assert.equal(getEl('weight-oz').value, '0.1');
+    const updatedBand = charts['chart-fortification'].options.plugins.targetRangeBand;
+    assert.ok(updatedBand.min > 462);
+
+    getEl('weight-down-btn').dispatch('click');
+    assert.equal(app.state.weightOz, 10 * 16 + 15.1);
+    assert.equal(getEl('weight-lbs').value, '10');
+    assert.equal(getEl('weight-oz').value, '15.1');
   });
 });
 

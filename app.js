@@ -74,6 +74,101 @@
     }
   }
 
+  const SIENA_DOB_SERIAL = Math.floor(Date.UTC(2026, 9, 1) / 86400000); // Oct 1, 2026
+  const OZ_PER_LB = 16;
+  const KG_PER_LB = 0.45359237;
+  const DEFAULT_WEIGHT_OZ = 10 * OZ_PER_LB + 3.1; // 10 lbs 3.1 oz (163.1 oz)
+  const WEIGHT_MIN_OZ = 3 * OZ_PER_LB; // 3 lb
+  const WEIGHT_MAX_OZ = 40 * OZ_PER_LB; // 40 lb
+  const WEIGHT_STORAGE_KEY = 'po-weight-oz';
+
+  function sanitizeWeightOz(val, fallback = DEFAULT_WEIGHT_OZ) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return +Math.min(WEIGHT_MAX_OZ, Math.max(WEIGHT_MIN_OZ, n)).toFixed(1);
+  }
+
+  function loadSavedWeightOz() {
+    try {
+      const raw = localStorage.getItem(WEIGHT_STORAGE_KEY);
+      if (raw !== null && raw !== '') {
+        return sanitizeWeightOz(raw, DEFAULT_WEIGHT_OZ);
+      }
+    } catch (_) {
+      // Ignore storage errors
+    }
+    return DEFAULT_WEIGHT_OZ;
+  }
+
+  function saveWeightOz(totalOz) {
+    try {
+      localStorage.setItem(WEIGHT_STORAGE_KEY, String(sanitizeWeightOz(totalOz, DEFAULT_WEIGHT_OZ)));
+    } catch (_) {
+      // Ignore storage errors
+    }
+  }
+
+  function splitWeightOz(totalOz) {
+    const safe = sanitizeWeightOz(totalOz, DEFAULT_WEIGHT_OZ);
+    let lbs = Math.floor(safe / OZ_PER_LB);
+    let oz = +(safe - lbs * OZ_PER_LB).toFixed(1);
+    if (oz >= OZ_PER_LB) {
+      lbs += 1;
+      oz = 0;
+    }
+    return { lbs, oz, totalOz: safe };
+  }
+
+  function computeIntakeGuideline(weightOz = state.weightOz, refSerial = null) {
+    const { lbs, oz, totalOz } = splitWeightOz(weightOz);
+    const weightLbs = totalOz / OZ_PER_LB;
+    const weightKg = weightLbs * KG_PER_LB;
+
+    const now = new Date();
+    const todaySerial = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
+    const effectiveSerial =
+      refSerial !== null && refSerial !== undefined
+        ? refSerial
+        : state.daily && state.daily.length
+          ? state.daily[state.daily.length - 1].serial
+          : todaySerial;
+
+    const ageDays = Math.max(0, effectiveSerial - SIENA_DOB_SERIAL);
+    const ageMonths = ageDays / 30.4375;
+
+    // AAP / pediatric daily energy & milk volume guidelines by age
+    let bracket;
+    if (ageMonths < 3) {
+      bracket = { ageBand: '0–3 mo', kcalPerKgMin: 100, kcalPerKgMax: 120, mlPerKgMin: 140, mlPerKgMax: 160 };
+    } else if (ageMonths < 6) {
+      bracket = { ageBand: '3–6 mo', kcalPerKgMin: 90, kcalPerKgMax: 110, mlPerKgMin: 130, mlPerKgMax: 150 };
+    } else if (ageMonths < 9) {
+      bracket = { ageBand: '6–9 mo', kcalPerKgMin: 80, kcalPerKgMax: 100, mlPerKgMin: 110, mlPerKgMax: 140 };
+    } else if (ageMonths < 12) {
+      bracket = { ageBand: '9–12 mo', kcalPerKgMin: 80, kcalPerKgMax: 95, mlPerKgMin: 100, mlPerKgMax: 125 };
+    } else {
+      bracket = { ageBand: '12+ mo', kcalPerKgMin: 75, kcalPerKgMax: 95, mlPerKgMin: 90, mlPerKgMax: 115 };
+    }
+
+    const ageLabel = ageDays < 60 ? `${Math.floor(ageDays / 7)} wk` : `${ageMonths.toFixed(1)} mo`;
+
+    return {
+      lbs,
+      oz,
+      totalOz,
+      weightLbs,
+      weightKg,
+      ageDays,
+      ageMonths,
+      ageLabel,
+      ...bracket,
+      kcalMin: Math.round(weightKg * bracket.kcalPerKgMin),
+      kcalMax: Math.round(weightKg * bracket.kcalPerKgMax),
+      mlMin: Math.round(weightKg * bracket.mlPerKgMin),
+      mlMax: Math.round(weightKg * bracket.mlPerKgMax),
+    };
+  }
+
   const state = {
     feeds: [],
     daily: [],
@@ -82,6 +177,7 @@
     fortUnit: 'kcal', // 'kcal' | 'pct'
     trialScope: 'trial', // 'trial' | 'unfort'
     extraEmesis: loadSavedExtraEmesis(),
+    weightOz: loadSavedWeightOz(),
     expandedDays: new Set(),
     tableDesc: true,
     charts: {},
@@ -118,6 +214,8 @@
       best: dark ? '#43d398' : '#3EC08A',
       worst: dark ? '#f08269' : '#E57259',
       rangeFill: dark ? 'rgba(58, 180, 201, 0.13)' : 'rgba(0, 104, 121, 0.10)',
+      targetBandFill: dark ? 'rgba(67, 211, 152, 0.14)' : 'rgba(62, 192, 138, 0.14)',
+      targetBandBorder: dark ? 'rgba(67, 211, 152, 0.58)' : 'rgba(26, 143, 98, 0.55)',
       trend: dark ? '#b47aff' : '#7226BF',
       emesis: dark ? '#e3876e' : '#334951',
       emesisHover: dark ? '#f09a82' : '#1f3238',
@@ -1023,13 +1121,85 @@
     },
   };
 
+  // --- Shaded pediatric intake goal band drawn behind bars (Fortification Impact) ---
+  const targetRangeBandPlugin = {
+    id: 'targetRangeBand',
+    beforeDatasetsDraw(chart) {
+      const cfg = chart.options.plugins?.targetRangeBand;
+      if (!cfg || !cfg.enabled) return;
+      const yScale = chart.scales.y;
+      if (!yScale) return;
+
+      const { ctx, chartArea } = chart;
+      const lowVal = cfg.min;
+      const highVal = cfg.max;
+      if (!Number.isFinite(lowVal) || !Number.isFinite(highVal) || highVal <= lowVal) return;
+
+      const yTop = Math.max(chartArea.top, yScale.getPixelForValue(highVal));
+      const yBot = Math.min(chartArea.bottom, yScale.getPixelForValue(lowVal));
+      if (yBot <= yTop) return;
+
+      const palette = getPalette();
+
+      ctx.save();
+      ctx.fillStyle = palette.targetBandFill;
+      ctx.fillRect(chartArea.left, yTop, chartArea.right - chartArea.left, yBot - yTop);
+
+      ctx.strokeStyle = palette.targetBandBorder;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([4, 4]);
+      for (const yLine of [yTop, yBot]) {
+        if (yLine > chartArea.top + 1 && yLine < chartArea.bottom - 1) {
+          ctx.beginPath();
+          ctx.moveTo(chartArea.left, yLine);
+          ctx.lineTo(chartArea.right, yLine);
+          ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    },
+    afterDatasetsDraw(chart) {
+      const cfg = chart.options.plugins?.targetRangeBand;
+      if (!cfg || !cfg.enabled || !cfg.label) return;
+      const yScale = chart.scales.y;
+      if (!yScale) return;
+
+      const { ctx, chartArea } = chart;
+      const yTop = Math.max(chartArea.top, yScale.getPixelForValue(cfg.max));
+      const palette = getPalette();
+
+      ctx.save();
+      ctx.font = '600 10px Inter, -apple-system, sans-serif';
+      const textW = ctx.measureText(cfg.label).width;
+      const padX = 6;
+      const boxW = textW + padX * 2;
+      const boxH = 16;
+      const boxX = chartArea.right - boxW - 4;
+      const boxY = Math.max(chartArea.top + 2, yTop - boxH - 3);
+
+      ctx.fillStyle = palette.pillBg;
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.strokeStyle = palette.targetBandBorder;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1);
+
+      ctx.fillStyle = palette.best;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cfg.label, chartArea.right - 4 - padX, boxY + boxH / 2 + 0.5);
+      ctx.restore();
+    },
+  };
+
   Chart.register(
     singleTooltipPlugin,
     crosshairPlugin,
     slotTrendPlugin,
     goalLinesPlugin,
     emesisEpisodeLabelsPlugin,
-    fortBarLabelsPlugin
+    fortBarLabelsPlugin,
+    targetRangeBandPlugin
   );
 
   // --- KPI rendering ---
@@ -2021,6 +2191,19 @@
       .sort((a, b) => a.sortOrder - b.sortOrder || b.count - a.count);
   }
 
+  function renderIntakeGoalBar(guideline) {
+    const ageEl = document.getElementById('fort-goal-age');
+    const summaryEl = document.getElementById('fort-goal-summary');
+    const metaEl = document.getElementById('fort-goal-meta');
+    if (ageEl) ageEl.textContent = `${guideline.ageLabel} (${guideline.ageBand})`;
+    if (summaryEl) {
+      summaryEl.textContent = `${guideline.kcalMin}–${guideline.kcalMax} kcal/day • ${guideline.mlMin}–${guideline.mlMax} mL/day`;
+    }
+    if (metaEl) {
+      metaEl.textContent = `DOB 10/1/2026 • ${guideline.weightKg.toFixed(2)} kg • AAP ${guideline.kcalPerKgMin}–${guideline.kcalPerKgMax} kcal/kg/d`;
+    }
+  }
+
   function renderFortificationAnalysis(allFeeds, palette, daily = state.daily) {
     destroyChart('fortification');
     const ctx = document.getElementById('chart-fortification');
@@ -2031,12 +2214,17 @@
     const kcalGroups = groups.filter((g) => g.normDailyDigestedKcal !== null);
     const useKcal = state.fortUnit === 'kcal' && kcalGroups.length > 0;
     const plotted = useKcal ? kcalGroups : groups;
-    const refMl = groups.length ? Math.round(groups[0].refDailyMl) : 0;
+    const refDailyMl = groups.length ? groups[0].refDailyMl : 0;
+    const refMl = Math.round(refDailyMl);
+
+    const refDateSerial = daily && daily.length ? daily[daily.length - 1].serial : null;
+    const guideline = computeIntakeGuideline(state.weightOz, refDateSerial);
+    renderIntakeGoalBar(guideline);
 
     if (subEl) {
       subEl.textContent = useKcal
-        ? `Normalized to ${refMl} mL/day (weighted by each feed's share of its day) — includes between-feed emesis estimate`
-        : `Share of offered milk weighted by each feed's share of its day (equal 100% scale)`;
+        ? `Normalized to ${refMl} mL/day (weighted by each feed's share of its day) — shaded band shows ${guideline.ageBand} daily goal`
+        : `Share of offered milk weighted by each feed's share of its day — shaded band shows ${guideline.ageBand} volume goal`;
     }
 
     let digVals;
@@ -2085,7 +2273,30 @@
       return isTop ? { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 } : 0;
     };
 
-    const yMax = useKcal ? Math.ceil((Math.max(...offeredVals, 400) * 1.18) / 50) * 50 : 112;
+    let targetBandCfg;
+    if (useKcal) {
+      targetBandCfg = {
+        enabled: true,
+        min: guideline.kcalMin,
+        max: guideline.kcalMax,
+        label: `Goal: ${guideline.kcalMin}–${guideline.kcalMax} kcal/d`,
+      };
+    } else if (refDailyMl > 0) {
+      const pctMin = +((guideline.mlMin / refDailyMl) * 100).toFixed(1);
+      const pctMax = +((guideline.mlMax / refDailyMl) * 100).toFixed(1);
+      targetBandCfg = {
+        enabled: true,
+        min: pctMin,
+        max: pctMax,
+        label: `Goal: ${guideline.mlMin}–${guideline.mlMax} mL/d (${Math.round(pctMin)}–${Math.round(pctMax)}%)`,
+      };
+    } else {
+      targetBandCfg = { enabled: false };
+    }
+
+    const yMax = useKcal
+      ? Math.ceil((Math.max(...offeredVals, guideline.kcalMax, 400) * 1.18) / 50) * 50
+      : Math.max(112, Math.ceil((Math.min(targetBandCfg.max || 100, 140) * 1.1) / 10) * 10);
 
     const barLabels = plotted.map((g, i) =>
       useKcal
@@ -2170,6 +2381,7 @@
         events: baseEvents(),
         interaction: { mode: 'index', intersect: false },
         plugins: {
+          targetRangeBand: targetBandCfg,
           fortBarLabels: { enabled: true, items: barLabels },
           legend: {
             position: 'top',
@@ -3515,6 +3727,74 @@
       });
     }
     syncExtraEmesisInputs();
+
+    // Weight adjustment (lbs + oz + up/down 1 oz stepper, persisted in localStorage)
+    const weightLbsEl = document.getElementById('weight-lbs');
+    const weightOzEl = document.getElementById('weight-oz');
+    const weightUpBtn = document.getElementById('weight-up-btn');
+    const weightDownBtn = document.getElementById('weight-down-btn');
+
+    const syncWeightInputs = ({ skipField = null } = {}) => {
+      const { lbs, oz } = splitWeightOz(state.weightOz);
+      if (weightLbsEl && skipField !== 'lbs') weightLbsEl.value = String(lbs);
+      if (weightOzEl && skipField !== 'oz') weightOzEl.value = String(oz);
+    };
+
+    const applyWeightChange = (opts = {}) => {
+      state.weightOz = sanitizeWeightOz(state.weightOz, DEFAULT_WEIGHT_OZ);
+      saveWeightOz(state.weightOz);
+      syncWeightInputs(opts);
+      const refSerial = state.daily.length ? state.daily[state.daily.length - 1].serial : null;
+      renderIntakeGoalBar(computeIntakeGuideline(state.weightOz, refSerial));
+      if (state.feeds.length) {
+        renderFortificationAnalysis(state.feeds, getPalette());
+      }
+    };
+
+    const readWeightFromFields = () => {
+      const rawLbs = Number(weightLbsEl ? weightLbsEl.value : 0);
+      const rawOz = Number(weightOzEl ? weightOzEl.value : 0);
+      const safeLbs = Number.isFinite(rawLbs) ? Math.max(0, rawLbs) : 0;
+      const safeOz = Number.isFinite(rawOz) ? Math.max(0, rawOz) : 0;
+      return sanitizeWeightOz(safeLbs * OZ_PER_LB + safeOz, state.weightOz);
+    };
+
+    if (weightLbsEl) {
+      weightLbsEl.addEventListener('input', () => {
+        if (String(weightLbsEl.value ?? '').trim() === '') return;
+        state.weightOz = readWeightFromFields();
+        applyWeightChange({ skipField: 'lbs' });
+      });
+      weightLbsEl.addEventListener('change', () => {
+        state.weightOz = readWeightFromFields();
+        applyWeightChange();
+      });
+    }
+    if (weightOzEl) {
+      weightOzEl.addEventListener('input', () => {
+        if (String(weightOzEl.value ?? '').trim() === '') return;
+        state.weightOz = readWeightFromFields();
+        applyWeightChange({ skipField: 'oz' });
+      });
+      weightOzEl.addEventListener('change', () => {
+        state.weightOz = readWeightFromFields();
+        applyWeightChange();
+      });
+    }
+    if (weightUpBtn) {
+      weightUpBtn.addEventListener('click', () => {
+        state.weightOz = sanitizeWeightOz(state.weightOz + 1, state.weightOz);
+        applyWeightChange();
+      });
+    }
+    if (weightDownBtn) {
+      weightDownBtn.addEventListener('click', () => {
+        state.weightOz = sanitizeWeightOz(state.weightOz - 1, state.weightOz);
+        applyWeightChange();
+      });
+    }
+    syncWeightInputs();
+    renderIntakeGoalBar(computeIntakeGuideline(state.weightOz));
 
     // Tap-to-expand individual feed details in Daily Feeding Summary
     document.getElementById('summary-tbody').addEventListener('click', (e) => {
