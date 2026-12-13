@@ -76,53 +76,64 @@
 
   const SIENA_DOB_SERIAL = Math.floor(Date.UTC(2026, 9, 1) / 86400000); // Oct 1, 2026
   const OZ_PER_LB = 16;
-  const KG_PER_LB = 0.45359237;
-  const DEFAULT_WEIGHT_OZ = 10 * OZ_PER_LB + 3.1; // 10 lbs 3.1 oz (163.1 oz)
-  const WEIGHT_MIN_OZ = 3 * OZ_PER_LB; // 3 lb
-  const WEIGHT_MAX_OZ = 40 * OZ_PER_LB; // 40 lb
-  const WEIGHT_STORAGE_KEY = 'po-weight-oz';
+  const GRAMS_PER_OZ = 28.349523125;
+  const DEFAULT_WEIGHT_G = Math.round((10 * OZ_PER_LB + 3.1) * GRAMS_PER_OZ); // 4624 g (10 lb 3.1 oz)
+  const WEIGHT_MIN_G = 1000; // 1.0 kg
+  const WEIGHT_MAX_G = 20000; // 20.0 kg
+  const WEIGHT_STEP_G = 10;
+  const WEIGHT_STORAGE_KEY = 'po-weight-g';
+  const LEGACY_WEIGHT_OZ_STORAGE_KEY = 'po-weight-oz';
 
-  function sanitizeWeightOz(val, fallback = DEFAULT_WEIGHT_OZ) {
+  function sanitizeWeightGrams(val, fallback = DEFAULT_WEIGHT_G) {
     const n = Number(val);
     if (!Number.isFinite(n)) return fallback;
-    return +Math.min(WEIGHT_MAX_OZ, Math.max(WEIGHT_MIN_OZ, n)).toFixed(1);
+    return Math.round(Math.min(WEIGHT_MAX_G, Math.max(WEIGHT_MIN_G, n)));
   }
 
-  function loadSavedWeightOz() {
+  function loadSavedWeightGrams() {
     try {
-      const raw = localStorage.getItem(WEIGHT_STORAGE_KEY);
-      if (raw !== null && raw !== '') {
-        return sanitizeWeightOz(raw, DEFAULT_WEIGHT_OZ);
+      const rawG = localStorage.getItem(WEIGHT_STORAGE_KEY);
+      if (rawG !== null && rawG !== '') {
+        return sanitizeWeightGrams(rawG, DEFAULT_WEIGHT_G);
+      }
+      // Migrate any previously saved oz value seamlessly to grams
+      const rawOz = localStorage.getItem(LEGACY_WEIGHT_OZ_STORAGE_KEY);
+      if (rawOz !== null && rawOz !== '') {
+        const ozNum = Number(rawOz);
+        if (Number.isFinite(ozNum) && ozNum > 0) {
+          return sanitizeWeightGrams(ozNum * GRAMS_PER_OZ, DEFAULT_WEIGHT_G);
+        }
       }
     } catch (_) {
       // Ignore storage errors
     }
-    return DEFAULT_WEIGHT_OZ;
+    return DEFAULT_WEIGHT_G;
   }
 
-  function saveWeightOz(totalOz) {
+  function saveWeightGrams(grams) {
     try {
-      localStorage.setItem(WEIGHT_STORAGE_KEY, String(sanitizeWeightOz(totalOz, DEFAULT_WEIGHT_OZ)));
+      localStorage.setItem(WEIGHT_STORAGE_KEY, String(sanitizeWeightGrams(grams, DEFAULT_WEIGHT_G)));
     } catch (_) {
       // Ignore storage errors
     }
   }
 
-  function splitWeightOz(totalOz) {
-    const safe = sanitizeWeightOz(totalOz, DEFAULT_WEIGHT_OZ);
-    let lbs = Math.floor(safe / OZ_PER_LB);
-    let oz = +(safe - lbs * OZ_PER_LB).toFixed(1);
+  function gramsToLbsOz(grams) {
+    const safeGrams = sanitizeWeightGrams(grams, DEFAULT_WEIGHT_G);
+    const totalOz = +(safeGrams / GRAMS_PER_OZ).toFixed(1);
+    let lbs = Math.floor(totalOz / OZ_PER_LB);
+    let oz = +(totalOz - lbs * OZ_PER_LB).toFixed(1);
     if (oz >= OZ_PER_LB) {
       lbs += 1;
       oz = 0;
     }
-    return { lbs, oz, totalOz: safe };
+    return { grams: safeGrams, lbs, oz, totalOz };
   }
 
-  function computeIntakeGuideline(weightOz = state.weightOz, refSerial = null) {
-    const { lbs, oz, totalOz } = splitWeightOz(weightOz);
+  function computeIntakeGuideline(weightGrams = state.weightGrams, refSerial = null) {
+    const { grams, lbs, oz, totalOz } = gramsToLbsOz(weightGrams);
+    const weightKg = grams / 1000;
     const weightLbs = totalOz / OZ_PER_LB;
-    const weightKg = weightLbs * KG_PER_LB;
 
     const now = new Date();
     const todaySerial = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
@@ -153,6 +164,7 @@
     const ageLabel = ageDays < 60 ? `${Math.floor(ageDays / 7)} wk` : `${ageMonths.toFixed(1)} mo`;
 
     return {
+      grams,
       lbs,
       oz,
       totalOz,
@@ -177,7 +189,7 @@
     fortUnit: 'kcal', // 'kcal' | 'pct'
     trialScope: 'trial', // 'trial' | 'unfort'
     extraEmesis: loadSavedExtraEmesis(),
-    weightOz: loadSavedWeightOz(),
+    weightGrams: loadSavedWeightGrams(),
     expandedDays: new Set(),
     tableDesc: true,
     charts: {},
@@ -1385,10 +1397,10 @@
     };
   }
 
-  function computeDailyCaloriePace(daily, weightOz = state.weightOz) {
+  function computeDailyCaloriePace(daily, weightGrams = state.weightGrams) {
     if (!daily || !daily.length) return null;
     const latest = daily[daily.length - 1];
-    const guideline = computeIntakeGuideline(weightOz, latest.serial);
+    const guideline = computeIntakeGuideline(weightGrams, latest.serial);
     const actualMl = latest.totalDigested;
 
     const kcalFeeds = latest.feeds.filter((f) => f.digestedKcal !== null);
@@ -1495,7 +1507,7 @@
       ? `<span><strong>${roll3.isFullDaysOnly ? `${roll3.volCount} full-day avg:` : `${roll3.volCount}d avg:`}</strong> ${Math.round(roll3.avgDigestedMl)} mL/day (${formatPct(roll3.avgPctTargetDigested)})</span>`
       : '';
 
-    const calPace = computeDailyCaloriePace(daily, state.weightOz);
+    const calPace = computeDailyCaloriePace(daily, state.weightGrams);
     const calLabelEl = document.getElementById('kpi-cal-label');
     const calStatusEl = document.getElementById('kpi-cal-status');
     const calValLabelEl = document.getElementById('kpi-cal-val-label');
@@ -2533,12 +2545,16 @@
     const ageEl = document.getElementById('fort-goal-age');
     const summaryEl = document.getElementById('fort-goal-summary');
     const metaEl = document.getElementById('fort-goal-meta');
+    const equivEl = document.getElementById('weight-equiv');
     if (ageEl) ageEl.textContent = `${guideline.ageLabel} (${guideline.ageBand})`;
     if (summaryEl) {
       summaryEl.textContent = `${guideline.kcalMin}–${guideline.kcalMax} kcal/day • ${guideline.mlMin}–${guideline.mlMax} mL/day`;
     }
     if (metaEl) {
       metaEl.textContent = `DOB 10/1/2026 • ${guideline.weightKg.toFixed(2)} kg • AAP ${guideline.kcalPerKgMin}–${guideline.kcalPerKgMax} kcal/kg/d`;
+    }
+    if (equivEl) {
+      equivEl.textContent = `${guideline.lbs} lb ${guideline.oz.toFixed(1)} oz`;
     }
   }
 
@@ -2556,7 +2572,7 @@
     const refMl = Math.round(refDailyMl);
 
     const refDateSerial = daily && daily.length ? daily[daily.length - 1].serial : null;
-    const guideline = computeIntakeGuideline(state.weightOz, refDateSerial);
+    const guideline = computeIntakeGuideline(state.weightGrams, refDateSerial);
     renderIntakeGoalBar(guideline);
 
     if (subEl) {
@@ -4077,74 +4093,56 @@
     }
     syncExtraEmesisInputs();
 
-    // Weight adjustment (lbs + oz + up/down 1 oz stepper, persisted in localStorage)
-    const weightLbsEl = document.getElementById('weight-lbs');
-    const weightOzEl = document.getElementById('weight-oz');
+    // Weight adjustment (grams + up/down 10 g stepper, persisted in localStorage)
+    const weightGramsEl = document.getElementById('weight-grams');
     const weightUpBtn = document.getElementById('weight-up-btn');
     const weightDownBtn = document.getElementById('weight-down-btn');
 
-    const syncWeightInputs = ({ skipField = null } = {}) => {
-      const { lbs, oz } = splitWeightOz(state.weightOz);
-      if (weightLbsEl && skipField !== 'lbs') weightLbsEl.value = String(lbs);
-      if (weightOzEl && skipField !== 'oz') weightOzEl.value = String(oz);
+    const syncWeightInputs = ({ skipInput = false } = {}) => {
+      const safeG = sanitizeWeightGrams(state.weightGrams, DEFAULT_WEIGHT_G);
+      if (weightGramsEl && !skipInput) weightGramsEl.value = String(safeG);
     };
 
     const applyWeightChange = (opts = {}) => {
-      state.weightOz = sanitizeWeightOz(state.weightOz, DEFAULT_WEIGHT_OZ);
-      saveWeightOz(state.weightOz);
+      state.weightGrams = sanitizeWeightGrams(state.weightGrams, DEFAULT_WEIGHT_G);
+      saveWeightGrams(state.weightGrams);
       syncWeightInputs(opts);
       const refSerial = state.daily.length ? state.daily[state.daily.length - 1].serial : null;
-      renderIntakeGoalBar(computeIntakeGuideline(state.weightOz, refSerial));
+      renderIntakeGoalBar(computeIntakeGuideline(state.weightGrams, refSerial));
       if (state.feeds.length) {
         renderKPIs();
         renderFortificationAnalysis(state.feeds, getPalette());
       }
     };
 
-    const readWeightFromFields = () => {
-      const rawLbs = Number(weightLbsEl ? weightLbsEl.value : 0);
-      const rawOz = Number(weightOzEl ? weightOzEl.value : 0);
-      const safeLbs = Number.isFinite(rawLbs) ? Math.max(0, rawLbs) : 0;
-      const safeOz = Number.isFinite(rawOz) ? Math.max(0, rawOz) : 0;
-      return sanitizeWeightOz(safeLbs * OZ_PER_LB + safeOz, state.weightOz);
-    };
-
-    if (weightLbsEl) {
-      weightLbsEl.addEventListener('input', () => {
-        if (String(weightLbsEl.value ?? '').trim() === '') return;
-        state.weightOz = readWeightFromFields();
-        applyWeightChange({ skipField: 'lbs' });
+    if (weightGramsEl) {
+      weightGramsEl.addEventListener('input', () => {
+        const rawStr = String(weightGramsEl.value ?? '').trim();
+        if (rawStr === '') return;
+        const n = Number(rawStr);
+        if (!Number.isFinite(n) || n < WEIGHT_MIN_G) return;
+        state.weightGrams = sanitizeWeightGrams(n, state.weightGrams);
+        applyWeightChange({ skipInput: true });
       });
-      weightLbsEl.addEventListener('change', () => {
-        state.weightOz = readWeightFromFields();
-        applyWeightChange();
-      });
-    }
-    if (weightOzEl) {
-      weightOzEl.addEventListener('input', () => {
-        if (String(weightOzEl.value ?? '').trim() === '') return;
-        state.weightOz = readWeightFromFields();
-        applyWeightChange({ skipField: 'oz' });
-      });
-      weightOzEl.addEventListener('change', () => {
-        state.weightOz = readWeightFromFields();
+      weightGramsEl.addEventListener('change', () => {
+        state.weightGrams = sanitizeWeightGrams(weightGramsEl.value, state.weightGrams);
         applyWeightChange();
       });
     }
     if (weightUpBtn) {
       weightUpBtn.addEventListener('click', () => {
-        state.weightOz = sanitizeWeightOz(state.weightOz + 1, state.weightOz);
+        state.weightGrams = sanitizeWeightGrams(state.weightGrams + WEIGHT_STEP_G, state.weightGrams);
         applyWeightChange();
       });
     }
     if (weightDownBtn) {
       weightDownBtn.addEventListener('click', () => {
-        state.weightOz = sanitizeWeightOz(state.weightOz - 1, state.weightOz);
+        state.weightGrams = sanitizeWeightGrams(state.weightGrams - WEIGHT_STEP_G, state.weightGrams);
         applyWeightChange();
       });
     }
     syncWeightInputs();
-    renderIntakeGoalBar(computeIntakeGuideline(state.weightOz));
+    renderIntakeGoalBar(computeIntakeGuideline(state.weightGrams));
 
     // Tap-to-expand individual feed details in Daily Feeding Summary
     document.getElementById('summary-tbody').addEventListener('click', (e) => {

@@ -1002,7 +1002,7 @@ h2 {
 
 .weight-control {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   flex-shrink: 0;
 }
@@ -1013,6 +1013,14 @@ h2 {
   text-transform: uppercase;
   letter-spacing: 0.03em;
   color: var(--text-muted);
+  margin-top: 11px;
+}
+
+.weight-input-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
 }
 
 .weight-inputs {
@@ -1028,17 +1036,21 @@ h2 {
 .weight-field {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
 }
 
 .weight-num {
-  width: 44px;
-  padding: 4px 5px;
-  font-size: 0.82rem;
+  width: 68px;
+  padding: 4px 6px;
+  font-size: 0.84rem;
 }
 
-.weight-oz-num {
-  width: 50px;
+.weight-equiv {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  padding-right: 2px;
 }
 
 .weight-arrows {

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261212-10" />
+  <link rel="stylesheet" href="styles.css?v=20261212-11" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -199,27 +199,26 @@
             </div>
             <div class="weight-control" aria-label="Siena current weight">
               <span class="weight-control-label">Weight</span>
-              <div class="weight-inputs">
-                <div class="weight-field">
-                  <input type="number" id="weight-lbs" class="fort-num weight-num" min="3" max="40" step="1" value="10" inputmode="numeric" aria-label="Weight in pounds" />
-                  <span class="fort-num-unit">lb</span>
+              <div class="weight-input-stack">
+                <div class="weight-inputs">
+                  <div class="weight-field">
+                    <input type="number" id="weight-grams" class="fort-num weight-num" min="1000" max="20000" step="1" value="4624" inputmode="numeric" aria-label="Weight in grams" />
+                    <span class="fort-num-unit">g</span>
+                  </div>
+                  <div class="weight-arrows" role="group" aria-label="Adjust weight by 10 grams">
+                    <button type="button" class="weight-arrow-btn" id="weight-up-btn" aria-label="Increase weight by 10 g" title="Increase weight (+10 g)">
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 10.5L8 6l4.5 4.5" />
+                      </svg>
+                    </button>
+                    <button type="button" class="weight-arrow-btn" id="weight-down-btn" aria-label="Decrease weight by 10 g" title="Decrease weight (-10 g)">
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 5.5L8 10l4.5-4.5" />
+                      </svg>
+                    </button>
+                  </div>
                 </div>
-                <div class="weight-field">
-                  <input type="number" id="weight-oz" class="fort-num weight-num weight-oz-num" min="0" max="15.9" step="0.1" value="3.1" inputmode="decimal" aria-label="Weight in ounces" />
-                  <span class="fort-num-unit">oz</span>
-                </div>
-                <div class="weight-arrows" role="group" aria-label="Adjust weight by 1 ounce">
-                  <button type="button" class="weight-arrow-btn" id="weight-up-btn" aria-label="Increase weight by 1 oz" title="Increase weight (+1 oz)">
-                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M3.5 10.5L8 6l4.5 4.5" />
-                    </svg>
-                  </button>
-                  <button type="button" class="weight-arrow-btn" id="weight-down-btn" aria-label="Decrease weight by 1 oz" title="Decrease weight (-1 oz)">
-                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M3.5 5.5L8 10l4.5-4.5" />
-                    </svg>
-                  </button>
-                </div>
+                <div class="weight-equiv" id="weight-equiv">10 lb 3.1 oz</div>
               </div>
             </div>
           </div>
@@ -393,6 +392,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <script src="app.js?v=20261212-10"></script>
+  <script src="app.js?v=20261212-11"></script>
 </body>
 </html>

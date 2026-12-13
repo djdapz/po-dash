@@ -134,7 +134,7 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
 
   // Expose internals cleanly inside the VM only
   const hook =
-    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeFortificationGroups, computeIntakeGuideline, splitWeightOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderKPIs, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
+    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeFortificationGroups, computeIntakeGuideline, gramsToLbsOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderKPIs, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
   const instrumented = APP_JS.replace(
     "document.addEventListener('DOMContentLoaded'",
     `${hook} document.addEventListener('DOMContentLoaded'`
@@ -671,17 +671,18 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(getEl('dials-context').innerHTML.includes('~7 mL/day'));
   });
 
-  it('computes DOB- and weight-based intake guideline bands and updates live via weight up/down arrows', () => {
+  it('computes DOB- and weight-based intake guideline bands in grams with lbs/oz readout and updates live via ±10 g arrows', () => {
     const { app, charts, getEl } = createAppSandbox();
     const parsed = app.processCSV(sampleCSV());
     app.state.feeds = parsed.feeds;
     app.state.daily = parsed.daily;
     app.state.regression = parsed.regression;
 
-    // Default weight is 10 lbs 3.1 oz (163.1 oz = 4.624 kg)
-    assert.equal(app.state.weightOz, 163.1);
+    // Default weight is 4624 g (10 lb 3.1 oz = 4.624 kg)
+    assert.equal(app.state.weightGrams, 4624);
     const dec12Serial = Math.floor(Date.UTC(2026, 11, 12) / 86400000);
-    const gNow = app.computeIntakeGuideline(app.state.weightOz, dec12Serial);
+    const gNow = app.computeIntakeGuideline(app.state.weightGrams, dec12Serial);
+    assert.equal(gNow.grams, 4624);
     assert.equal(gNow.lbs, 10);
     assert.equal(gNow.oz, 3.1);
     assert.equal(gNow.ageDays, 72);
@@ -693,15 +694,15 @@ describe('Charts, table & theme rendering invariants', () => {
 
     // At 4.5 months (Feb 15, 2027), guideline automatically shifts to 3–6 mo bracket (90–110 kcal/kg/d)
     const feb15Serial = Math.floor(Date.UTC(2027, 1, 15) / 86400000);
-    const gOlder = app.computeIntakeGuideline(12 * 16, feb15Serial);
+    const gOlder = app.computeIntakeGuideline(5443, feb15Serial);
     assert.equal(gOlder.ageBand, '3–6 mo');
     assert.equal(gOlder.kcalPerKgMin, 90);
     assert.equal(gOlder.kcalPerKgMax, 110);
 
-    // Renders targetRangeBand behind Fortification chart in kcal/day mode
+    // Renders targetRangeBand behind Fortification chart in kcal/day mode + grams input & lbs/oz below
     app.initControls();
-    assert.equal(getEl('weight-lbs').value, '10');
-    assert.equal(getEl('weight-oz').value, '3.1');
+    assert.equal(getEl('weight-grams').value, '4624');
+    assert.equal(getEl('weight-equiv').textContent, '10 lb 3.1 oz');
     app.state.fortUnit = 'kcal';
     app.renderFortificationAnalysis(app.state.feeds, app.getPalette(), app.state.daily);
     let band = charts['chart-fortification'].options.plugins.targetRangeBand;
@@ -718,20 +719,20 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(band.min > 0 && band.max > band.min);
     assert.ok(band.label.includes('647–740 mL/d'));
 
-    // Up/down arrow buttons step cleanly by 1 oz with lb <-> oz rollover
+    // Up/down arrow buttons step cleanly by ±10 g and live-update lbs/oz readout & chart band
     app.state.fortUnit = 'kcal';
-    app.state.weightOz = 10 * 16 + 15.1;
+    app.state.weightGrams = 4985;
     getEl('weight-up-btn').dispatch('click');
-    assert.equal(app.state.weightOz, 11 * 16 + 0.1);
-    assert.equal(getEl('weight-lbs').value, '11');
-    assert.equal(getEl('weight-oz').value, '0.1');
+    assert.equal(app.state.weightGrams, 4995);
+    assert.equal(getEl('weight-grams').value, '4995');
+    assert.equal(getEl('weight-equiv').textContent, '11 lb 0.2 oz');
     const updatedBand = charts['chart-fortification'].options.plugins.targetRangeBand;
     assert.ok(updatedBand.min > 462);
 
     getEl('weight-down-btn').dispatch('click');
-    assert.equal(app.state.weightOz, 10 * 16 + 15.1);
-    assert.equal(getEl('weight-lbs').value, '10');
-    assert.equal(getEl('weight-oz').value, '15.1');
+    assert.equal(app.state.weightGrams, 4985);
+    assert.equal(getEl('weight-grams').value, '4985');
+    assert.equal(getEl('weight-equiv').textContent, '10 lb 15.8 oz');
   });
 
   it("computes and renders the Hero Today's Nutrition Goal & Pace KPI with mL needed for daily minimum", () => {
@@ -754,7 +755,7 @@ describe('Charts, table & theme rendering invariants', () => {
     app.state.daily = parsed.daily;
     app.state.regression = parsed.regression;
 
-    const pace = app.computeDailyCaloriePace(parsed.daily, app.state.weightOz);
+    const pace = app.computeDailyCaloriePace(parsed.daily, app.state.weightGrams);
     assert.equal(pace.hasKcal, true);
     assert.equal(pace.isComplete, false);
     assert.equal(pace.currentKcalPerOz, 20); // projects remaining 3 feeds at current unfortified 20 kcal/oz
@@ -788,10 +789,11 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(getEl('kpi-cal-meta').innerHTML.includes('5/8 feeds'));
     assert.ok(getEl('kpi-cal-sub').innerHTML.includes('462–555 kcal/d'));
 
-    // Adjusting weight via up arrow live-updates both the KPI goal range and mL needed
+    // Adjusting weight via up arrow (+10 g) live-updates both the KPI goal range and mL needed
     getEl('weight-up-btn').dispatch('click');
-    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('465–558 kcal/d'));
-    assert.ok(getEl('kpi-hero-need').innerHTML.includes('205 mL more'));
+    assert.equal(app.state.weightGrams, 4634);
+    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('463–556 kcal/d'));
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('202 mL more'));
 
     // Completed day hitting goal: switches to final calories & green "Daily Min Reached" callout
     const completedRows = [
