@@ -84,7 +84,12 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
       return [];
     }
   }
-  FakeChart.register = () => {};
+  const registeredPlugins = {};
+  FakeChart.register = (...plugins) => {
+    for (const p of plugins) {
+      if (p && p.id) registeredPlugins[p.id] = p;
+    }
+  };
 
   const sandbox = {
     console,
@@ -139,6 +144,7 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
   return {
     app: sandbox.__app,
     charts: createdCharts,
+    plugins: registeredPlugins,
     getEl: (id) => makeEl(id),
     setTheme: (mode) => {
       themeAttr = mode;
@@ -818,6 +824,90 @@ describe('Charts, table & theme rendering invariants', () => {
     app.renderKPIs();
     assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-short');
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('mL short'));
+  });
+
+  it('draws per-day horizontal avg %PO lines and pills in %PO by Date and Time Started', () => {
+    const { app, charts, plugins } = createAppSandbox();
+    const parsed = app.processCSV(sampleCSV());
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.regression = parsed.regression;
+    app.renderAll();
+
+    const ch = charts['chart-by-date-slot'];
+    const cfg = ch.options.plugins.dayAvgLine;
+    assert.equal(cfg.enabled, true);
+    assert.deepEqual(
+      Array.from(cfg.averages),
+      parsed.daily.map((d) => +(d.pctPO * 100).toFixed(1))
+    );
+
+    // Tooltip footer displays the day's avg %PO
+    const footerText = ch.options.plugins.tooltip.callbacks.footer([{ dataIndex: 0 }]);
+    assert.ok(footerText.includes(`Daily avg %PO: ${(parsed.daily[0].pctPO * 100).toFixed(1)}%`));
+
+    // Plugin draws horizontal lines and percentage pills onto canvas without errors
+    const plugin = plugins.dayAvgLine;
+    assert.ok(plugin, 'Expected dayAvgLinePlugin to be registered');
+
+    const drawnTexts = [];
+    const lines = [];
+    let movePt = null;
+    const fakeCtx = {
+      save() {},
+      restore() {},
+      beginPath() {},
+      closePath() {},
+      moveTo(x, y) {
+        movePt = { x, y };
+      },
+      lineTo(x, y) {
+        if (movePt && Math.abs(movePt.y - y) < 1e-6 && Math.abs(movePt.x - x) > 5) {
+          lines.push({ x1: movePt.x, x2: x, y });
+        }
+        movePt = { x, y };
+      },
+      quadraticCurveTo() {},
+      arc() {},
+      stroke() {},
+      fill() {},
+      measureText: (t) => ({ width: t.length * 6.5 }),
+      fillText(t) {
+        drawnTexts.push(t);
+      },
+    };
+
+    const fakeChart = {
+      width: 680,
+      ctx: fakeCtx,
+      chartArea: { left: 40, right: 660, top: 30, bottom: 260 },
+      scales: {
+        y: {
+          getPixelForValue: (v) => 260 - (v / 100) * 230,
+        },
+      },
+      data: ch.data,
+      options: ch.options,
+      getDatasetMeta: (dsIdx) => ({
+        hidden: false,
+        data: ch.data.labels.map((_, dayIdx) => {
+          const val = ch.data.datasets[dsIdx].data[dayIdx];
+          const baseX = 120 + dayIdx * 180 + dsIdx * 16;
+          return {
+            x: baseX,
+            y: val !== null ? 260 - (val / 100) * 230 : 260,
+            width: 12,
+          };
+        }),
+      }),
+    };
+
+    plugin.afterDatasetsDraw(fakeChart);
+    assert.ok(lines.length >= parsed.daily.length * 2, 'Expected halo + horizontal avg line per day');
+    assert.deepEqual(
+      drawnTexts,
+      parsed.daily.map((d) => `${(d.pctPO * 100).toFixed(1)}%`)
+    );
   });
 });
 

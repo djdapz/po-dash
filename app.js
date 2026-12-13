@@ -990,6 +990,160 @@
     },
   };
 
+  // --- Per-day horizontal average %PO line & pill plugin ---
+  const dayAvgLinePlugin = {
+    id: 'dayAvgLine',
+    afterDatasetsDraw(chart) {
+      const cfg = chart.options.plugins?.dayAvgLine;
+      if (!cfg || !cfg.enabled || !Array.isArray(cfg.averages)) return;
+
+      const { ctx, chartArea, scales } = chart;
+      const yScale = scales.y;
+      if (!yScale) return;
+
+      const palette = getPalette();
+      const dayCount = chart.data.labels.length;
+      const dsCount = chart.data.datasets.length;
+      const compact = chart.width < 520;
+      const slotPitch = (chartArea.right - chartArea.left) / Math.max(1, dayCount);
+
+      let anyHidden = false;
+      for (let dIdx = 0; dIdx < dsCount; dIdx++) {
+        if (chart.getDatasetMeta(dIdx).hidden) {
+          anyHidden = true;
+          break;
+        }
+      }
+
+      ctx.save();
+
+      for (let dayIdx = 0; dayIdx < dayCount; dayIdx++) {
+        let leftEdge = Infinity;
+        let rightEdge = -Infinity;
+        let minTopY = chartArea.bottom;
+        let visSum = 0;
+        let visCount = 0;
+
+        for (let dIdx = 0; dIdx < dsCount; dIdx++) {
+          const val = chart.data.datasets[dIdx].data[dayIdx];
+          if (val === null || val === undefined) continue;
+          const meta = chart.getDatasetMeta(dIdx);
+          if (meta.hidden) continue;
+          const bar = meta.data[dayIdx];
+          if (!bar) continue;
+
+          const halfW = Math.max(3, (bar.width || 8) / 2);
+          if (bar.x - halfW < leftEdge) leftEdge = bar.x - halfW;
+          if (bar.x + halfW > rightEdge) rightEdge = bar.x + halfW;
+          if (bar.y < minTopY) minTopY = bar.y;
+          visSum += val;
+          visCount += 1;
+        }
+
+        if (!visCount || !Number.isFinite(leftEdge) || !Number.isFinite(rightEdge)) continue;
+
+        const rawAvg = anyHidden ? visSum / visCount : cfg.averages[dayIdx];
+        if (rawAvg === null || rawAvg === undefined || Number.isNaN(rawAvg)) continue;
+
+        const avg = Math.max(0, Math.min(100, rawAvg));
+        const y = yScale.getPixelForValue(avg);
+
+        // Keep horizontal bar visually clear even on single-feed morning clusters
+        let x1 = leftEdge;
+        let x2 = rightEdge;
+        if (x2 - x1 < 18) {
+          const mid = (x1 + x2) / 2;
+          x1 = Math.max(chartArea.left + 2, mid - 9);
+          x2 = Math.min(chartArea.right - 2, mid + 9);
+        }
+
+        const color =
+          avg >= 80
+            ? palette.best
+            : avg >= 65
+              ? palette.primary
+              : palette.worst;
+
+        // Halo stroke underneath for crisp readability over bars
+        ctx.beginPath();
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 4.5;
+        ctx.strokeStyle = palette.surfaceHalo;
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+
+        // Horizontal average line
+        ctx.beginPath();
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = color;
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+
+        // Crisp end dots matching slotTrendPlugin style
+        ctx.fillStyle = color;
+        ctx.strokeStyle = palette.surfaceHalo;
+        ctx.lineWidth = 1.5;
+
+        ctx.beginPath();
+        ctx.arc(x1, y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(x2, y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Compact avg % pill centered above the cluster (skip only if clumps are too tight to avoid overlap)
+        const text = compact || dayCount > 8 ? `${Math.round(avg)}%` : `${avg.toFixed(1)}%`;
+        ctx.font = `700 ${compact ? 9.5 : 10.5}px Inter, -apple-system, sans-serif`;
+        const textW = ctx.measureText(text).width;
+        const padX = compact ? 4 : 6;
+        const pillW = textW + padX * 2;
+        const pillH = compact ? 16 : 18;
+
+        if (slotPitch < pillW + 2) continue;
+
+        const centerX = Math.max(
+          chartArea.left + pillW / 2 + 2,
+          Math.min(chartArea.right - pillW / 2 - 2, (x1 + x2) / 2)
+        );
+        const highestVisualY = Math.min(minTopY, y);
+        const pillY = Math.max(chartArea.top - 18, highestVisualY - pillH - 6);
+        const pillX = centerX - pillW / 2;
+
+        ctx.beginPath();
+        const r = 5;
+        ctx.moveTo(pillX + r, pillY);
+        ctx.lineTo(pillX + pillW - r, pillY);
+        ctx.quadraticCurveTo(pillX + pillW, pillY, pillX + pillW, pillY + r);
+        ctx.lineTo(pillX + pillW, pillY + pillH - r);
+        ctx.quadraticCurveTo(pillX + pillW, pillY + pillH, pillX + pillW - r, pillY + pillH);
+        ctx.lineTo(pillX + r, pillY + pillH);
+        ctx.quadraticCurveTo(pillX, pillY + pillH, pillX, pillY + pillH - r);
+        ctx.lineTo(pillX, pillY + r);
+        ctx.quadraticCurveTo(pillX, pillY, pillX + r, pillY);
+        ctx.closePath();
+
+        ctx.fillStyle = palette.pillBg;
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = color;
+        ctx.stroke();
+
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, centerX, pillY + pillH / 2 + 0.5);
+      }
+
+      ctx.restore();
+    },
+  };
+
   // --- Horizontal milestone / goal reference line plugin (e.g., 80% PO) ---
   const goalLinesPlugin = {
     id: 'goalLines',
@@ -1196,6 +1350,7 @@
     singleTooltipPlugin,
     crosshairPlugin,
     slotTrendPlugin,
+    dayAvgLinePlugin,
     goalLinesPlugin,
     emesisEpisodeLabelsPlugin,
     fortBarLabelsPlugin,
@@ -2903,6 +3058,7 @@
   function renderByDateSlotChart(days, slots, palette) {
     destroyChart('byDateSlot');
     const ctx = document.getElementById('chart-by-date-slot');
+    const dayAverages = days.map((d) => +(d.pctPO * 100).toFixed(1));
 
     const datasets = slots.map((slot, sIdx) => {
       const color = palette.series[sIdx % palette.series.length];
@@ -2928,9 +3084,13 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        layout: {
+          padding: { top: 8 },
+        },
         events: baseEvents(),
         interaction: { mode: 'nearest', axis: 'xy', intersect: false },
         plugins: {
+          dayAvgLine: { enabled: true, averages: dayAverages },
           legend: {
             position: 'top',
             align: 'start',
@@ -2970,6 +3130,12 @@
                 else if (m.totalDiscarded > 0) lines.push(` Digested: ${m.totalDigested} mL`);
                 if (m.count > 1) lines.push(` Avg of ${m.count} feeds in this slot`);
                 return lines;
+              },
+              footer(items) {
+                if (!items.length) return '';
+                const d = days[items[0].dataIndex];
+                if (!d) return '';
+                return `Daily avg %PO: ${(d.pctPO * 100).toFixed(1)}% (${d.feedCount} feed${d.feedCount === 1 ? '' : 's'})`;
               },
             },
           },

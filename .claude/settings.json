@@ -2,7 +2,8 @@
   "permissions": {
     "allow": [
       "Bash(npm test)",
-      "Bash(npm run test:live)"
+      "Bash(npm run test:live)",
+      "Bash(git add *)"
     ]
   }
 }
