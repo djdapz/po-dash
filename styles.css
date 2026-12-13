@@ -420,8 +420,155 @@ h1 {
   letter-spacing: -0.025em;
 }
 
+/* Full-Width Hero Nutrition Goal & Pace Card */
+.kpi-hero {
+  grid-column: 1 / -1;
+  gap: 10px;
+  padding: 15px 15px 13px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--primary-soft) 55%, var(--surface)) 0%,
+    var(--surface) 48%
+  );
+}
+
+.kpi-hero-header {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.kpi-hero-title-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kpi-hero-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.kpi-hero-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kpi-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.kpi-hero-numbers {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.kpi-hero-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.kpi-hero-stat-label {
+  font-size: 0.67rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-faint);
+}
+
+.kpi-hero-value {
+  font-size: 1.95rem;
+  line-height: 1.1;
+}
+
+.kpi-hero-value-sec {
+  font-size: 1.45rem;
+  color: var(--text);
+  line-height: 1.1;
+}
+
+.kpi-hero-divider {
+  width: 1px;
+  height: 30px;
+  align-self: center;
+  background: var(--border);
+}
+
+.kpi-hero-need {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-hero-need:empty {
+  display: none;
+}
+
+.kpi-hero-need.is-met {
+  background: var(--good-soft);
+  border-color: color-mix(in srgb, var(--good) 35%, var(--border));
+}
+
+.kpi-hero-need.is-need {
+  background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+}
+
+.kpi-hero-need.is-short {
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--border));
+}
+
+.kpi-need-kicker {
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.kpi-need-val {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.kpi-hero-need.is-met .kpi-need-val {
+  color: var(--good);
+}
+
+.kpi-hero-need.is-need .kpi-need-val {
+  color: var(--primary);
+}
+
+.kpi-hero-need.is-short .kpi-need-val {
+  color: var(--warn);
+}
+
+.kpi-need-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
 .kpi-cal-track-wrap {
-  margin: 2px 0 1px;
+  margin: 2px 0 0;
 }
 
 .kpi-cal-track-wrap:empty {
@@ -430,7 +577,7 @@ h1 {
 
 .kpi-cal-track {
   position: relative;
-  height: 8px;
+  height: 10px;
   border-radius: 999px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
@@ -440,10 +587,10 @@ h1 {
   position: absolute;
   top: -1px;
   bottom: -1px;
-  border-radius: 3px;
+  border-radius: 4px;
   background: color-mix(in srgb, var(--good) 24%, transparent);
-  border-left: 1.5px solid var(--good);
-  border-right: 1.5px solid var(--good);
+  border-left: 2px solid var(--good);
+  border-right: 2px solid var(--good);
 }
 
 .kpi-cal-actual {
@@ -452,18 +599,18 @@ h1 {
   bottom: 0;
   left: 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--primary) 42%, transparent);
+  background: color-mix(in srgb, var(--primary) 45%, transparent);
 }
 
 .kpi-cal-marker {
   position: absolute;
   top: 50%;
-  width: 11px;
-  height: 11px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   transform: translate(-50%, -50%);
-  border: 2px solid var(--surface);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent);
+  border: 2.5px solid var(--surface);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 20%, transparent);
 }
 
 .kpi-cal-marker.good {
@@ -476,6 +623,35 @@ h1 {
 
 .kpi-cal-marker.warn {
   background: var(--warn);
+}
+
+.kpi-cal-ticks {
+  position: relative;
+  height: 14px;
+  margin-top: 3px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-cal-tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.kpi-cal-tick.is-goal {
+  color: var(--good);
+}
+
+.kpi-hero-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 
 .kpi-meta {
@@ -1781,6 +1957,31 @@ h2 {
     padding: 16px 18px;
   }
 
+  .kpi-hero {
+    padding: 18px 20px 15px;
+  }
+
+  .kpi-hero-body {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+  }
+
+  .kpi-hero-value {
+    font-size: 2.2rem;
+  }
+
+  .kpi-hero-value-sec {
+    font-size: 1.6rem;
+  }
+
+  .kpi-hero-need {
+    min-width: 215px;
+    padding: 10px 14px;
+    flex-shrink: 0;
+  }
+
   .kpi-card-wide {
     grid-column: auto;
   }
@@ -1844,13 +2045,20 @@ h2 {
 }
 
 @media (min-width: 980px) {
-  .kpi-grid,
   .dials-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .kpi-value {
     font-size: 1.85rem;
+  }
+
+  .kpi-hero-value {
+    font-size: 2.25rem;
+  }
+
+  .kpi-hero-value-sec {
+    font-size: 1.65rem;
   }
 
   .kpi-value-date {

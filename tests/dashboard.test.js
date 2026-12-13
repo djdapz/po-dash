@@ -728,7 +728,7 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(getEl('weight-oz').value, '15.1');
   });
 
-  it("computes and renders Today's Calorie Pace KPI in context of the pediatric calorie window", () => {
+  it("computes and renders the Hero Today's Nutrition Goal & Pace KPI with mL needed for daily minimum", () => {
     const { app, getEl } = createAppSandbox();
     const slots8 = ['1 (2 AM)', '2 (5 AM)', '3 (8 AM)', '4 (11 AM)', '5 (2 PM)', '6 (5 PM)', '7 (8 PM)', '8 (11 PM)'];
     const rows = [];
@@ -753,25 +753,41 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(pace.isComplete, false);
     assert.equal(pace.currentKcalPerOz, 20); // projects remaining 3 feeds at current unfortified 20 kcal/oz
     assert.equal(pace.expectedFeeds, 8);
+    assert.equal(pace.remainingFeeds, 3);
+    assert.equal(pace.actualMl, 449);
+    assert.equal(pace.mlNeededForMin, 200);
+    assert.equal(pace.totalMlForMin, 649);
+    assert.equal(pace.mlPerRemainingFeed, 67);
     assert.equal(pace.status, 'good');
     assert.equal(pace.statusLabel, 'On Track');
     assert.ok(pace.paceKcal >= 462 && pace.paceKcal <= 555, `Expected pace inside 462-555, got ${pace.paceKcal}`);
 
     app.initControls();
     app.renderKPIs();
-    assert.equal(getEl('kpi-cal-label').textContent, "Today's Calorie Pace");
+    assert.equal(getEl('kpi-cal-label').textContent, "Today's Nutrition Goal & Pace");
+    assert.equal(getEl('kpi-cal-val-label').textContent, 'Projected Pace');
     assert.equal(getEl('kpi-cal-status').textContent, 'On Track');
     assert.ok(getEl('kpi-cal-val').textContent.startsWith('~'));
+    assert.equal(getEl('kpi-dig-val').textContent, '449 mL');
+    assert.ok(getEl('kpi-dig-pct').textContent.includes('target'));
+    assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-need');
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('200 mL more'));
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('~67 mL/feed (3 left)'));
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('649 mL day min'));
     assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-window'));
     assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-marker good'));
-    assert.ok(getEl('kpi-cal-meta').textContent.includes('5/8 feeds'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-ticks'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('>462<'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('>555<'));
+    assert.ok(getEl('kpi-cal-meta').innerHTML.includes('5/8 feeds'));
     assert.ok(getEl('kpi-cal-sub').innerHTML.includes('462–555 kcal/d'));
 
-    // Adjusting weight via up arrow live-updates the KPI goal range
+    // Adjusting weight via up arrow live-updates both the KPI goal range and mL needed
     getEl('weight-up-btn').dispatch('click');
     assert.ok(getEl('kpi-cal-sub').innerHTML.includes('465–558 kcal/d'));
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('205 mL more'));
 
-    // Completed day: switches to final calories without tilde
+    // Completed day hitting goal: switches to final calories & green "Daily Min Reached" callout
     const completedRows = [
       ...rows,
       ['12/12/2026 17:15:00', 95, 0, '6 (5 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
@@ -782,9 +798,26 @@ describe('Charts, table & theme rendering invariants', () => {
     app.state.feeds = parsedFull.feeds;
     app.state.daily = parsedFull.daily;
     app.renderKPIs();
-    assert.equal(getEl('kpi-cal-label').textContent, 'Latest Day Calories');
+    assert.equal(getEl('kpi-cal-label').textContent, 'Latest Day Nutrition');
+    assert.equal(getEl('kpi-cal-val-label').textContent, 'Final Calories');
     assert.ok(!getEl('kpi-cal-val').textContent.startsWith('~'));
     assert.equal(getEl('kpi-cal-status').textContent, 'In Goal');
+    assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-met');
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('Daily Min Reached'));
+
+    // Completed day short of goal: shows red "Short Of Min Goal" callout with exact mL short
+    const shortRows = [
+      ...rows,
+      ['12/12/2026 17:15:00', 95, 65, '6 (5 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/12/2026 20:15:00', 95, 65, '7 (8 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/12/2026 23:15:00', 95, 65, '8 (11 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+    ];
+    const parsedShort = app.processCSV(makeCSV(shortRows));
+    app.state.feeds = parsedShort.feeds;
+    app.state.daily = parsedShort.daily;
+    app.renderKPIs();
+    assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-short');
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('mL short'));
   });
 });
 
