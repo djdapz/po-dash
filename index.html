@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261212-5" />
+  <link rel="stylesheet" href="styles.css?v=20261212-6" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -174,6 +174,40 @@
           <div class="chart-wrap">
             <canvas id="chart-fortification" aria-label="Fortification comparison chart"></canvas>
           </div>
+          <div class="fort-adjust" aria-label="Between-feed emesis adjustment">
+            <div class="fort-adjust-head">
+              <div>
+                <div class="fort-adjust-title">Between-Feed Emesis Estimate</div>
+                <div class="fort-adjust-sub">Avg unlogged emesis outside feed windows (mL/day)</div>
+              </div>
+              <div class="fort-adjust-actions">
+                <button type="button" class="fort-adjust-btn" id="extra-emesis-zero">Logged only</button>
+                <button type="button" class="fort-adjust-btn" id="extra-emesis-reset">Reset</button>
+              </div>
+            </div>
+            <div class="fort-adjust-grid">
+              <div class="fort-slider-field">
+                <div class="fort-slider-top">
+                  <label class="fort-slider-label" for="extra-emesis-unfort-num">Unfortified (20 kcal)</label>
+                  <div class="fort-num-wrap">
+                    <input type="number" id="extra-emesis-unfort-num" class="fort-num" min="0" max="300" step="1" value="7" inputmode="numeric" aria-label="Unfortified between-feed emesis mL per day" />
+                    <span class="fort-num-unit">mL/d</span>
+                  </div>
+                </div>
+                <input type="range" id="extra-emesis-unfort-range" class="fort-range" min="0" max="120" step="1" value="7" aria-label="Unfortified between-feed emesis slider" />
+              </div>
+              <div class="fort-slider-field">
+                <div class="fort-slider-top">
+                  <label class="fort-slider-label" for="extra-emesis-fort-num">Fortified (24 kcal)</label>
+                  <div class="fort-num-wrap">
+                    <input type="number" id="extra-emesis-fort-num" class="fort-num" min="0" max="300" step="1" value="40" inputmode="numeric" aria-label="Fortified between-feed emesis mL per day" />
+                    <span class="fort-num-unit">mL/d</span>
+                  </div>
+                </div>
+                <input type="range" id="extra-emesis-fort-range" class="fort-range" min="0" max="120" step="1" value="40" aria-label="Fortified between-feed emesis slider" />
+              </div>
+            </div>
+          </div>
           <div class="fort-summary" id="fortification-summary"></div>
         </article>
 
@@ -310,6 +344,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <script src="app.js?v=20261212-5"></script>
+  <script src="app.js?v=20261212-6"></script>
 </body>
 </html>

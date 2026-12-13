@@ -31,8 +31,48 @@
   const OVERNIGHT_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)', '8 (11 PM)']);
   const TRIAL_START_SERIAL = Math.floor(Date.UTC(2026, 11, 12) / 86400000); // Dec 12, 2026
   const TRIAL_START_SLOT_ORDER = CANONICAL_SLOTS.indexOf('3 (8 AM)'); // 8 AM feed (index 2)
-  // Parent-observed average emesis occurring outside logged feed windows while tubed & fortified (context only; raw logs untouched)
-  const UNLOGGED_FORTIFIED_EMESIS_ML_PER_DAY = 30;
+  const DEFAULT_EXTRA_EMESIS = { unfort: 7, fort: 40 };
+  const EXTRA_EMESIS_STORAGE_KEY = 'po-extra-emesis';
+  const EXTRA_EMESIS_MAX = 300;
+  const EXTRA_EMESIS_SLIDER_MAX = 120;
+
+  function sanitizeExtraEmesisValue(val, fallback = 0) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(EXTRA_EMESIS_MAX, Math.max(0, Math.round(n)));
+  }
+
+  function loadSavedExtraEmesis() {
+    try {
+      const raw = localStorage.getItem(EXTRA_EMESIS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            unfort: sanitizeExtraEmesisValue(parsed.unfort, DEFAULT_EXTRA_EMESIS.unfort),
+            fort: sanitizeExtraEmesisValue(parsed.fort, DEFAULT_EXTRA_EMESIS.fort),
+          };
+        }
+      }
+    } catch (_) {
+      // Ignore storage errors and fall back to defaults
+    }
+    return { ...DEFAULT_EXTRA_EMESIS };
+  }
+
+  function saveExtraEmesis(extra) {
+    try {
+      localStorage.setItem(
+        EXTRA_EMESIS_STORAGE_KEY,
+        JSON.stringify({
+          unfort: sanitizeExtraEmesisValue(extra.unfort, DEFAULT_EXTRA_EMESIS.unfort),
+          fort: sanitizeExtraEmesisValue(extra.fort, DEFAULT_EXTRA_EMESIS.fort),
+        })
+      );
+    } catch (_) {
+      // Ignore storage errors
+    }
+  }
 
   const state = {
     feeds: [],
@@ -41,6 +81,7 @@
     range: '7', // '7' | '14' | 'all'
     fortUnit: 'kcal', // 'kcal' | 'pct'
     trialScope: 'trial', // 'trial' | 'unfort'
+    extraEmesis: loadSavedExtraEmesis(),
     expandedDays: new Set(),
     tableDesc: true,
     charts: {},
@@ -89,6 +130,8 @@
       digestedTubeHover: dark ? 'rgba(125, 211, 252, 0.78)' : 'rgba(104, 182, 201, 0.78)',
       digestedEmesisBar: dark ? 'rgba(181, 191, 72, 0.82)' : 'rgba(154, 163, 46, 0.85)',
       digestedEmesisHover: dark ? '#c7d457' : '#858f1f',
+      betweenFeedEmesisBar: dark ? 'rgba(218, 175, 76, 0.78)' : 'rgba(210, 164, 58, 0.82)',
+      betweenFeedEmesisHover: dark ? '#eab84e' : '#c29124',
       discardedBar: dark ? 'rgba(148, 163, 173, 0.42)' : 'rgba(196, 206, 212, 0.82)',
       discardedHover: dark ? 'rgba(168, 183, 193, 0.62)' : 'rgba(170, 184, 192, 0.95)',
       kcalBar: dark ? 'rgba(180, 122, 255, 0.38)' : 'rgba(114, 38, 191, 0.30)',
@@ -1447,7 +1490,16 @@
 
     const contextEl = document.getElementById('dials-context');
     if (contextEl) {
-      contextEl.innerHTML = `<strong>Between-feed emesis stopped:</strong> Previously averaged <strong>~${UNLOGGED_FORTIFIED_EMESIS_ML_PER_DAY} mL/day</strong> outside logged feeding windows while tubed &amp; fortified — <strong>0 mL/day</strong> since pulling the NG tube &amp; defortifying (Dec 12 8 AM).`;
+      const extraFort = sanitizeExtraEmesisValue(state.extraEmesis?.fort, 0);
+      const extraUnfort = sanitizeExtraEmesisValue(state.extraEmesis?.unfort, 0);
+      if (extraFort > extraUnfort) {
+        const diff = extraFort - extraUnfort;
+        contextEl.innerHTML = `<strong>Between-feed emesis estimate:</strong> <strong>~${extraFort} mL/day</strong> while tubed &amp; fortified vs. <strong>~${extraUnfort} mL/day</strong> unfortified (−${diff} mL/day outside feed windows; adjustable in Fortification Impact below).`;
+      } else if (extraFort > 0 || extraUnfort > 0) {
+        contextEl.innerHTML = `<strong>Between-feed emesis estimate:</strong> <strong>~${extraUnfort} mL/day</strong> unfortified vs. <strong>~${extraFort} mL/day</strong> fortified (adjustable in Fortification Impact below).`;
+      } else {
+        contextEl.innerHTML = `<strong>Between-feed emesis estimate:</strong> Currently <strong>0 mL/day</strong> (logged in-feed emesis only; adjustable in Fortification Impact below).`;
+      }
     }
   }
 
@@ -1825,7 +1877,7 @@
   }
 
   // --- Chart 3: Fortification Impact (Normalized Daily Intake Comparison) ---
-  function computeFortificationGroups(allFeeds, daily = state.daily) {
+  function computeFortificationGroups(allFeeds, daily = state.daily, extraEmesis = state.extraEmesis) {
     const fullDays = (daily || []).filter((d) => d.weight >= 0.9);
     const refDailyMl = fullDays.length
       ? fullDays[fullDays.length - 1].totalFed
@@ -1838,6 +1890,9 @@
       const fullMl = d.weight >= 0.9 || !fullDays.length ? d.totalFed : refDailyMl;
       dayFullMlMap.set(d.dateKey, fullMl);
     }
+
+    const extraUnfort = sanitizeExtraEmesisValue(extraEmesis?.unfort, 0);
+    const extraFort = sanitizeExtraEmesisValue(extraEmesis?.fort, 0);
 
     const map = new Map();
     for (const f of allFeeds) {
@@ -1884,25 +1939,45 @@
         }
 
         const avgOffered = sumBottle / count;
-        const pctDigested = dayEquivalents > 0 ? sumDigestedShare / dayEquivalents : 0;
-        const pctEmesisStack = dayEquivalents > 0 ? sumEmesisStackShare / dayEquivalents : 0;
-        const pctEmesisRaw = dayEquivalents > 0 ? sumEmesisRawShare / dayEquivalents : 0;
+        const loggedPctDigested = dayEquivalents > 0 ? sumDigestedShare / dayEquivalents : 0;
+        const loggedPctEmesisStack = dayEquivalents > 0 ? sumEmesisStackShare / dayEquivalents : 0;
+        const loggedPctEmesisRaw = dayEquivalents > 0 ? sumEmesisRawShare / dayEquivalents : 0;
         const pctDiscarded = dayEquivalents > 0 ? sumDiscardedShare / dayEquivalents : 0;
-        const pctHeldDown = sumEnteredShare > 0 ? sumHeldShare / sumEnteredShare : null;
+        const loggedPctHeldDown = sumEnteredShare > 0 ? sumHeldShare / sumEnteredShare : null;
         const avgPctPO = dayEquivalents > 0 ? sumPOShare / dayEquivalents : null;
 
         const normDailyMl = refDailyMl > 0 ? refDailyMl : avgOffered;
-        const normDailyDigestedMl = pctDigested * normDailyMl;
-        const normDailyEmesisMl = pctEmesisRaw * normDailyMl;
-        const normDailyEmesisStackMl = pctEmesisStack * normDailyMl;
+        const loggedDailyDigestedMl = loggedPctDigested * normDailyMl;
+        const loggedDailyEmesisMl = loggedPctEmesisRaw * normDailyMl;
+        const loggedDailyEmesisStackMl = loggedPctEmesisStack * normDailyMl;
         const normDailyDiscardedMl = pctDiscarded * normDailyMl;
+
+        // Apply user-configured between-feed emesis estimate (mL/day) cleanly onto normalized daily intake
+        const extraEmesisMl = g.isUnfortified ? extraUnfort : g.isRecorded ? extraFort : 0;
+        const extraEmesisStackMl = Math.min(extraEmesisMl, loggedDailyDigestedMl);
+        const normDailyDigestedMl = Math.max(0, loggedDailyDigestedMl - extraEmesisStackMl);
+        const normDailyEmesisMl = loggedDailyEmesisMl + extraEmesisMl;
+        const normDailyEmesisStackMl = loggedDailyEmesisStackMl;
+
+        const pctDigested = normDailyMl > 0 ? normDailyDigestedMl / normDailyMl : 0;
+        const pctEmesisStack = loggedPctEmesisStack;
+        const pctExtraEmesisStack = normDailyMl > 0 ? extraEmesisStackMl / normDailyMl : 0;
+        const pctEmesisRaw = normDailyMl > 0 ? normDailyEmesisMl / normDailyMl : 0;
+        const enteredMl = Math.max(0, normDailyMl - normDailyDiscardedMl);
+        const pctHeldDown =
+          enteredMl > 0 ? Math.max(0, enteredMl - normDailyEmesisMl) / enteredMl : loggedPctHeldDown;
 
         const kcalFactor = g.kcalPerOz !== null ? g.kcalPerOz / ML_PER_OZ : null;
         const normDailyOfferedKcal = kcalFactor !== null ? normDailyMl * kcalFactor : null;
-        const normDailyDigestedKcal = kcalFactor !== null ? pctDigested * normDailyOfferedKcal : null;
-        const normDailyEmesisKcal = kcalFactor !== null ? pctEmesisRaw * normDailyOfferedKcal : null;
-        const normDailyEmesisStackKcal = kcalFactor !== null ? pctEmesisStack * normDailyOfferedKcal : null;
-        const normDailyDiscardedKcal = kcalFactor !== null ? pctDiscarded * normDailyOfferedKcal : null;
+        const loggedDailyDigestedKcal = kcalFactor !== null ? loggedDailyDigestedMl * kcalFactor : null;
+        const loggedDailyEmesisKcal = kcalFactor !== null ? loggedDailyEmesisMl * kcalFactor : null;
+        const loggedDailyEmesisStackKcal = kcalFactor !== null ? loggedDailyEmesisStackMl * kcalFactor : null;
+        const extraEmesisKcal = kcalFactor !== null ? extraEmesisMl * kcalFactor : null;
+        const extraEmesisStackKcal = kcalFactor !== null ? extraEmesisStackMl * kcalFactor : null;
+        const normDailyDigestedKcal = kcalFactor !== null ? normDailyDigestedMl * kcalFactor : null;
+        const normDailyEmesisKcal = kcalFactor !== null ? normDailyEmesisMl * kcalFactor : null;
+        const normDailyEmesisStackKcal = loggedDailyEmesisStackKcal;
+        const normDailyDiscardedKcal = kcalFactor !== null ? normDailyDiscardedMl * kcalFactor : null;
 
         return {
           ...g,
@@ -1912,8 +1987,22 @@
           dayEquivalents,
           refDailyMl: normDailyMl,
           avgOffered,
+          loggedPctDigested,
+          loggedPctEmesisRaw,
+          loggedPctHeldDown,
+          loggedDailyDigestedMl,
+          loggedDailyEmesisMl,
+          loggedDailyEmesisStackMl,
+          loggedDailyDigestedKcal,
+          loggedDailyEmesisKcal,
+          loggedDailyEmesisStackKcal,
+          extraEmesisMl,
+          extraEmesisStackMl,
+          extraEmesisKcal,
+          extraEmesisStackKcal,
           pctDigested,
           pctEmesisStack,
+          pctExtraEmesisStack,
           pctEmesisRaw,
           pctDiscarded,
           pctHeldDown,
@@ -1938,7 +2027,7 @@
     const summaryEl = document.getElementById('fortification-summary');
     const subEl = document.getElementById('fort-sub');
 
-    const groups = computeFortificationGroups(allFeeds, daily);
+    const groups = computeFortificationGroups(allFeeds, daily, state.extraEmesis);
     const kcalGroups = groups.filter((g) => g.normDailyDigestedKcal !== null);
     const useKcal = state.fortUnit === 'kcal' && kcalGroups.length > 0;
     const plotted = useKcal ? kcalGroups : groups;
@@ -1946,28 +2035,49 @@
 
     if (subEl) {
       subEl.textContent = useKcal
-        ? `Normalized to ${refMl} mL/day (weighted by each feed's share of its day) — removes bottle-size differences`
+        ? `Normalized to ${refMl} mL/day (weighted by each feed's share of its day) — includes between-feed emesis estimate`
         : `Share of offered milk weighted by each feed's share of its day (equal 100% scale)`;
     }
 
     let digVals;
-    let emVals;
+    let inFeedEmVals;
+    let betweenEmVals;
     let discVals;
     let offeredVals;
 
     if (useKcal) {
       offeredVals = plotted.map((g) => Math.round(g.normDailyOfferedKcal));
       digVals = plotted.map((g) => Math.round(g.normDailyDigestedKcal));
-      discVals = plotted.map((g) => Math.round(g.normDailyDiscardedKcal));
-      emVals = plotted.map((g, i) => Math.max(0, offeredVals[i] - digVals[i] - discVals[i]));
+      discVals = plotted.map((g, i) =>
+        Math.min(Math.max(0, offeredVals[i] - digVals[i]), Math.round(g.normDailyDiscardedKcal))
+      );
+      betweenEmVals = plotted.map((g, i) => {
+        const rem = Math.max(0, offeredVals[i] - digVals[i] - discVals[i]);
+        if (g.extraEmesisStackMl <= 0) return 0;
+        if (g.loggedDailyEmesisStackMl <= 0) return rem;
+        return Math.min(rem, Math.round(g.extraEmesisStackKcal));
+      });
+      inFeedEmVals = plotted.map((g, i) =>
+        Math.max(0, offeredVals[i] - digVals[i] - discVals[i] - betweenEmVals[i])
+      );
     } else {
       offeredVals = plotted.map(() => 100);
       digVals = plotted.map((g) => +(g.pctDigested * 100).toFixed(1));
-      discVals = plotted.map((g) => +(g.pctDiscarded * 100).toFixed(1));
-      emVals = plotted.map((g, i) => +Math.max(0, 100 - digVals[i] - discVals[i]).toFixed(1));
+      discVals = plotted.map((g, i) =>
+        +Math.min(Math.max(0, 100 - digVals[i]), +(g.pctDiscarded * 100).toFixed(1)).toFixed(1)
+      );
+      betweenEmVals = plotted.map((g, i) => {
+        const rem = +Math.max(0, 100 - digVals[i] - discVals[i]).toFixed(1);
+        if (g.extraEmesisStackMl <= 0) return 0;
+        if (g.loggedDailyEmesisStackMl <= 0) return rem;
+        return +Math.min(rem, +(g.pctExtraEmesisStack * 100).toFixed(1)).toFixed(1);
+      });
+      inFeedEmVals = plotted.map((g, i) =>
+        +Math.max(0, 100 - digVals[i] - discVals[i] - betweenEmVals[i]).toFixed(1)
+      );
     }
 
-    const stackArrays = [digVals, emVals, discVals];
+    const stackArrays = [digVals, inFeedEmVals, betweenEmVals, discVals];
     const stackTopRadius = (context) => {
       const idx = context.dataIndex;
       const pos = context.dataset._stackPos;
@@ -1999,7 +2109,7 @@
         labels: plotted.map((g) => [g.label, `${g.count} feeds (~${fmtDays(g.dayEquivalents)})`]),
         datasets: [
           {
-            label: useKcal ? 'Digested (kcal/day)' : 'Digested (%)',
+            label: 'Digested',
             _stackPos: 0,
             data: digVals,
             stack: 'fort',
@@ -2012,9 +2122,9 @@
             maxBarThickness: 84,
           },
           {
-            label: useKcal ? 'Emesis (kcal/day)' : 'Emesis (%)',
+            label: 'Emesis (In-Feed)',
             _stackPos: 1,
-            data: emVals,
+            data: inFeedEmVals,
             stack: 'fort',
             backgroundColor: palette.digestedEmesisBar,
             hoverBackgroundColor: palette.digestedEmesisHover,
@@ -2025,8 +2135,21 @@
             maxBarThickness: 84,
           },
           {
-            label: useKcal ? 'Discarded (kcal/day)' : 'Discarded (%)',
+            label: 'Emesis (Between-Feed)',
             _stackPos: 2,
+            data: betweenEmVals,
+            stack: 'fort',
+            backgroundColor: palette.betweenFeedEmesisBar,
+            hoverBackgroundColor: palette.betweenFeedEmesisHover,
+            borderRadius: stackTopRadius,
+            borderSkipped: false,
+            barPercentage: 0.72,
+            categoryPercentage: 0.56,
+            maxBarThickness: 84,
+          },
+          {
+            label: 'Discarded',
+            _stackPos: 3,
             data: discVals,
             stack: 'fort',
             backgroundColor: palette.discardedBar,
@@ -2042,6 +2165,7 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: false,
         layout: { padding: { top: 8 } },
         events: baseEvents(),
         interaction: { mode: 'index', intersect: false },
@@ -2080,13 +2204,21 @@
                   return ` Digested: ${(g.pctDigested * 100).toFixed(1)}% (${Math.round(g.normDailyDigestedMl)} mL/day${kcalTxt})`;
                 }
                 if (pos === 1) {
-                  if (g.pctEmesisRaw < 0.0005) return ` Emesis: 0% (0/${g.count} feeds)`;
+                  if (g.loggedPctEmesisRaw < 0.0005) return ` Emesis (In-Feed): 0% (0/${g.count} feeds)`;
                   if (useKcal) {
-                    return ` Emesis: ${Math.round(g.normDailyEmesisKcal)} kcal/day (${(g.pctEmesisRaw * 100).toFixed(1)}% • ${Math.round(g.normDailyEmesisMl)} mL/day • ${g.episodes}/${g.count})`;
+                    return ` Emesis (In-Feed): ${Math.round(g.loggedDailyEmesisKcal)} kcal/day (${(g.loggedPctEmesisRaw * 100).toFixed(1)}% • ${Math.round(g.loggedDailyEmesisMl)} mL/day • ${g.episodes}/${g.count})`;
                   }
-                  return ` Emesis: ${(g.pctEmesisRaw * 100).toFixed(1)}% (${Math.round(g.normDailyEmesisMl)} mL/day • ${g.episodes}/${g.count} feeds)`;
+                  return ` Emesis (In-Feed): ${(g.loggedPctEmesisRaw * 100).toFixed(1)}% (${Math.round(g.loggedDailyEmesisMl)} mL/day • ${g.episodes}/${g.count} feeds)`;
                 }
                 if (pos === 2) {
+                  if (g.extraEmesisMl <= 0) return null;
+                  const extraPct = g.refDailyMl > 0 ? (g.extraEmesisMl / g.refDailyMl) * 100 : 0;
+                  if (useKcal) {
+                    return ` Emesis (Between-Feed): ${Math.round(g.extraEmesisKcal)} kcal/day (${extraPct.toFixed(1)}% • ${Math.round(g.extraEmesisMl)} mL/day)`;
+                  }
+                  return ` Emesis (Between-Feed): ${extraPct.toFixed(1)}% (${Math.round(g.extraEmesisMl)} mL/day)`;
+                }
+                if (pos === 3) {
                   if (g.pctDiscarded < 0.0005) return null;
                   if (useKcal) {
                     return ` Discarded: ${Math.round(g.normDailyDiscardedKcal)} kcal/day (${(g.pctDiscarded * 100).toFixed(1)}% • ${Math.round(g.normDailyDiscardedMl)} mL/day)`;
@@ -2098,8 +2230,9 @@
               footer(items) {
                 if (!items.length) return '';
                 const g = plotted[items[0].dataIndex];
-                const base = `Normalized to ${Math.round(g.refDailyMl)} mL/day (avg bottle ${Math.round(g.avgOffered)} mL)`;
-                return `${base} • Held: ${formatPct(g.pctHeldDown)}`;
+                const totalEm = Math.round(g.normDailyEmesisMl);
+                const base = `Total emesis: ${totalEm} mL/day (${(g.pctEmesisRaw * 100).toFixed(1)}%)`;
+                return `${base} • Normalized to ${Math.round(g.refDailyMl)} mL/day`;
               },
             },
           },
@@ -2134,7 +2267,12 @@
       .map((g) => {
         const cls = g.isUnfortified ? 'is-unfort' : !g.isRecorded ? 'is-unrecorded' : '';
         const emesisPct = g.pctEmesisRaw * 100;
-        const emesisCls = emesisPct <= 4 ? 'good' : emesisPct >= 8 ? 'warn' : '';
+        const emesisCls = emesisPct <= 5 ? 'good' : emesisPct >= 8 ? 'warn' : '';
+        const emesisSub =
+          g.extraEmesisMl > 0
+            ? `${Math.round(g.normDailyEmesisMl)} mL/d (${Math.round(g.loggedDailyEmesisMl)} + ${Math.round(g.extraEmesisMl)} extra)`
+            : `${Math.round(g.loggedDailyEmesisMl)} mL/d (${g.episodes}/${g.count} feeds)`;
+
         const kcalBlock =
           g.normDailyDigestedKcal !== null
             ? `<div class="fort-stat">
@@ -2163,7 +2301,7 @@
               <div class="fort-stat">
                 <span class="fort-stat-label">Emesis Loss</span>
                 <span class="fort-stat-val ${emesisCls}">${emesisPct.toFixed(1)}%</span>
-                <span class="fort-stat-sub">${Math.round(g.normDailyEmesisMl)} mL/d (${g.episodes}/${g.count})</span>
+                <span class="fort-stat-sub">${emesisSub}</span>
               </div>
               ${kcalBlock}
             </div>
@@ -2172,7 +2310,7 @@
       })
       .join('');
 
-    // Build comparative takeaway on equal-day normalized basis
+    // Build comparative takeaway on equal-day normalized basis (incorporating active between-feed estimates)
     const unfort = groups.find((g) => g.isUnfortified);
     const fortified = groups
       .filter((g) => g.isRecorded && !g.isUnfortified && g.kcalPerOz !== null)
@@ -2182,7 +2320,7 @@
     if (unfort && fortified) {
       const emesisPctDiff = (fortified.pctEmesisRaw - unfort.pctEmesisRaw) * 100;
       const emesisMlDiff = Math.round(fortified.normDailyEmesisMl - unfort.normDailyEmesisMl);
-      const kcalDiff = Math.round(unfort.normDailyDigestedKcal - fortified.normDailyDigestedKcal);
+      const kcalDiff = Math.round(unfort.normDailyDigestedKcal) - Math.round(fortified.normDailyDigestedKcal);
 
       const emesisPhrase =
         Math.abs(emesisPctDiff) < 0.3
@@ -2198,23 +2336,17 @@
             ? `+${kcalDiff} kcal/day net (${Math.round(unfort.normDailyDigestedKcal)} vs. ${Math.round(fortified.normDailyDigestedKcal)} kcal/day)`
             : `${kcalDiff} kcal/day net (${Math.round(unfort.normDailyDigestedKcal)} vs. ${Math.round(fortified.normDailyDigestedKcal)} kcal/day)`;
 
+      const hasExtra = unfort.extraEmesisMl > 0 || fortified.extraEmesisMl > 0;
+      const modeTag = hasExtra
+        ? `incl. +${Math.round(unfort.extraEmesisMl)} / +${Math.round(fortified.extraEmesisMl)} mL/d between-feed`
+        : 'logged in-feed only';
+
       const lowN = Math.min(unfort.dayEquivalents, fortified.dayEquivalents) < 2;
       const sampleNote = lowN
         ? ` <em>(Early signal — ~${fmtDays(unfort.dayEquivalents)} unfortified vs. ~${fmtDays(fortified.dayEquivalents)} ${escapeHtml(fortified.shortLabel)} so far.)</em>`
         : '';
 
-      verdictHtml = `<div class="fort-verdict"><strong>Unfortified vs. ${escapeHtml(fortified.shortLabel)} (logged, at ${refMl} mL/day):</strong> ${emesisPhrase} and ${kcalPhrase}.${sampleNote}</div>`;
-
-      // Dynamic clinical context: include ~30 mL/day of unlogged outside-window emesis during tubed & fortified feeds
-      const extraMl = UNLOGGED_FORTIFIED_EMESIS_ML_PER_DAY;
-      const extraKcal = extraMl * (fortified.kcalPerOz / ML_PER_OZ);
-      const adjFortEmesisMl = Math.round(fortified.normDailyEmesisMl + extraMl);
-      const adjFortEmesisPct = fortified.refDailyMl > 0 ? (adjFortEmesisMl / fortified.refDailyMl) * 100 : 0;
-      const adjFortNetKcal = Math.max(0, Math.round(fortified.normDailyDigestedKcal - extraKcal));
-      const adjKcalDiff = Math.round(unfort.normDailyDigestedKcal) - adjFortNetKcal;
-      const adjDiffStr = adjKcalDiff >= 0 ? `+${adjKcalDiff} kcal/day` : `${adjKcalDiff} kcal/day`;
-
-      verdictHtml += `<div class="clinical-callout"><strong>Including ~${extraMl} mL/day unlogged between-feed emesis (tubed &amp; fortified):</strong> True ${escapeHtml(fortified.shortLabel)} emesis was <strong>~${adjFortEmesisMl} mL/day (${adjFortEmesisPct.toFixed(1)}%)</strong> and net intake <strong>~${adjFortNetKcal} kcal/day</strong> — narrowing the calorie difference to <strong>${adjDiffStr}</strong>. Between-feed vomiting has stopped since pulling the tube &amp; defortifying.</div>`;
+      verdictHtml = `<div class="fort-verdict"><strong>Unfortified vs. ${escapeHtml(fortified.shortLabel)} (${modeTag}, at ${refMl} mL/day):</strong> ${emesisPhrase} and ${kcalPhrase}.${sampleNote}</div>`;
     }
 
     const unrecorded = groups.find((g) => !g.isRecorded);
@@ -3316,6 +3448,73 @@
         }
       });
     });
+
+    // Between-Feed Emesis interactive sliders + numeric entry (persisted in localStorage)
+    const unfortRange = document.getElementById('extra-emesis-unfort-range');
+    const unfortNum = document.getElementById('extra-emesis-unfort-num');
+    const fortRange = document.getElementById('extra-emesis-fort-range');
+    const fortNum = document.getElementById('extra-emesis-fort-num');
+    const zeroBtn = document.getElementById('extra-emesis-zero');
+    const resetBtn = document.getElementById('extra-emesis-reset');
+
+    const syncExtraEmesisInputs = ({ skipNumKey = null } = {}) => {
+      const u = sanitizeExtraEmesisValue(state.extraEmesis.unfort, DEFAULT_EXTRA_EMESIS.unfort);
+      const f = sanitizeExtraEmesisValue(state.extraEmesis.fort, DEFAULT_EXTRA_EMESIS.fort);
+      if (unfortRange) unfortRange.value = String(Math.min(EXTRA_EMESIS_SLIDER_MAX, u));
+      if (unfortNum && skipNumKey !== 'unfort') unfortNum.value = String(u);
+      if (fortRange) fortRange.value = String(Math.min(EXTRA_EMESIS_SLIDER_MAX, f));
+      if (fortNum && skipNumKey !== 'fort') fortNum.value = String(f);
+      if (zeroBtn) zeroBtn.classList.toggle('active', u === 0 && f === 0);
+      if (resetBtn) {
+        resetBtn.classList.toggle('active', u === DEFAULT_EXTRA_EMESIS.unfort && f === DEFAULT_EXTRA_EMESIS.fort);
+      }
+    };
+
+    const applyExtraEmesisChange = (opts = {}) => {
+      saveExtraEmesis(state.extraEmesis);
+      syncExtraEmesisInputs(opts);
+      if (state.feeds.length) {
+        renderFortificationAnalysis(state.feeds, getPalette());
+        renderTrialDials();
+      }
+    };
+
+    const bindExtraEmesisPair = (key, rangeEl, numEl) => {
+      if (rangeEl) {
+        rangeEl.addEventListener('input', () => {
+          state.extraEmesis[key] = sanitizeExtraEmesisValue(rangeEl.value, 0);
+          applyExtraEmesisChange();
+        });
+      }
+      if (numEl) {
+        numEl.addEventListener('input', () => {
+          const raw = String(numEl.value ?? '').trim();
+          state.extraEmesis[key] = raw === '' ? 0 : sanitizeExtraEmesisValue(raw, 0);
+          applyExtraEmesisChange({ skipNumKey: key });
+        });
+        numEl.addEventListener('change', () => {
+          state.extraEmesis[key] = sanitizeExtraEmesisValue(numEl.value, 0);
+          applyExtraEmesisChange();
+        });
+      }
+    };
+
+    bindExtraEmesisPair('unfort', unfortRange, unfortNum);
+    bindExtraEmesisPair('fort', fortRange, fortNum);
+
+    if (zeroBtn) {
+      zeroBtn.addEventListener('click', () => {
+        state.extraEmesis = { unfort: 0, fort: 0 };
+        applyExtraEmesisChange();
+      });
+    }
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        state.extraEmesis = { ...DEFAULT_EXTRA_EMESIS };
+        applyExtraEmesisChange();
+      });
+    }
+    syncExtraEmesisInputs();
 
     // Tap-to-expand individual feed details in Daily Feeding Summary
     document.getElementById('summary-tbody').addEventListener('click', (e) => {

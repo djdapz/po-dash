@@ -23,17 +23,20 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
   const omitted = new Set(omitIds);
   const elements = new Map();
   const createdCharts = {};
+  const storage = new Map();
   let themeAttr = dark ? 'dark' : 'light';
 
   function makeEl(id) {
     if (!HTML_IDS.has(id) || omitted.has(id)) return null;
     if (!elements.has(id)) {
       const classes = new Set();
+      const listeners = new Map();
       elements.set(id, {
         id,
         textContent: '',
         innerHTML: '',
         className: '',
+        value: '',
         dataset: {},
         classList: {
           add: (...cls) => cls.forEach((c) => classes.add(c)),
@@ -50,7 +53,13 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
           },
           contains: (c) => classes.has(c),
         },
-        addEventListener() {},
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        dispatch(type, evt = {}) {
+          for (const fn of listeners.get(type) || []) fn(evt);
+        },
         setAttribute() {},
       });
     }
@@ -95,8 +104,8 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
     encodeURIComponent,
     Chart: FakeChart,
     localStorage: {
-      getItem: () => null,
-      setItem: () => {},
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
     },
     window: {
       location: { protocol: 'https:' },
@@ -462,7 +471,7 @@ describe('Charts, table & theme rendering invariants', () => {
     });
   });
 
-  it('normalizes Fortification Impact by day-share across different bottle sizes (7x108 mL vs 8x95 mL) in kcal/day and % Offered modes', () => {
+  it('normalizes Fortification Impact by day-share across different bottle sizes (7x108 mL vs 8x95 mL) with interactive Between-Feed Emesis sliders', () => {
     const { app, charts, getEl } = createAppSandbox();
     const rows = [];
     // Day 1: 7 feeds x 108 mL = 756 mL (24 kcal/oz), 10% emesis on every feed
@@ -481,32 +490,50 @@ describe('Charts, table & theme rendering invariants', () => {
     app.state.daily = parsed.daily;
     app.state.regression = parsed.regression;
 
-    const groups = app.computeFortificationGroups(parsed.feeds, parsed.daily);
+    // Default between-feed emesis: 7 mL/day unfortified, 40 mL/day fortified
+    assert.deepEqual({ ...app.state.extraEmesis }, { unfort: 7, fort: 40 });
+
+    // 1. Logged-only baseline (0 / 0): equal 10% emesis -> equal 90% digested regardless of 108 mL vs 95 mL bottles
+    const loggedGroups = app.computeFortificationGroups(parsed.feeds, parsed.daily, { unfort: 0, fort: 0 });
+    const unfortLogged = loggedGroups.find((g) => g.isUnfortified);
+    const fort24Logged = loggedGroups.find((g) => g.kcalPerOz === 24);
+    assert.ok(Math.abs(unfortLogged.dayEquivalents - 1.0) < 1e-9);
+    assert.ok(Math.abs(fort24Logged.dayEquivalents - 1.0) < 1e-9);
+    assert.equal(unfortLogged.refDailyMl, 760);
+    assert.equal(fort24Logged.refDailyMl, 760);
+    assert.ok(Math.abs(unfortLogged.pctDigested - 0.9) < 1e-9);
+    assert.ok(Math.abs(fort24Logged.pctDigested - 0.9) < 1e-9);
+    // Offered kcal ratio is strictly 24/20 = 1.20 (zero bottle-size bias)
+    assert.ok(Math.abs(fort24Logged.normDailyOfferedKcal / unfortLogged.normDailyOfferedKcal - 1.2) < 1e-9);
+
+    // 2. With defaults (7 / 40 mL/day): reduces digested volume by exact extra between-feed emesis
+    const groups = app.computeFortificationGroups(parsed.feeds, parsed.daily, app.state.extraEmesis);
     const unfort = groups.find((g) => g.isUnfortified);
     const fort24 = groups.find((g) => g.kcalPerOz === 24);
-    assert.ok(Math.abs(unfort.dayEquivalents - 1.0) < 1e-9);
-    assert.ok(Math.abs(fort24.dayEquivalents - 1.0) < 1e-9);
-    assert.equal(unfort.refDailyMl, 760);
-    assert.equal(fort24.refDailyMl, 760);
-    // Equal 10% emesis rate -> equal 90% digested regardless of 108 mL vs 95 mL bottles
-    assert.ok(Math.abs(unfort.pctDigested - 0.9) < 1e-9);
-    assert.ok(Math.abs(fort24.pctDigested - 0.9) < 1e-9);
-    // Offered kcal ratio is strictly 24/20 = 1.20 (zero bottle-size bias)
-    assert.ok(Math.abs(fort24.normDailyOfferedKcal / unfort.normDailyOfferedKcal - 1.2) < 1e-9);
+    assert.equal(unfort.extraEmesisMl, 7);
+    assert.equal(fort24.extraEmesisMl, 40);
+    assert.ok(Math.abs(unfort.normDailyDigestedMl - (760 * 0.9 - 7)) < 1e-9);
+    assert.ok(Math.abs(fort24.normDailyDigestedMl - (760 * 0.9 - 40)) < 1e-9);
+    assert.ok(Math.abs(fort24.normDailyEmesisMl - (760 * 0.1 + 40)) < 1e-9);
 
-    // kcal/day mode: single Y-axis, bars sum strictly to rounded normDailyOfferedKcal
+    // 3. kcal/day mode: single Y-axis, 4 stacked datasets sum strictly to rounded normDailyOfferedKcal
     app.state.fortUnit = 'kcal';
     app.renderFortificationAnalysis(app.state.feeds, app.getPalette(), app.state.daily);
     let ch = charts['chart-fortification'];
     assert.deepEqual(Object.keys(ch.options.scales), ['x', 'y']);
-    assert.equal(ch.data.datasets.length, 3);
+    assert.deepEqual(
+      Array.from(ch.data.datasets, (d) => d.label),
+      ['Digested', 'Emesis (In-Feed)', 'Emesis (Between-Feed)', 'Discarded']
+    );
     groups.forEach((g, i) => {
       const sum = ch.data.datasets.reduce((acc, ds) => acc + ds.data[i], 0);
       assert.equal(sum, Math.round(g.normDailyOfferedKcal));
+      assert.ok(ch.data.datasets[2].data[i] > 0);
     });
     assert.ok(getEl('fortification-summary').innerHTML.includes('fort-verdict'));
+    assert.ok(getEl('fortification-summary').innerHTML.includes('incl. +7 / +40 mL/d between-feed'));
 
-    // % Offered mode: single Y-axis, every bar sums strictly to 100.0%
+    // 4. % Offered mode: single Y-axis, every bar sums strictly to 100.0%
     app.state.fortUnit = 'pct';
     app.renderFortificationAnalysis(app.state.feeds, app.getPalette(), app.state.daily);
     ch = charts['chart-fortification'];
@@ -515,6 +542,32 @@ describe('Charts, table & theme rendering invariants', () => {
       const sum = ch.data.datasets.reduce((acc, ds) => acc + ds.data[i], 0);
       assert.ok(Math.abs(sum - 100) < 1e-6, `Expected 100% stack, got ${sum}`);
     });
+
+    // 5. Interactive controls sync sliders, free entry, Logged only, Reset, and Trial Dials callout
+    app.initControls();
+    assert.equal(getEl('extra-emesis-unfort-num').value, '7');
+    assert.equal(getEl('extra-emesis-fort-num').value, '40');
+
+    // Type custom number > slider max (150 mL/day) into Fortified free-entry box
+    getEl('extra-emesis-fort-num').value = '150';
+    getEl('extra-emesis-fort-num').dispatch('input');
+    assert.equal(app.state.extraEmesis.fort, 150);
+    assert.equal(getEl('extra-emesis-fort-range').value, '120');
+    assert.ok(getEl('dials-context').innerHTML.includes('~150 mL/day'));
+
+    // Click "Logged only" -> zeroes both and collapses Between-Feed segment to 0
+    getEl('extra-emesis-zero').dispatch('click');
+    assert.deepEqual({ ...app.state.extraEmesis }, { unfort: 0, fort: 0 });
+    assert.equal(getEl('extra-emesis-unfort-num').value, '0');
+    assert.equal(getEl('extra-emesis-fort-num').value, '0');
+    assert.deepEqual(Array.from(charts['chart-fortification'].data.datasets[2].data), [0, 0]);
+    assert.ok(getEl('fortification-summary').innerHTML.includes('logged in-feed only'));
+
+    // Click "Reset" -> restores 7 / 40 defaults
+    getEl('extra-emesis-reset').dispatch('click');
+    assert.deepEqual({ ...app.state.extraEmesis }, { unfort: 7, fort: 40 });
+    assert.equal(getEl('extra-emesis-unfort-range').value, '7');
+    assert.equal(getEl('extra-emesis-fort-range').value, '40');
   });
 
   it('expands Daily Summary rows with discarded, fortification, and note markup', () => {
@@ -608,11 +661,8 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(html.includes('Clear Win'));
     assert.ok(html.includes('Waiting'));
     assert.ok(html.includes('kcal/d'));
-    assert.ok(getEl('dials-context').innerHTML.includes('~30 mL/day'));
-
-    // Fortification summary includes dynamic adjusted between-feed emesis callout
-    app.renderFortificationAnalysis(parsed.feeds, app.getPalette(), parsed.daily);
-    assert.ok(getEl('fortification-summary').innerHTML.includes('~30 mL/day unlogged between-feed emesis'));
+    assert.ok(getEl('dials-context').innerHTML.includes('~40 mL/day'));
+    assert.ok(getEl('dials-context').innerHTML.includes('~7 mL/day'));
   });
 });
 
