@@ -129,7 +129,7 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
 
   // Expose internals cleanly inside the VM only
   const hook =
-    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeFortificationGroups, computeIntakeGuideline, splitWeightOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
+    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeFortificationGroups, computeIntakeGuideline, splitWeightOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderKPIs, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
   const instrumented = APP_JS.replace(
     "document.addEventListener('DOMContentLoaded'",
     `${hook} document.addEventListener('DOMContentLoaded'`
@@ -726,6 +726,65 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(app.state.weightOz, 10 * 16 + 15.1);
     assert.equal(getEl('weight-lbs').value, '10');
     assert.equal(getEl('weight-oz').value, '15.1');
+  });
+
+  it("computes and renders Today's Calorie Pace KPI in context of the pediatric calorie window", () => {
+    const { app, getEl } = createAppSandbox();
+    const slots8 = ['1 (2 AM)', '2 (5 AM)', '3 (8 AM)', '4 (11 AM)', '5 (2 PM)', '6 (5 PM)', '7 (8 PM)', '8 (11 PM)'];
+    const rows = [];
+    // Day 1 (completed 8x95 = 760 mL day)
+    slots8.forEach((slot, i) => {
+      rows.push([`12/11/2026 ${i * 3}:15:00`, 95, 10, slot, '12/11/2026', 0, '', 'Wide', 'T', '', 'Tubed', 'None']);
+    });
+    // Day 2 (partial: 5/8 feeds = 475 mL — 2x 24 kcal morning + 3x 20 kcal daytime, 449 mL digested)
+    rows.push(['12/12/2026 2:15:00', 95, 20, '1 (2 AM)', '12/12/2026', 13, '', '', '', '', 'Tubed', '24. Cal']);
+    rows.push(['12/12/2026 5:15:00', 95, 40, '2 (5 AM)', '12/12/2026', 5, '', '', '', '', 'Tubed', '24. Cal']);
+    rows.push(['12/12/2026 8:15:00', 95, 0, '3 (8 AM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
+    rows.push(['12/12/2026 11:15:00', 95, 8, '4 (11 AM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
+    rows.push(['12/12/2026 14:15:00', 95, 0, '5 (2 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
+
+    const parsed = app.processCSV(makeCSV(rows));
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.regression = parsed.regression;
+
+    const pace = app.computeDailyCaloriePace(parsed.daily, app.state.weightOz);
+    assert.equal(pace.hasKcal, true);
+    assert.equal(pace.isComplete, false);
+    assert.equal(pace.currentKcalPerOz, 20); // projects remaining 3 feeds at current unfortified 20 kcal/oz
+    assert.equal(pace.expectedFeeds, 8);
+    assert.equal(pace.status, 'good');
+    assert.equal(pace.statusLabel, 'On Track');
+    assert.ok(pace.paceKcal >= 462 && pace.paceKcal <= 555, `Expected pace inside 462-555, got ${pace.paceKcal}`);
+
+    app.initControls();
+    app.renderKPIs();
+    assert.equal(getEl('kpi-cal-label').textContent, "Today's Calorie Pace");
+    assert.equal(getEl('kpi-cal-status').textContent, 'On Track');
+    assert.ok(getEl('kpi-cal-val').textContent.startsWith('~'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-window'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-marker good'));
+    assert.ok(getEl('kpi-cal-meta').textContent.includes('5/8 feeds'));
+    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('462–555 kcal/d'));
+
+    // Adjusting weight via up arrow live-updates the KPI goal range
+    getEl('weight-up-btn').dispatch('click');
+    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('465–558 kcal/d'));
+
+    // Completed day: switches to final calories without tilde
+    const completedRows = [
+      ...rows,
+      ['12/12/2026 17:15:00', 95, 0, '6 (5 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/12/2026 20:15:00', 95, 0, '7 (8 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/12/2026 23:15:00', 95, 0, '8 (11 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+    ];
+    const parsedFull = app.processCSV(makeCSV(completedRows));
+    app.state.feeds = parsedFull.feeds;
+    app.state.daily = parsedFull.daily;
+    app.renderKPIs();
+    assert.equal(getEl('kpi-cal-label').textContent, 'Latest Day Calories');
+    assert.ok(!getEl('kpi-cal-val').textContent.startsWith('~'));
+    assert.equal(getEl('kpi-cal-status').textContent, 'In Goal');
   });
 });
 

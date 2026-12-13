@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261212-7" />
+  <link rel="stylesheet" href="styles.css?v=20261212-8" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -104,12 +104,13 @@
 
         <article class="kpi-card">
           <div class="kpi-header">
-            <span class="kpi-label">Projected 100% PO</span>
-            <span class="kpi-badge accent" id="kpi-proj-days">—</span>
+            <span class="kpi-label" id="kpi-cal-label">Today's Calorie Pace</span>
+            <span class="kpi-badge" id="kpi-cal-status">—</span>
           </div>
-          <div class="kpi-value kpi-value-date" id="kpi-proj-val">—</div>
-          <div class="kpi-meta" id="kpi-proj-meta">Weighted daily Avg %PO trend</div>
-          <div class="kpi-submeta" id="kpi-proj-sub"></div>
+          <div class="kpi-value" id="kpi-cal-val">—</div>
+          <div class="kpi-cal-track-wrap" id="kpi-cal-bar" aria-hidden="true"></div>
+          <div class="kpi-meta" id="kpi-cal-meta">Loading…</div>
+          <div class="kpi-submeta" id="kpi-cal-sub"></div>
         </article>
       </section>
 
@@ -380,6 +381,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <script src="app.js?v=20261212-7"></script>
+  <script src="app.js?v=20261212-8"></script>
 </body>
 </html>

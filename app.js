@@ -1230,6 +1230,70 @@
     };
   }
 
+  function computeDailyCaloriePace(daily, weightOz = state.weightOz) {
+    if (!daily || !daily.length) return null;
+    const latest = daily[daily.length - 1];
+    const guideline = computeIntakeGuideline(weightOz, latest.serial);
+
+    const kcalFeeds = latest.feeds.filter((f) => f.digestedKcal !== null);
+    if (!kcalFeeds.length) {
+      return { hasKcal: false, latest, guideline };
+    }
+
+    const actualKcal = kcalFeeds.reduce((s, f) => s + f.digestedKcal, 0);
+    const kcalOfferedMl = kcalFeeds.reduce((s, f) => s + f.amountBottle, 0);
+    const kcalDigestedMl = kcalFeeds.reduce((s, f) => s + f.amountDigested, 0);
+
+    const fullDays = daily.filter((d) => d.weight >= 0.9);
+    const refDay = fullDays.length ? fullDays[fullDays.length - 1] : null;
+    const isComplete = latest.weight >= 0.9 || !refDay || latest.totalFed >= refDay.totalFed * 0.95;
+
+    const expectedFullMl = isComplete ? latest.totalFed : Math.max(latest.totalFed, refDay.totalFed);
+    const expectedFeeds = isComplete ? latest.feedCount : Math.max(latest.feedCount, refDay.feedCount);
+    const remainingMl = isComplete ? 0 : Math.max(0, expectedFullMl - latest.totalFed);
+    const remainingFeeds = isComplete ? 0 : Math.max(0, expectedFeeds - latest.feedCount);
+
+    // Project remaining feeds at today's digested retention rate & the current (latest feed's) fortification density
+    const retentionRate = kcalOfferedMl > 0 ? kcalDigestedMl / kcalOfferedMl : 0;
+    const latestKcalFeed = kcalFeeds[kcalFeeds.length - 1];
+    const currentKcalPerOz = latestKcalFeed.fortInfo.kcalPerOz;
+    const projectedRemainingKcal = remainingMl * retentionRate * (currentKcalPerOz / ML_PER_OZ);
+    const paceKcal = actualKcal + projectedRemainingKcal;
+
+    let status;
+    let statusLabel;
+    if (paceKcal >= guideline.kcalMin && paceKcal <= guideline.kcalMax) {
+      status = 'good';
+      statusLabel = isComplete ? 'In Goal' : 'On Track';
+    } else if (paceKcal > guideline.kcalMax) {
+      status = 'good';
+      statusLabel = 'Above Goal';
+    } else if (paceKcal >= guideline.kcalMin * 0.9) {
+      status = 'mid';
+      statusLabel = isComplete ? 'Just Under' : 'Close';
+    } else {
+      status = 'warn';
+      statusLabel = isComplete ? 'Below Goal' : 'Low Pace';
+    }
+
+    return {
+      hasKcal: true,
+      latest,
+      guideline,
+      isComplete,
+      actualKcal,
+      paceKcal,
+      expectedFullMl,
+      expectedFeeds,
+      remainingMl,
+      remainingFeeds,
+      currentKcalPerOz,
+      kcalToMin: Math.max(0, guideline.kcalMin - actualKcal),
+      status,
+      statusLabel,
+    };
+  }
+
   function renderKPIs() {
     const daily = state.daily;
     if (!daily.length) return;
@@ -1289,35 +1353,65 @@
       document.getElementById('kpi-held-rolling').innerHTML = '';
     }
 
-    // 4. Projected 100% PO Date
-    const reg = state.regression;
-    const projValEl = document.getElementById('kpi-proj-val');
-    const projDaysEl = document.getElementById('kpi-proj-days');
-    const projMetaEl = document.getElementById('kpi-proj-meta');
-    const projSubEl = document.getElementById('kpi-proj-sub');
+    // 4. Today's Calorie Pace vs. Pediatric Goal Window
+    const calPace = computeDailyCaloriePace(daily, state.weightOz);
+    const calLabelEl = document.getElementById('kpi-cal-label');
+    const calStatusEl = document.getElementById('kpi-cal-status');
+    const calValEl = document.getElementById('kpi-cal-val');
+    const calBarEl = document.getElementById('kpi-cal-bar');
+    const calMetaEl = document.getElementById('kpi-cal-meta');
+    const calSubEl = document.getElementById('kpi-cal-sub');
 
-    if (latest.avgPct >= 0.999) {
-      projValEl.textContent = '100% Reached!';
-      projDaysEl.textContent = 'Goal met';
-      projMetaEl.textContent = `Latest day avg ${formatPct(latest.avgPct)}`;
-      projSubEl.innerHTML = '';
-    } else if (reg && reg.projectedDate && reg.slope > 0) {
-      projValEl.textContent = formatMonthDayYear(reg.projectedDate);
-      projDaysEl.textContent = reg.daysRemaining === 0 ? 'Today' : `~${reg.daysRemaining}d away`;
-      const ratePct = (reg.slope * 100).toFixed(1);
-      projMetaEl.textContent = `+${ratePct}% avg PO / day (weighted trend)`;
-      if (latest.avgPct < 0.8) {
-        const serial80 = (0.8 - reg.intercept) / reg.slope;
-        const d80 = serialToDateInfo(Math.floor(serial80));
-        projSubEl.innerHTML = `<strong>80% milestone est:</strong> ${formatMonthDay(d80)}`;
-      } else {
-        projSubEl.innerHTML = `<strong>80% milestone:</strong> Reached`;
+    if (calPace && calPace.hasKcal) {
+      const { guideline, isComplete, actualKcal, paceKcal, expectedFeeds, kcalToMin, status, statusLabel } = calPace;
+      if (calLabelEl) {
+        calLabelEl.textContent = isComplete ? 'Latest Day Calories' : "Today's Calorie Pace";
       }
-    } else {
-      projValEl.textContent = 'N/A';
-      projDaysEl.textContent = 'No upward trend';
-      projMetaEl.textContent = 'Needs upward daily trend to project';
-      projSubEl.innerHTML = '';
+      if (calStatusEl) {
+        calStatusEl.textContent = statusLabel;
+        calStatusEl.className = `kpi-badge ${status}`;
+      }
+      if (calValEl) {
+        calValEl.textContent = isComplete ? `${Math.round(actualKcal)} kcal` : `~${Math.round(paceKcal)} kcal`;
+      }
+      if (calBarEl) {
+        const scaleMax = Math.max(guideline.kcalMax * 1.25, paceKcal * 1.08, actualKcal * 1.08, 600);
+        const winLeft = Math.max(0, Math.min(100, (guideline.kcalMin / scaleMax) * 100));
+        const winWidth = Math.max(2, Math.min(100 - winLeft, ((guideline.kcalMax - guideline.kcalMin) / scaleMax) * 100));
+        const actualPct = Math.max(0, Math.min(100, (actualKcal / scaleMax) * 100));
+        const markerPct = Math.max(2, Math.min(98, (paceKcal / scaleMax) * 100));
+        calBarEl.innerHTML = `
+          <div class="kpi-cal-track">
+            <div class="kpi-cal-actual" style="width:${actualPct.toFixed(1)}%"></div>
+            <div class="kpi-cal-window" style="left:${winLeft.toFixed(1)}%;width:${winWidth.toFixed(1)}%"></div>
+            <div class="kpi-cal-marker ${status}" style="left:${markerPct.toFixed(1)}%"></div>
+          </div>
+        `;
+      }
+      if (calMetaEl) {
+        calMetaEl.textContent = isComplete
+          ? `${formatMonthDay(latest.dateInfo)} final • ${latest.feedCount} feeds`
+          : `${Math.round(actualKcal)} kcal so far • ${latest.feedCount}/${expectedFeeds} feeds`;
+      }
+      if (calSubEl) {
+        const progressTxt = isComplete
+          ? `${(actualKcal / guideline.weightKg).toFixed(0)} kcal/kg`
+          : kcalToMin <= 0
+            ? `<strong>Min reached</strong>`
+            : `${Math.round(kcalToMin)} left to min`;
+        calSubEl.innerHTML = `<strong>Goal:</strong> ${guideline.kcalMin}–${guideline.kcalMax} kcal/d • ${progressTxt}`;
+      }
+    } else if (calPace) {
+      const { guideline } = calPace;
+      if (calLabelEl) calLabelEl.textContent = "Today's Calorie Pace";
+      if (calStatusEl) {
+        calStatusEl.textContent = 'No kcal data';
+        calStatusEl.className = 'kpi-badge';
+      }
+      if (calValEl) calValEl.textContent = '—';
+      if (calBarEl) calBarEl.innerHTML = '';
+      if (calMetaEl) calMetaEl.textContent = 'Record Milk Fortification to track kcal';
+      if (calSubEl) calSubEl.innerHTML = `<strong>Goal:</strong> ${guideline.kcalMin}–${guideline.kcalMax} kcal/d`;
     }
   }
 
@@ -3747,6 +3841,7 @@
       const refSerial = state.daily.length ? state.daily[state.daily.length - 1].serial : null;
       renderIntakeGoalBar(computeIntakeGuideline(state.weightOz, refSerial));
       if (state.feeds.length) {
+        renderKPIs();
         renderFortificationAnalysis(state.feeds, getPalette());
       }
     };
