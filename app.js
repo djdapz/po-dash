@@ -28,6 +28,11 @@
     8: '8 (11 PM)',
   };
 
+  const SLOT_CENTER_MINUTES = [120, 300, 480, 660, 840, 1020, 1200, 1380];
+  const INFERRED_START_OFFSET_MIN = 45;
+  const TARGET_FEEDS_PER_DAY = 8;
+  const DOUBLE_SUBMIT_WINDOW_MS = 5 * 60 * 1000;
+
   const OVERNIGHT_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)', '8 (11 PM)']);
   const TRIAL_START_SERIAL = Math.floor(Date.UTC(2026, 11, 12) / 86400000); // Dec 12, 2026
   const TRIAL_START_SLOT_ORDER = CANONICAL_SLOTS.indexOf('3 (8 AM)'); // 8 AM feed (index 2)
@@ -384,9 +389,63 @@
 
   const ML_PER_OZ = 29.5735;
 
+  function slotFromMinutes(totalMinutes) {
+    const wrapped = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
+    // Monotonic 3-hour windows covering 00:00–23:59 cleanly without midnight sort wrap-around:
+    // 00:00–03:29 -> 1 (12/2 AM), 03:30–06:29 -> 2 (4/5 AM), ..., 21:30–23:59 -> 8 (11 PM)
+    if (wrapped < 210) return CANONICAL_SLOTS[0];
+    const idx = Math.min(7, 1 + Math.floor((wrapped - 210) / 180));
+    return CANONICAL_SLOTS[idx];
+  }
+
+  function parseClockTime(raw) {
+    const s = (raw || '').trim();
+    if (!s) return null;
+
+    // Match H:MM[:SS] [AM|PM]
+    let m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+    if (m) {
+      let hour = Number(m[1]);
+      const minute = Number(m[2]);
+      const ampm = m[4] ? m[4].toUpperCase() : null;
+      if (minute < 0 || minute > 59) return null;
+      if (ampm) {
+        if (hour < 1 || hour > 12) return null;
+        if (ampm === 'PM' && hour < 12) hour += 12;
+        if (ampm === 'AM' && hour === 12) hour = 0;
+      } else if (hour < 0 || hour > 23) {
+        return null;
+      }
+      return { hour, minute, totalMinutes: hour * 60 + minute };
+    }
+
+    // Match H AM|PM (e.g., "8 PM", "11am")
+    m = s.match(/^(\d{1,2})\s*(AM|PM)$/i);
+    if (m) {
+      let hour = Number(m[1]);
+      const ampm = m[2].toUpperCase();
+      if (hour < 1 || hour > 12) return null;
+      if (ampm === 'PM' && hour < 12) hour += 12;
+      if (ampm === 'AM' && hour === 12) hour = 0;
+      return { hour, minute: 0, totalMinutes: hour * 60 };
+    }
+
+    // Match full Google Sheets/Forms time-only serial formatted as date+time (e.g. 12/30/1899 14:15:00)
+    const dt = parseDateParts(s);
+    if (dt && dt.hasTime) {
+      const hour = dt.dateObj.getHours();
+      const minute = dt.dateObj.getMinutes();
+      return { hour, minute, totalMinutes: hour * 60 + minute };
+    }
+
+    return null;
+  }
+
   function normalizeSlot(raw) {
     const s = (raw || '').trim();
     if (!s) return 'Other';
+    const clock = parseClockTime(s);
+    if (clock) return slotFromMinutes(clock.totalMinutes);
     const m = s.match(/^(\d)/);
     if (m) {
       const digit = Number(m[1]);
@@ -398,6 +457,83 @@
   function getSlotOrder(slot) {
     const idx = CANONICAL_SLOTS.indexOf(slot);
     return idx === -1 ? 99 : idx;
+  }
+
+  /**
+   * Resolves effective feed date, start time, and canonical 3-hour window:
+   *  1. Explicit clock time in Time Started (e.g. "2:15 PM") -> exact clock time mapped to nearest 3h window
+   *  2. Explicit legacy numbered slot (e.g. "3 (8 AM)") -> keeps legacy slot as-is
+   *  3. Blank Time Started -> infers Timestamp - 45 min (also rolling blank feed date back across midnight)
+   */
+  function resolveFeedTimeAndSlot(rawSlot, tsInfo, explicitDateInfo) {
+    const trimmed = (rawSlot || '').trim();
+
+    if (trimmed) {
+      const clock = parseClockTime(trimmed);
+      if (clock) {
+        const dateInfo = explicitDateInfo || tsInfo;
+        const slot = slotFromMinutes(clock.totalMinutes);
+        const startTime = dateInfo
+          ? new Date(dateInfo.year, dateInfo.month - 1, dateInfo.day, clock.hour, clock.minute, 0)
+          : null;
+        return {
+          dateInfo,
+          slot,
+          slotOrder: getSlotOrder(slot),
+          timeSource: 'clock',
+          startTime,
+          hasStartTime: Boolean(startTime),
+          sortMinutes: clock.totalMinutes,
+        };
+      }
+
+      const slot = normalizeSlot(trimmed);
+      const slotOrder = getSlotOrder(slot);
+      return {
+        dateInfo: explicitDateInfo || tsInfo,
+        slot,
+        slotOrder,
+        timeSource: 'slot',
+        startTime: tsInfo ? tsInfo.dateObj : explicitDateInfo ? explicitDateInfo.dateObj : null,
+        hasStartTime: tsInfo ? tsInfo.hasTime : false,
+        sortMinutes: slotOrder < SLOT_CENTER_MINUTES.length ? SLOT_CENTER_MINUTES[slotOrder] : 9999,
+      };
+    }
+
+    // Blank Time Started: assume feed started 45 minutes before submission Timestamp
+    if (tsInfo && tsInfo.hasTime) {
+      const inferredObj = new Date(tsInfo.dateObj.getTime() - INFERRED_START_OFFSET_MIN * 60 * 1000);
+      const inferredDateInfo = buildDateInfo(
+        inferredObj.getFullYear(),
+        inferredObj.getMonth() + 1,
+        inferredObj.getDate(),
+        inferredObj.getHours(),
+        inferredObj.getMinutes(),
+        inferredObj.getSeconds(),
+        true
+      );
+      const minutesOfDay = inferredObj.getHours() * 60 + inferredObj.getMinutes();
+      const slot = slotFromMinutes(minutesOfDay);
+      return {
+        dateInfo: explicitDateInfo || inferredDateInfo,
+        slot,
+        slotOrder: getSlotOrder(slot),
+        timeSource: 'inferred',
+        startTime: inferredObj,
+        hasStartTime: true,
+        sortMinutes: minutesOfDay,
+      };
+    }
+
+    return {
+      dateInfo: explicitDateInfo || tsInfo,
+      slot: 'Other',
+      slotOrder: 99,
+      timeSource: 'none',
+      startTime: null,
+      hasStartTime: false,
+      sortMinutes: 9999,
+    };
   }
 
   // Normalize Milk Fortification values strictly from sheet text (no hardcoded baseline defaults).
@@ -539,14 +675,15 @@
       const tsRaw = idx.timestamp >= 0 ? r[idx.timestamp] : '';
       const tsInfo = parseDateParts(tsRaw);
       const explicitDateInfo = idx.feedDate >= 0 ? parseDateParts(r[idx.feedDate]) : null;
-      const dateInfo = explicitDateInfo || tsInfo;
+      const rawSlot = idx.timeStarted >= 0 ? (r[idx.timeStarted] || '').trim() : '';
+
+      const resolved = resolveFeedTimeAndSlot(rawSlot, tsInfo, explicitDateInfo);
+      const dateInfo = resolved.dateInfo;
       if (!dateInfo) continue;
 
       const rawBottleAmount = parseNum(r[idx.bottle]);
       const rawNotFinished = parseNum(r[idx.notFinished]);
       const rawEmesis = idx.emesis >= 0 ? parseNum(r[idx.emesis]) : null;
-      const rawSlot = idx.timeStarted >= 0 ? (r[idx.timeStarted] || '').trim() : '';
-      const slot = normalizeSlot(rawSlot);
 
       rawFeeds.push({
         rowIndex: i,
@@ -556,8 +693,12 @@
         dateKey: dateInfo.key,
         serial: dateInfo.serial,
         rawSlot,
-        slot,
-        slotOrder: getSlotOrder(slot),
+        slot: resolved.slot,
+        slotOrder: resolved.slotOrder,
+        timeSource: resolved.timeSource,
+        startTime: resolved.startTime,
+        hasStartTime: resolved.hasStartTime,
+        sortMinutes: resolved.sortMinutes,
         rawBottleAmount,
         rawNotFinished,
         rawEmesis,
@@ -570,12 +711,13 @@
       });
     }
 
-    // Sort in chronological feed order (date -> feed window -> timestamp) so backfills
-    // inherit prior state accurately and never overwrite later days.
+    // Sort in chronological feed order (date -> feed window -> time of day -> timestamp)
+    // so backfills and cue-based entries inherit prior state accurately and never overwrite later days.
     rawFeeds.sort(
       (a, b) =>
         a.serial - b.serial ||
         a.slotOrder - b.slotOrder ||
+        a.sortMinutes - b.sortMinutes ||
         a.timestamp - b.timestamp ||
         a.rowIndex - b.rowIndex
     );
@@ -658,6 +800,10 @@
         pctHeldDown,
         rawSlot: f.rawSlot,
         slot: f.slot,
+        timeSource: f.timeSource,
+        startTime: f.startTime,
+        hasStartTime: f.hasStartTime,
+        sortMinutes: f.sortMinutes,
         additions: f.additions,
         bottleType,
         nipple,
@@ -3577,13 +3723,24 @@
       const oa = getSlotOrder(a.slot);
       const ob = getSlotOrder(b.slot);
       if (oa !== ob) return oa - ob;
+      const ma = typeof a.sortMinutes === 'number' ? a.sortMinutes : 9999;
+      const mb = typeof b.sortMinutes === 'number' ? b.sortMinutes : 9999;
+      if (ma !== mb) return ma - mb;
       return a.timestamp - b.timestamp;
     });
 
     const itemsHtml = sorted
       .map((f) => {
         const { chips, notes } = parseAdditionsAndNote(f);
-        const timeStr = f.hasTimestampTime ? formatTime(f.timestamp) : '';
+        let slotLabel = f.slot;
+        let timeStr = f.hasTimestampTime ? formatTime(f.timestamp) : '';
+        if (f.timeSource === 'inferred' && f.hasStartTime && f.startTime) {
+          slotLabel = `~${formatTime(f.startTime)}`;
+          timeStr = `${f.slot}${f.hasTimestampTime ? ` • logged ${formatTime(f.timestamp)}` : ''}`;
+        } else if (f.timeSource === 'clock' && f.hasStartTime && f.startTime) {
+          slotLabel = formatTime(f.startTime);
+          timeStr = f.slot;
+        }
         const discHtml =
           f.amountDiscarded > 0
             ? `<span class="feed-disc-tag">${Math.round(f.amountDiscarded)} mL disc.</span>`
@@ -3607,7 +3764,7 @@
           <div class="feed-item">
             <div class="feed-top">
               <div class="feed-slot-group">
-                <span class="feed-slot">${escapeHtml(f.slot)}</span>
+                <span class="feed-slot">${escapeHtml(slotLabel)}</span>
                 ${timeStr ? `<span class="feed-time">${escapeHtml(timeStr)}</span>` : ''}
               </div>
               <div class="feed-stats">
@@ -3681,25 +3838,13 @@
     document.getElementById('sort-label').textContent = state.tableDesc ? 'Newest first' : 'Oldest first';
   }
 
-  // --- Missed Data Warnings ---
+  // --- Missed Data Warnings (feed-count based for cue-based feeding + ≤5 min double-submits) ---
   function computeMissingDataWarnings(daily) {
     if (!daily.length) return [];
 
-    // Determine expected daily slots: any canonical slot appearing on >= 50% of logged days
-    // (defaults to slots 1-7 when history is very short)
-    let expectedSlots;
-    if (daily.length < 3) {
-      expectedSlots = CANONICAL_SLOTS.slice(0, 7);
-    } else {
-      const counts = new Map();
-      for (const d of daily) {
-        for (const s of d.bySlot.keys()) {
-          counts.set(s, (counts.get(s) || 0) + 1);
-        }
-      }
-      expectedSlots = CANONICAL_SLOTS.filter((s) => (counts.get(s) || 0) >= daily.length * 0.5);
-      if (!expectedSlots.length) expectedSlots = CANONICAL_SLOTS.slice(0, 7);
-    }
+    // Reference full-day volume from 8+ feed days so historical 7x108 mL full-volume days aren't false-flagged
+    const eightPlusDays = daily.filter((d) => d.feedCount >= TARGET_FEEDS_PER_DAY);
+    const refFullDayMl = eightPlusDays.length ? eightPlusDays[eightPlusDays.length - 1].totalFed : 0;
 
     const now = new Date();
     const todaySerial = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
@@ -3725,50 +3870,51 @@
       }
 
       const isCompletedDay = serial < latestSerial || serial < todaySerial;
-      if (isCompletedDay) {
-        const missing = expectedSlots.filter((s) => !d.bySlot.has(s));
-        if (missing.length) {
+      if (isCompletedDay && d.feedCount < TARGET_FEEDS_PER_DAY) {
+        const isLegacyFull7 =
+          d.feedCount === 7 &&
+          d.feeds.every((f) => f.timeSource === 'slot') &&
+          refFullDayMl > 0 &&
+          d.totalFed >= refFullDayMl * 0.95;
+
+        if (!isLegacyFull7) {
+          const shortBy = TARGET_FEEDS_PER_DAY - d.feedCount;
           warnings.push({
             serial,
             dateLabel: formatMonthDay(dInfo),
-            type: 'missing-slots',
-            message: `Missing ${missing.length === 1 ? 'feed window' : `${missing.length} feed windows`}:`,
-            chips: missing,
+            type: 'low-feed-count',
+            message: `Only ${d.feedCount} of ${TARGET_FEEDS_PER_DAY} target feeds logged:`,
+            chips: [`${shortBy} short`, `${Math.round(d.totalFed)} mL offered`],
           });
-        }
-      } else {
-        // Latest / in-progress day: only warn about skipped earlier slots before the latest logged slot
-        let maxLoggedIdx = -1;
-        for (const s of d.bySlot.keys()) {
-          const idx = expectedSlots.indexOf(s);
-          if (idx > maxLoggedIdx) maxLoggedIdx = idx;
-        }
-        if (maxLoggedIdx > 0) {
-          const skipped = expectedSlots.slice(0, maxLoggedIdx).filter((s) => !d.bySlot.has(s));
-          if (skipped.length) {
-            warnings.push({
-              serial,
-              dateLabel: formatMonthDay(dInfo),
-              type: 'skipped-slots',
-              message: `Skipped earlier ${skipped.length === 1 ? 'window' : 'windows'}:`,
-              chips: skipped,
-            });
-          }
         }
       }
 
-      // Check for accidental duplicate slot entries on the same day
-      const dupes = [];
-      for (const [slot, list] of d.bySlot.entries()) {
-        if (list.length > 1) dupes.push(`${slot} (×${list.length})`);
+      // Flag accidental double-submits (two submissions <= 5 min apart that aren't distinct explicit backfilled slots)
+      const timed = d.feeds
+        .filter((f) => f.hasTimestampTime)
+        .sort((a, b) => a.timestamp - b.timestamp);
+      const dupPairs = [];
+      for (let i = 1; i < timed.length; i++) {
+        const prev = timed[i - 1];
+        const curr = timed[i];
+        const diffMs = curr.timestamp - prev.timestamp;
+        if (diffMs <= DOUBLE_SUBMIT_WINDOW_MS) {
+          const bothDistinctExplicit =
+            prev.timeSource !== 'inferred' &&
+            curr.timeSource !== 'inferred' &&
+            prev.slot !== curr.slot;
+          if (!bothDistinctExplicit) {
+            dupPairs.push(`${formatTime(prev.timestamp)} & ${formatTime(curr.timestamp)}`);
+          }
+        }
       }
-      if (dupes.length) {
+      if (dupPairs.length) {
         warnings.push({
           serial,
           dateLabel: formatMonthDay(dInfo),
-          type: 'duplicate-slots',
-          message: 'Duplicate entries logged:',
-          chips: dupes,
+          type: 'possible-duplicate',
+          message: 'Possible double-submit (≤5 min apart):',
+          chips: dupPairs,
         });
       }
     }
@@ -3789,7 +3935,7 @@
       section.classList.remove('has-warnings');
       section.classList.add('all-clear');
       icon.textContent = '✓';
-      sub.textContent = `All expected feed windows are logged across ${state.daily.length} days.`;
+      sub.textContent = `All ${state.daily.length} days look complete (target ${TARGET_FEEDS_PER_DAY} feeds/day, no double-submits).`;
       list.innerHTML = '';
       return;
     }
@@ -3797,7 +3943,7 @@
     section.classList.remove('all-clear');
     section.classList.add('has-warnings');
     icon.textContent = '!';
-    sub.textContent = `${warnings.length} missed or irregular ${warnings.length === 1 ? 'entry' : 'entries'} detected`;
+    sub.textContent = `${warnings.length} completeness ${warnings.length === 1 ? 'note' : 'notes'} detected`;
 
     list.innerHTML = warnings
       .map((w) => {

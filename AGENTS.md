@@ -36,7 +36,7 @@ Context and invariants for coding agents working on this dashboard.
   - **NEVER hardcode baseline sheet assumptions** (e.g., do NOT default blank fortification to `24 kcal` or blank leftovers to `"Tubed"` display labels). Carry-forward starts empty (`''`); the user maintains baselines directly in the spreadsheet.
 - **Parsing Gotchas:**
   - Historical rows stored free-text notes in `Additions` before the `Note` column existed; `parseAdditionsAndNote()` splits short comma lists into tag chips and renders longer prose as notes.
-  - Slot names shifted slightly over time (e.g., `1 (12 AM)` vs `1 (2 AM)`, `2 (4 AM)` vs `2 (5 AM)`); `normalizeSlot()` maps by leading digit `1`–`8` into `CANONICAL_SLOTS`.
+  - Slot names shifted slightly over time (e.g., `1 (12 AM)` vs `1 (2 AM)`, `2 (4 AM)` vs `2 (5 AM)`), and cue-based feeding leaves `Time Started` blank (or uses an explicit clock time like `2:15 PM`). `resolveFeedTimeAndSlot()` handles all three: explicit legacy numbered slots (`1..8`), explicit clock times, and blank `Time Started` → infers **`Timestamp − 45 min`** (also rolling `Date to count feed for` back to the prior day if blank and `Timestamp` is `12:00–12:44 AM`), mapping every feed monotonically into the nearest 3-hour `CANONICAL_SLOTS` window (`00:00–03:29` → `1 (12/2 AM)` through `21:30–23:59` → `8 (11 PM)`).
   - Always use UTC day serials (`Math.floor(Date.UTC(y, m - 1, d) / 86400000)`) to avoid DST/timezone drift.
 
 ---
@@ -67,7 +67,7 @@ Context and invariants for coding agents working on this dashboard.
   - Weighted linear regression on `(serial, avgPct)`. Latest day weight = `Math.min(1, latest.totalFed / avgPriorFed)`; all prior days have weight `1`.
   - `projectedSerial = (1 - intercept) / slope`; date = `serialToDateInfo(Math.floor(projectedSerial))`; `daysRemaining = Math.max(0, Math.floor(projectedSerial) - latestSerial)`.
 - **Missed Data Warnings (`computeMissingDataWarnings`):**
-  - Expected slots = canonical slots present on `>= 50%` of logged days (default slots 1–7 if `< 3` days). Completed days warn on any missing expected slot; today only warns on skipped slots *before* the latest logged slot. Also flags duplicate slot entries.
+  - Feed-count based for cue-based feeding (target **`8 feeds/day`**): flags completely missing days, completed days with `< 8` feeds (exempting legacy full-volume 7-feed scheduled days where `totalFed >= 95%` of reference full day), and possible accidental double-submits (two submissions `<= 5 min` apart that aren't distinct explicit backfilled slots).
 
 ---
 

@@ -134,7 +134,7 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
 
   // Expose internals cleanly inside the VM only
   const hook =
-    'globalThis.__app = { state, parseCSV, normalizeSlot, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeFortificationGroups, computeIntakeGuideline, gramsToLbsOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderKPIs, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
+    'globalThis.__app = { state, parseCSV, normalizeSlot, parseClockTime, slotFromMinutes, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeFortificationGroups, computeIntakeGuideline, gramsToLbsOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderKPIs, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
   const instrumented = APP_JS.replace(
     "document.addEventListener('DOMContentLoaded'",
     `${hook} document.addEventListener('DOMContentLoaded'`
@@ -215,6 +215,67 @@ describe('Parsing & normalization', () => {
     assert.equal(app.normalizeSlot('2 (4 AM)'), '2 (4/5 AM)');
     assert.equal(app.normalizeSlot('2 (5 AM)'), '2 (4/5 AM)');
     assert.equal(app.normalizeSlot('7 (8 PM)'), '7 (8 PM)');
+    assert.equal(app.normalizeSlot('2:15 PM'), '5 (2 PM)');
+    assert.equal(app.normalizeSlot('17:10'), '6 (5 PM)');
+  });
+
+  it('infers Timestamp - 45 min into nearest 3-hour window when Time Started is blank (including midnight rollover)', () => {
+    const { app, getEl } = createAppSandbox();
+    const csv = makeCSV([
+      // Legacy explicit slot: stays unchanged
+      ['12/12/2026 8:30:00', 95, 5, '3 (8 AM)', '12/12/2026', 0, '', 'Wide', 'T', '', 'Discarded', 'None'],
+      // Blank Time Started at 2:15 PM -> inferred 1:30 PM -> 5 (2 PM)
+      ['12/12/2026 14:15:00', 95, 0, '', '', 0, '', '', '', '', '', ''],
+      // Blank Time Started + blank Date submitted at 12:15 AM Dec 13 -> inferred 11:30 PM Dec 12 -> Dec 12, 8 (11 PM)
+      ['12/13/2026 0:15:00', 95, 10, '', '', 0, '', '', '', '', '', ''],
+      // Blank Time Started submitted at 12:55 AM Dec 13 -> inferred 12:10 AM Dec 13 -> Dec 13, 1 (12/2 AM)
+      ['12/13/2026 0:55:00', 95, 8, '', '', 0, '', '', '', '', '', ''],
+      // Explicit clock time override (backfill)
+      ['12/13/2026 17:00:00', 95, 0, '11:20 AM', '12/13/2026', 0, '', '', '', '', '', ''],
+    ]);
+
+    const { feeds, daily } = app.processCSV(csv);
+    assert.equal(feeds.length, 5);
+
+    // 1. Legacy slot on Dec 12
+    assert.equal(feeds[0].dateKey, '2026-12-12');
+    assert.equal(feeds[0].slot, '3 (8 AM)');
+    assert.equal(feeds[0].timeSource, 'slot');
+
+    // 2. Cue-based 2:15 PM submit -> 1:30 PM inferred -> 5 (2 PM)
+    assert.equal(feeds[1].dateKey, '2026-12-12');
+    assert.equal(feeds[1].slot, '5 (2 PM)');
+    assert.equal(feeds[1].timeSource, 'inferred');
+    assert.equal(feeds[1].startTime.getHours(), 13);
+    assert.equal(feeds[1].startTime.getMinutes(), 30);
+
+    // 3. Midnight rollover: 12:15 AM Dec 13 - 45 min -> 11:30 PM Dec 12 (8 (11 PM))
+    assert.equal(feeds[2].dateKey, '2026-12-12');
+    assert.equal(feeds[2].slot, '8 (11 PM)');
+    assert.equal(feeds[2].timeSource, 'inferred');
+    assert.equal(feeds[2].startTime.getHours(), 23);
+    assert.equal(feeds[2].startTime.getMinutes(), 30);
+
+    // 4. Post-midnight: 12:55 AM Dec 13 - 45 min -> 12:10 AM Dec 13 (1 (12/2 AM))
+    assert.equal(feeds[3].dateKey, '2026-12-13');
+    assert.equal(feeds[3].slot, '1 (12/2 AM)');
+    assert.equal(feeds[3].timeSource, 'inferred');
+    assert.equal(feeds[3].startTime.getHours(), 0);
+    assert.equal(feeds[3].startTime.getMinutes(), 10);
+
+    // 5. Explicit clock time "11:20 AM" -> 4 (11 AM)
+    assert.equal(feeds[4].dateKey, '2026-12-13');
+    assert.equal(feeds[4].slot, '4 (11 AM)');
+    assert.equal(feeds[4].timeSource, 'clock');
+
+    // Expanded table renders inferred start time with ~ prefix
+    app.state.feeds = feeds;
+    app.state.daily = daily;
+    app.state.expandedDays.add('2026-12-12');
+    app.renderTable();
+    const tableHtml = getEl('summary-tbody').innerHTML;
+    assert.ok(tableHtml.includes('~1:30'), `Expected inferred ~1:30 time in expanded table, got: ${tableHtml}`);
+    assert.ok(tableHtml.includes('~11:30'), `Expected inferred ~11:30 time in expanded table`);
   });
 
   it('parses Milk Fortification strictly without hardcoded baseline defaults', () => {
@@ -379,7 +440,7 @@ describe('Clinical & metric formulas', () => {
     assert.equal(roll3.avgEmesisMl, 10);
   });
 
-  it('flags missing expected slots on completed days, skipped earlier slots today, and duplicates', () => {
+  it('flags completed days with < 8 feeds and accidental ≤5 min double-submits without false-flagging today or full legacy 7-feed days', () => {
     const { app } = createAppSandbox();
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const makeDay = (offsetDays) => {
@@ -390,29 +451,49 @@ describe('Clinical & metric formulas', () => {
         label: `${MONTHS[dt.getMonth()]} ${dt.getDate()}`,
       };
     };
-    const d1 = makeDay(-2);
-    const d2 = makeDay(-1);
-    const d3 = makeDay(0);
+    const dLegacy7 = makeDay(-3);
+    const dFull8 = makeDay(-2);
+    const dShort = makeDay(-1);
+    const dToday = makeDay(0);
 
-    const csv = makeCSV([
-      // Day 1 (2 days ago): slots 1, 2, 3
-      [`${d1.str} 0:15:00`, 100, 20, '1 (12 AM)', d1.str, 0, '', '', '', '', '', ''],
-      [`${d1.str} 4:15:00`, 100, 20, '2 (4 AM)', d1.str, 0, '', '', '', '', '', ''],
-      [`${d1.str} 8:15:00`, 100, 20, '3 (8 AM)', d1.str, 0, '', '', '', '', '', ''],
-      // Day 2 (yesterday): missing slot 2, duplicate slot 3
-      [`${d2.str} 0:15:00`, 100, 20, '1 (12 AM)', d2.str, 0, '', '', '', '', '', ''],
-      [`${d2.str} 8:15:00`, 100, 20, '3 (8 AM)', d2.str, 0, '', '', '', '', '', ''],
-      [`${d2.str} 8:45:00`, 100, 20, '3 (8 AM)', d2.str, 0, '', '', '', '', '', ''],
-      // Day 3 (today): skipped slot 1 before slot 2; slot 3 is future so should NOT warn
-      [`${d3.str} 4:15:00`, 100, 20, '2 (4 AM)', d3.str, 0, '', '', '', '', '', ''],
-    ]);
+    const rows = [];
+    // 3 days ago: legacy 7x108 = 756 mL scheduled day (full volume vs 8x95 = 760 mL -> should NOT warn)
+    const slots7 = ['1 (12 AM)', '2 (4 AM)', '3 (8 AM)', '4 (11 AM)', '5 (2 PM)', '6 (5 PM)', '7 (8 PM)'];
+    slots7.forEach((slot, i) => {
+      rows.push([`${dLegacy7.str} ${i * 3 + 1}:15:00`, 108, 10, slot, dLegacy7.str, 0, '', '', '', '', '', '']);
+    });
+    // 2 days ago: full 8x95 = 760 mL cue-based day (all blank Time Started -> should NOT warn)
+    for (let i = 0; i < 8; i++) {
+      rows.push([`${dFull8.str} ${i * 3 + 1}:15:00`, 95, 5, '', dFull8.str, 0, '', '', '', '', '', '']);
+    }
+    // Yesterday: only 6 cue-based feeds + 1 accidental double-submit 2 min apart -> flags low-feed-count AND possible-duplicate
+    rows.push([`${dShort.str} 2:15:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']);
+    rows.push([`${dShort.str} 5:15:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']);
+    rows.push([`${dShort.str} 8:15:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']);
+    rows.push([`${dShort.str} 8:17:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']); // <= 5 min double-submit
+    rows.push([`${dShort.str} 14:15:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']);
+    rows.push([`${dShort.str} 20:15:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']);
+    // Today (in progress): 2 cue-based feeds so far -> should NOT warn on low feed count
+    rows.push([`${dToday.str} 5:30:00`, 95, 0, '', dToday.str, 0, '', '', '', '', '', '']);
+    rows.push([`${dToday.str} 9:00:00`, 95, 0, '', dToday.str, 0, '', '', '', '', '', '']);
 
-    const { daily } = app.processCSV(csv);
+    const { daily } = app.processCSV(makeCSV(rows));
     const warnings = app.computeMissingDataWarnings(daily);
-    assert.ok(warnings.some((w) => w.type === 'missing-slots' && w.dateLabel === d2.label && w.chips.includes('2 (4/5 AM)')));
-    assert.ok(warnings.some((w) => w.type === 'duplicate-slots' && w.dateLabel === d2.label));
-    assert.ok(warnings.some((w) => w.type === 'skipped-slots' && w.dateLabel === d3.label && w.chips.includes('1 (12/2 AM)')));
-    assert.ok(!warnings.some((w) => w.dateLabel === d3.label && w.chips.includes('3 (8 AM)')));
+
+    assert.ok(!warnings.some((w) => w.dateLabel === dLegacy7.label), 'Full legacy 7x108 day should not warn');
+    assert.ok(!warnings.some((w) => w.dateLabel === dFull8.label), 'Complete 8-feed cue day should not warn');
+    assert.ok(
+      warnings.some((w) => w.type === 'low-feed-count' && w.dateLabel === dShort.label && w.chips.includes('2 short')),
+      'Expected low-feed-count warning for completed day with 6/8 feeds'
+    );
+    assert.ok(
+      warnings.some((w) => w.type === 'possible-duplicate' && w.dateLabel === dShort.label),
+      'Expected possible-duplicate warning for entries 2 min apart'
+    );
+    assert.ok(
+      !warnings.some((w) => w.type === 'low-feed-count' && w.dateLabel === dToday.label),
+      'In-progress today should not warn on feed count'
+    );
   });
 });
 
