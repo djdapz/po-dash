@@ -5,10 +5,10 @@ Context and invariants for coding agents working on this dashboard.
 ## 1. Project Overview & Architecture
 
 - **Purpose & Audience:** Mobile-first clinical feeding dashboard tracking infant oral feeding (`%PO`), digested volume, emesis/spit-ups, and milk fortification for parents (often tired, viewing on phones) and Siena's medical care team.
-- **Stack:** Zero-build, zero-bundler static site — `index.html`, `styles.css`, `app.js` + Chart.js 4.4.7 via CDN (`chart.umd.min.js`) + Google Fonts (`Inter`).
-- **Deployment:** GitHub Pages from `main` branch (`https://github.com/djdapz/po-dash` → `https://djdapz.github.io/po-dash/`).
-- **Local Preview:** Open `index.html` directly via `file://` (works via JSONP fallback) or run `python3 -m http.server 8080`.
-- **Tests & Verification:** Run `npm test` (zero-dependency Node `node:test` suite in `tests/dashboard.test.js` + `node --check app.js`) after edits, and `npm run test:live` to also run the live Google Sheet smoke test. Avoid ad-hoc one-off `node -e` scripts; add regressions to `tests/dashboard.test.js`.
+- **Stack:** Zero-build, zero-bundler static site — `index.html`, `log.html`, `styles.css`, `app.js`, `log.js` + Chart.js 4.4.7 via CDN (`chart.umd.min.js`) + Google Fonts (`Inter`).
+- **Deployment:** GitHub Pages from `main` branch (`https://github.com/djdapz/po-dash` → `https://djdapz.github.io/po-dash/` and bookmarkable `https://djdapz.github.io/po-dash/log.html`).
+- **Local Preview:** Open `index.html` or `log.html` directly via `file://` (works via JSONP fallback) or run `python3 -m http.server 8080`.
+- **Tests & Verification:** Run `npm test` (zero-dependency Node `node:test` suite in `tests/dashboard.test.js` + `node --check app.js` + `node --check log.js`) after edits, and `npm run test:live` to also run the live Google Sheet smoke test. Avoid ad-hoc one-off `node -e` scripts; add regressions to `tests/dashboard.test.js`.
 
 ### Code Map (`app.js`)
 - **Config, State & Theme (lines 1–94):** Sheet IDs, `CANONICAL_SLOTS`, `state`, `getPalette()` (light/dark tokens).
@@ -38,6 +38,10 @@ Context and invariants for coding agents working on this dashboard.
   - Historical rows stored free-text notes in `Additions` before the `Note` column existed; `parseAdditionsAndNote()` splits short comma lists into tag chips and renders longer prose as notes.
   - Slot names shifted slightly over time (e.g., `1 (12 AM)` vs `1 (2 AM)`, `2 (4 AM)` vs `2 (5 AM)`), and cue-based feeding leaves `Time Started` blank (or uses an explicit clock time like `2:15 PM`). `resolveFeedTimeAndSlot()` handles all three: explicit legacy numbered slots (`1..8`), explicit clock times, and blank `Time Started` → infers **`Timestamp − 45 min`** (also rolling `Date to count feed for` back to the prior day if blank and `Timestamp` is `12:00–12:44 AM`), mapping every feed monotonically into the nearest 3-hour `CANONICAL_SLOTS` window (`00:00–03:29` → `1 (12/2 AM)` through `21:30–23:59` → `8 (11 PM)`).
   - Always use UTC day serials (`Math.floor(Date.UTC(y, m - 1, d) / 86400000)`) to avoid DST/timezone drift.
+- **Google Form Write Path (`log.html` / `log.js`):**
+  - Posts directly via `fetch(..., { method: 'POST', mode: 'no-cors' })` to `https://docs.google.com/forms/d/e/1FAIpQLSd7hI4-FfxtLaFMZrb_bhxlwq01pvSZ1WyAer2pO9F1rXIaBQ/formResponse` (Responder view set to *Anyone with the link*, no sign-in).
+  - Entry IDs: `entry.1618481668` (`Amount Not Finished`, **required** — always send `'0'` when finished), `entry.119176846` (`Time Started`, Short answer — omitted on default `~45m ago` auto mode), `entry.1586879875_{year,month,day}` (`Date to count feed for`, Date field — omitted for today, auto-populated on midnight rollover or custom date), `entry.514873401` (`Emesis (mL)`), `entry.2027744043` (`Additions`, checkboxes: `Reflux Meds`, `Veg Oil`, `Multivitamin`), `entry.399260580` (`Note`), and carry-forward settings `entry.321561029` (`Amount in Bottle `), `entry.282581093` (`Leftovers`: `Tubed` | `Discarded`), `entry.2072098879` (`Milk Fortification`: `None` | `22cal` | `24cal`), `entry.1658844666` (`Bottle`: `Wide` | `Narrow`), `entry.129447274` (`Nipple`: `T` | `P`).
+  - Carry-forward settings are auto-loaded from the live sheet (cached in `localStorage('po-log-defaults')` for instant load) and **omitted from POST unless changed** from the live sheet baseline. Submission is verified by re-fetching the live sheet ~1.4s later to confirm row count increased.
 
 ---
 
@@ -94,10 +98,10 @@ Context and invariants for coding agents working on this dashboard.
 
 ## 5. Recent Changes, Open Items & Gotchas
 
-- **Recently Shipped:** Renamed `Amount Not Finished` support, chronological carry-forward for change columns, 4th KPI card (`Latest Day Digested`), 2nd highlighted `Daily Volume Digested & % of Target` chart (stacked up to full daily offered target with `Digested (PO)` + `Digested (Tubed)` + olive-green `Emesis` + light-grey `Discarded`), single-axis clumped stacked `Fortification Impact` chart (`kcal` | `mL` toggle + direct bar labels + calorie summary strip), simplified `Bottle & Nipple Comparison` card (removed `Bottle mL` toggle), 8-column Daily Summary table (`Target | Tubed | Disc. | % PO | Emesis | Digested | % Target`), and zero-dependency `node:test` suite (`package.json`, `tests/dashboard.test.js`, `.claude/settings.json`).
+- **Recently Shipped:** Standalone bookmarkable **Log Feed** page (`log.html` / `log.js` + `+ Log Feed` header button in `index.html`) with live-sheet carry-forward defaults (`localStorage('po-log-defaults')`), persistent `▶ Start Feed` timer (`localStorage('po-active-feed-start')`), 1-tap start-time offset chips with automatic midnight date rollover, live PO/digested preview, direct Google Form `formResponse` POST, and post-submit sheet verification; cue-based feeding support (`resolveFeedTimeAndSlot`, blank `Time Started` → `Timestamp − 45 min`, feed-count based warnings); Hero `Today's Nutrition Goal & Pace` KPI card; per-day average `%PO` lines; grams weight input with `lb`/`oz` conversion; and zero-dependency `node:test` suite (`package.json`, `tests/dashboard.test.js`, `.claude/settings.json`).
 - **Open / Pending Feedback:**
   - Confirm whether user wants `Amount Not Finished` to remain an Event (blank = `0`) as implemented, vs. `Amount in Bottle` carrying forward when blank.
-- **Subtle Invariants:** Every `getElementById()` in `app.js` must match `index.html` (verified by `npm test` with a strict DOM returning `null` for missing IDs); **bump the matching `?v=...` query string on both `styles.css` and `app.js` in `index.html`** whenever changing DOM IDs, JS, or CSS so GitHub Pages' 10-minute browser cache never serves fresh HTML with stale cached `app.js`; `renderAll()` must re-render all 7 charts cleanly on theme toggle and range (`7D`/`14D`/`All`) switch without leaking Chart.js instances (`destroyChart`).
+- **Subtle Invariants:** Every `getElementById()` in `app.js` must match `index.html`, and every `getElementById()` in `log.js` must match `log.html` (both verified by `npm test` with strict DOMs returning `null` for missing IDs); **bump the matching `?v=...` query string on `styles.css`, `app.js`, and `log.js` across both `index.html` and `log.html`** whenever changing DOM IDs, JS, or CSS so GitHub Pages' 10-minute browser cache never serves mismatched assets; `renderAll()` must re-render all 7 charts cleanly on theme toggle and range (`7D`/`14D`/`All`) switch without leaking Chart.js instances (`destroyChart`).
 
 ---
 

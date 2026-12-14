@@ -994,6 +994,235 @@ describe('Charts, table & theme rendering invariants', () => {
   });
 });
 
+function createLogSandbox() {
+  const LOG_HTML = fs.readFileSync(path.join(ROOT, 'log.html'), 'utf8');
+  const LOG_JS = fs.readFileSync(path.join(ROOT, 'log.js'), 'utf8');
+  const LOG_HTML_IDS = new Set([...LOG_HTML.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+  const elements = new Map();
+  const storage = new Map();
+
+  function makeEl(id) {
+    if (!LOG_HTML_IDS.has(id)) return null;
+    if (!elements.has(id)) {
+      const classes = new Set();
+      elements.set(id, {
+        id,
+        textContent: '',
+        innerHTML: '',
+        className: '',
+        value: '',
+        disabled: false,
+        dataset: {},
+        classList: {
+          add: (...cls) => cls.forEach((c) => classes.add(c)),
+          remove: (...cls) => cls.forEach((c) => classes.delete(c)),
+          toggle: (c, force) => {
+            if (force === undefined) {
+              if (classes.has(c)) classes.delete(c);
+              else classes.add(c);
+            } else if (force) classes.add(c);
+            else classes.delete(c);
+          },
+          contains: (c) => classes.has(c),
+        },
+        addEventListener() {},
+        setAttribute() {},
+        focus() {},
+      });
+    }
+    return elements.get(id);
+  }
+
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Array,
+    Map,
+    Set,
+    Object,
+    RegExp,
+    Error,
+    Promise,
+    URLSearchParams,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 0,
+    clearInterval: () => {},
+    encodeURIComponent,
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
+    },
+    window: {
+      location: { protocol: 'https:' },
+      matchMedia: () => ({ matches: false, addEventListener() {} }),
+      scrollTo() {},
+    },
+    document: {
+      documentElement: {
+        getAttribute: () => 'light',
+        setAttribute() {},
+      },
+      activeElement: null,
+      head: { appendChild() {} },
+      createElement: () => ({}),
+      getElementById: (id) => makeEl(id),
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    __exports: null,
+  };
+
+  const instrumented = LOG_JS.replace(
+    /document\.addEventListener\('DOMContentLoaded'[\s\S]*?\}\);/,
+    `__exports = {
+      ENTRIES,
+      FORM_OPTIONS,
+      parseCSV,
+      extractLatestDefaults,
+      resolveSubmissionTime,
+      buildFormPayload,
+      mapFortificationToFormOption,
+      mapLeftoverToFormOption,
+      initControls,
+      state,
+    };`
+  );
+
+  vm.runInNewContext(instrumented, sandbox, { filename: 'log.js' });
+  return { logApp: sandbox.__exports, LOG_HTML, LOG_JS, LOG_HTML_IDS };
+}
+
+describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
+  it('ensures every getElementById() in log.js matches an id in log.html and cache-busters match', () => {
+    const { LOG_HTML, LOG_JS, LOG_HTML_IDS } = createLogSandbox();
+    const referenced = new Set([...LOG_JS.matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]));
+    const missing = [...referenced].filter((id) => !LOG_HTML_IDS.has(id));
+    assert.deepEqual(missing, [], `IDs referenced in log.js but missing in log.html: ${missing.join(', ')}`);
+
+    const indexCssV = INDEX_HTML.match(/styles\.css\?v=([^"]+)/)?.[1];
+    const indexJsV = INDEX_HTML.match(/app\.js\?v=([^"]+)/)?.[1];
+    const logCssV = LOG_HTML.match(/styles\.css\?v=([^"]+)/)?.[1];
+    const logJsV = LOG_HTML.match(/log\.js\?v=([^"]+)/)?.[1];
+    assert.ok(indexCssV && indexJsV && logCssV && logJsV, 'Expected ?v= cache-busters on HTML assets');
+    assert.equal(indexCssV, indexJsV);
+    assert.equal(logCssV, indexCssV);
+    assert.equal(logJsV, indexCssV);
+  });
+
+  it('extracts latest carried-forward settings chronologically mapped to exact Google Form options', () => {
+    const { logApp } = createLogSandbox();
+    const rows = [
+      [
+        'Timestamp',
+        'Amount in Bottle ',
+        'Amount Not Finished',
+        'Time Started',
+        'Date to count feed for',
+        'Emesis (mL)',
+        'Additions',
+        'Bottle',
+        'Nipple',
+        'Note',
+        'What was done with the leftovers?',
+        'Milk Fortification',
+      ],
+      ['12/11/2026 8:45:00', '108', '10', '3 (8 AM)', '', '0', '', 'Wide', 'P', '', 'Tubed', '24cal'],
+      ['12/12/2026 8:45:00', '95', '0', '3 (8 AM)', '', '0', '', 'Narrow', 'T', '', 'Discarded', 'None'],
+      // Out-of-order backfill for Dec 11 evening should NOT overwrite Dec 12 settings
+      ['12/12/2026 10:00:00', '', '5', '7 (8 PM)', '12/11/2026', '0', '', '', '', '', '', ''],
+      // Cue-based feed today with blank settings inherits Dec 12 settings
+      ['12/13/2026 9:15:00', '', '15', '', '', '5', '', '', '', '', '', ''],
+    ];
+
+    const res = logApp.extractLatestDefaults(rows, new Date(2026, 11, 13, 12, 0, 0));
+    assert.equal(res.rowCount, 4);
+    assert.deepEqual({ ...res.defaults }, {
+      bottleAmount: 95,
+      leftoverAction: 'Discarded',
+      fortification: 'None',
+      bottleType: 'Narrow',
+      nipple: 'T',
+    });
+    assert.equal(res.today.feeds, 1);
+    assert.equal(res.today.totalFedMl, 95);
+    assert.equal(res.today.totalPoMl, 80);
+    assert.equal(res.today.digestedMl, 75);
+  });
+
+  it('builds Google Form POST payload omitting unchanged settings and handling midnight rollover', () => {
+    const { logApp } = createLogSandbox();
+    const baseDefaults = {
+      bottleAmount: 95,
+      leftoverAction: 'Discarded',
+      fortification: 'None',
+      bottleType: 'Narrow',
+      nipple: 'T',
+    };
+
+    // Case 1: Normal feed — unchanged settings omitted, auto45 omits Time Started & Date
+    const normal = logApp.buildFormPayload(
+      {
+        notFinished: '0',
+        emesis: '',
+        note: '',
+        additions: ['Reflux Meds', 'Multivitamin'],
+        timeMode: 'auto45',
+        sheetDefaults: baseDefaults,
+        settings: { ...baseDefaults },
+      },
+      new Date(2026, 11, 13, 18, 0, 0)
+    );
+    assert.equal(normal.error, null);
+    assert.equal(normal.params.get(logApp.ENTRIES.notFinished), '0');
+    assert.equal(normal.params.get(logApp.ENTRIES.timeStarted), null);
+    assert.equal(normal.params.get(`${logApp.ENTRIES.feedDateBase}_year`), null);
+    assert.equal(normal.params.get(logApp.ENTRIES.emesis), null);
+    assert.equal(normal.params.get(logApp.ENTRIES.bottleAmount), null);
+    assert.equal(normal.params.get(logApp.ENTRIES.leftoverAction), null);
+    assert.equal(normal.params.get(logApp.ENTRIES.fortification), null);
+    assert.equal(normal.params.get(logApp.ENTRIES.bottleType), null);
+    assert.equal(normal.params.get(logApp.ENTRIES.nipple), null);
+    assert.deepEqual(normal.params.getAll(logApp.ENTRIES.additions), ['Reflux Meds', 'Multivitamin']);
+
+    // Case 2: Changed fortification + bottle size, plus 1h ago crossing midnight (12:20 AM Dec 14 -> 11:20 PM Dec 13)
+    const midnight = logApp.buildFormPayload(
+      {
+        notFinished: '12',
+        emesis: '5',
+        note: 'Sleepy feed',
+        additions: [],
+        timeMode: '60',
+        sheetDefaults: baseDefaults,
+        settings: { ...baseDefaults, bottleAmount: 100, fortification: '22cal' },
+      },
+      new Date(2026, 11, 14, 0, 20, 0)
+    );
+    assert.equal(midnight.error, null);
+    assert.equal(midnight.params.get(logApp.ENTRIES.notFinished), '12');
+    assert.equal(midnight.params.get(logApp.ENTRIES.emesis), '5');
+    assert.equal(midnight.params.get(logApp.ENTRIES.note), 'Sleepy feed');
+    assert.equal(midnight.params.get(logApp.ENTRIES.timeStarted), '11:20 PM');
+    assert.equal(midnight.params.get(`${logApp.ENTRIES.feedDateBase}_year`), '2026');
+    assert.equal(midnight.params.get(`${logApp.ENTRIES.feedDateBase}_month`), '12');
+    assert.equal(midnight.params.get(`${logApp.ENTRIES.feedDateBase}_day`), '13');
+    assert.equal(midnight.params.get(logApp.ENTRIES.bottleAmount), '100');
+    assert.equal(midnight.params.get(logApp.ENTRIES.fortification), '22cal');
+    assert.equal(midnight.params.get(logApp.ENTRIES.bottleType), null);
+    assert.equal(midnight.params.get(logApp.ENTRIES.nipple), null);
+
+    // Case 3: Validation rejects missing Amount Not Finished or leftover > bottle
+    const missingNf = logApp.buildFormPayload({ notFinished: '', sheetDefaults: baseDefaults, settings: baseDefaults });
+    assert.ok(missingNf.error);
+    const overBottle = logApp.buildFormPayload({ notFinished: '120', sheetDefaults: baseDefaults, settings: baseDefaults });
+    assert.ok(overBottle.error);
+  });
+});
+
 if (process.env.LIVE_SHEET === '1') {
   describe('Live Google Sheet smoke test', () => {
     it('fetches, parses, and renders the live feeding log without errors', async () => {
@@ -1019,6 +1248,16 @@ if (process.env.LIVE_SHEET === '1') {
         const sum = barDatasets.reduce((acc, ds) => acc + ds.data[i], 0);
         assert.equal(sum, Math.round(day.totalFed), `Live stacked total mismatch on ${day.dateKey}`);
       });
+
+      // Also verify log.js extracts valid Google Form defaults from the live sheet
+      const { logApp } = createLogSandbox();
+      const logDefaults = logApp.extractLatestDefaults(logApp.parseCSV(csv));
+      assert.ok(logDefaults.rowCount > 0);
+      assert.ok(logDefaults.defaults.bottleAmount > 0, 'Expected live bottle amount default');
+      assert.ok(logApp.FORM_OPTIONS.leftoverAction.includes(logDefaults.defaults.leftoverAction));
+      assert.ok(logApp.FORM_OPTIONS.fortification.includes(logDefaults.defaults.fortification));
+      assert.ok(logApp.FORM_OPTIONS.bottleType.includes(logDefaults.defaults.bottleType));
+      assert.ok(logApp.FORM_OPTIONS.nipple.includes(logDefaults.defaults.nipple));
     });
   });
 }

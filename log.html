@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Log Feed" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="theme-color" content="#f5f8f9" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0d1417" media="(prefers-color-scheme: dark)" />
+  <title>Log Feed — Siena PO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=20261213-1" />
+  <script>
+    (function () {
+      const saved = localStorage.getItem('po-theme');
+      if (saved === 'light' || saved === 'dark') {
+        document.documentElement.setAttribute('data-theme', saved);
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div class="app-shell log-shell">
+    <header class="topbar log-topbar">
+      <div class="topbar-title">
+        <div class="title-row">
+          <h1>Log Feed</h1>
+          <span class="live-pill" id="log-sync-pill" title="Synced with Google Sheets">
+            <span class="live-dot" id="log-sync-dot"></span>
+            <span id="log-sync-text">Syncing…</span>
+          </span>
+        </div>
+        <p class="subtitle" id="log-today-summary">Loading today's totals…</p>
+      </div>
+
+      <div class="topbar-controls">
+        <a class="nav-pill-btn" href="index.html">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 3v18h18" />
+            <path d="M7 14l4-4 4 3 5-6" />
+          </svg>
+          <span>Dashboard</span>
+        </a>
+
+        <button type="button" class="icon-btn" id="log-theme-btn" aria-label="Toggle color theme" title="Switch light / dark theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Post-submit confirmation banner -->
+    <section class="log-banner log-banner-success hidden" id="log-success-banner" role="status" aria-live="polite">
+      <div class="log-banner-main">
+        <strong id="log-success-title">Feed logged!</strong>
+        <span id="log-success-detail">Confirmed in Google Sheet.</span>
+      </div>
+      <div class="log-banner-actions">
+        <a class="log-banner-link" href="index.html">View Dashboard →</a>
+        <button type="button" class="log-banner-dismiss" id="log-success-dismiss" aria-label="Dismiss">×</button>
+      </div>
+    </section>
+
+    <section class="log-banner log-banner-error hidden" id="log-error-banner" role="alert">
+      <div class="log-banner-main">
+        <strong id="log-error-title">Check entry</strong>
+        <span id="log-error-detail"></span>
+      </div>
+      <button type="button" class="log-banner-dismiss" id="log-error-dismiss" aria-label="Dismiss">×</button>
+    </section>
+
+    <!-- Optional 1-tap feed start timer -->
+    <section class="log-timer-bar" id="log-timer-bar" aria-label="Feed start timer">
+      <div class="log-timer-info">
+        <span class="log-timer-dot" id="log-timer-dot" aria-hidden="true"></span>
+        <div class="log-timer-copy">
+          <span class="log-timer-title" id="log-timer-title">Starting a feed?</span>
+          <span class="log-timer-sub" id="log-timer-sub">Optional — tap when you pick up the bottle</span>
+        </div>
+      </div>
+      <div class="log-timer-actions">
+        <button type="button" class="log-timer-btn" id="log-timer-start-btn">▶ Start Feed</button>
+        <button type="button" class="log-timer-clear hidden" id="log-timer-clear-btn">Clear</button>
+      </div>
+    </section>
+
+    <form id="feed-log-form" class="log-form" novalidate>
+      <!-- Primary feed inputs -->
+      <section class="card log-card">
+        <!-- Amount Not Finished -->
+        <div class="log-field">
+          <div class="log-field-head">
+            <label class="log-label" for="input-not-finished">Amount Not Finished <span class="log-unit">(mL)</span></label>
+            <span class="log-field-badge" id="bottle-size-pill">of — mL bottle</span>
+          </div>
+
+          <div class="log-num-row">
+            <button type="button" class="log-step-btn" id="nf-minus-btn" aria-label="Decrease leftover by 5 mL">−5</button>
+            <input
+              type="number"
+              id="input-not-finished"
+              class="log-num-input"
+              inputmode="decimal"
+              min="0"
+              step="any"
+              placeholder="0"
+              autocomplete="off"
+            />
+            <button type="button" class="log-step-btn" id="nf-plus-btn" aria-label="Increase leftover by 5 mL">+5</button>
+          </div>
+
+          <div class="log-chips" id="nf-chips" role="group" aria-label="Quick leftover amounts">
+            <button type="button" class="log-chip log-chip-good" data-nf="0">0 · All Finished</button>
+            <button type="button" class="log-chip" data-nf="5">5</button>
+            <button type="button" class="log-chip" data-nf="10">10</button>
+            <button type="button" class="log-chip" data-nf="15">15</button>
+            <button type="button" class="log-chip" data-nf="20">20</button>
+            <button type="button" class="log-chip" data-nf="30">30</button>
+            <button type="button" class="log-chip" data-nf="40">40</button>
+          </div>
+
+          <div class="log-preview" id="log-feed-preview" aria-live="polite">
+            Tap <strong>0 · All Finished</strong> or enter mL left in bottle
+          </div>
+        </div>
+
+        <hr class="log-divider" />
+
+        <!-- Emesis -->
+        <div class="log-field">
+          <div class="log-field-head">
+            <label class="log-label" for="input-emesis">Emesis / Spit-up <span class="log-unit">(mL)</span></label>
+            <span class="log-field-hint">Leave blank if none</span>
+          </div>
+
+          <div class="log-inline-num">
+            <div class="log-chips log-chips-tight" id="emesis-chips" role="group" aria-label="Quick emesis amounts">
+              <button type="button" class="log-chip active" data-emesis="">None</button>
+              <button type="button" class="log-chip" data-emesis="2">2</button>
+              <button type="button" class="log-chip" data-emesis="5">5</button>
+              <button type="button" class="log-chip" data-emesis="10">10</button>
+              <button type="button" class="log-chip" data-emesis="15">15</button>
+              <button type="button" class="log-chip" data-emesis="25">25</button>
+            </div>
+            <input
+              type="number"
+              id="input-emesis"
+              class="log-num-input log-num-compact"
+              inputmode="decimal"
+              min="0"
+              step="any"
+              placeholder="0"
+              autocomplete="off"
+              aria-label="Custom emesis in mL"
+            />
+          </div>
+        </div>
+
+        <hr class="log-divider" />
+
+        <!-- Started When -->
+        <div class="log-field">
+          <div class="log-field-head">
+            <span class="log-label">Time Started</span>
+            <span class="log-time-preview" id="time-started-preview">~45m ago (auto)</span>
+          </div>
+
+          <div class="log-chips" id="time-chips" role="group" aria-label="Feed start time presets">
+            <button type="button" class="log-chip" data-time-mode="30">30m ago</button>
+            <button type="button" class="log-chip active" data-time-mode="auto45">~45m ago</button>
+            <button type="button" class="log-chip" data-time-mode="60">1h ago</button>
+            <button type="button" class="log-chip" data-time-mode="75">1h 15m</button>
+            <button type="button" class="log-chip" data-time-mode="90">1h 30m</button>
+            <button type="button" class="log-chip" data-time-mode="custom">Custom</button>
+          </div>
+
+          <div class="log-custom-time hidden" id="custom-time-panel">
+            <div class="log-custom-field">
+              <label for="input-custom-time">Start time</label>
+              <input type="time" id="input-custom-time" class="log-text-input" />
+            </div>
+            <div class="log-custom-field">
+              <label for="input-custom-date">Feed date</label>
+              <input type="date" id="input-custom-date" class="log-text-input" />
+            </div>
+          </div>
+        </div>
+
+        <hr class="log-divider" />
+
+        <!-- Additions & Note -->
+        <div class="log-field">
+          <div class="log-field-head">
+            <span class="log-label">Additions</span>
+            <span class="log-field-hint">Optional</span>
+          </div>
+          <div class="log-chips" id="additions-chips" role="group" aria-label="Feed additions">
+            <button type="button" class="log-chip log-chip-check" data-addition="Reflux Meds" aria-pressed="false">Reflux Meds</button>
+            <button type="button" class="log-chip log-chip-check" data-addition="Veg Oil" aria-pressed="false">Veg Oil</button>
+            <button type="button" class="log-chip log-chip-check" data-addition="Multivitamin" aria-pressed="false">Multivitamin</button>
+          </div>
+        </div>
+
+        <div class="log-field log-field-note">
+          <label class="log-label" for="input-note">Note <span class="log-unit">(optional)</span></label>
+          <textarea
+            id="input-note"
+            class="log-textarea"
+            rows="2"
+            placeholder="Sleepy, paced well, extra burps…"
+          ></textarea>
+        </div>
+      </section>
+
+      <!-- Collapsible Carry-Forward Settings -->
+      <section class="card log-settings-card" id="settings-card">
+        <button
+          type="button"
+          class="log-settings-toggle"
+          id="settings-toggle-btn"
+          aria-expanded="false"
+          aria-controls="settings-body"
+        >
+          <div class="log-settings-summary-wrap">
+            <div class="log-settings-heading-row">
+              <span class="log-settings-heading">Current Settings</span>
+              <span class="log-changed-badge hidden" id="settings-changed-badge">Changed</span>
+            </div>
+            <span class="log-settings-summary" id="settings-summary-text">Loading defaults from sheet…</span>
+          </div>
+          <span class="log-settings-chevron" id="settings-chevron" aria-hidden="true">▾</span>
+        </button>
+
+        <div class="log-settings-body hidden" id="settings-body">
+          <p class="log-settings-note">
+            Auto-filled from Siena's latest logged feed. Only changed settings are written to the sheet so carry-forward stays clean.
+          </p>
+
+          <!-- Amount in Bottle -->
+          <div class="log-setting-row">
+            <div class="log-field-head">
+              <label class="log-label" for="input-bottle-ml">Amount in Bottle <span class="log-unit">(mL, excl. primer)</span></label>
+              <span class="log-setting-tag hidden" id="tag-bottle-ml">Changed</span>
+            </div>
+            <div class="log-num-row log-num-row-sm">
+              <button type="button" class="log-step-btn" id="bottle-minus-btn" aria-label="Decrease bottle volume by 5 mL">−5</button>
+              <input
+                type="number"
+                id="input-bottle-ml"
+                class="log-num-input"
+                inputmode="decimal"
+                min="1"
+                step="any"
+                placeholder="95"
+                autocomplete="off"
+              />
+              <button type="button" class="log-step-btn" id="bottle-plus-btn" aria-label="Increase bottle volume by 5 mL">+5</button>
+            </div>
+            <div class="log-chips log-chips-tight" id="bottle-ml-chips">
+              <button type="button" class="log-chip" data-bottle-ml="85">85</button>
+              <button type="button" class="log-chip" data-bottle-ml="90">90</button>
+              <button type="button" class="log-chip" data-bottle-ml="95">95</button>
+              <button type="button" class="log-chip" data-bottle-ml="100">100</button>
+              <button type="button" class="log-chip" data-bottle-ml="105">105</button>
+              <button type="button" class="log-chip" data-bottle-ml="110">110</button>
+            </div>
+          </div>
+
+          <!-- Leftover Action -->
+          <div class="log-setting-row">
+            <div class="log-field-head">
+              <span class="log-label">What was done with leftovers?</span>
+              <span class="log-setting-tag hidden" id="tag-leftovers">Changed</span>
+            </div>
+            <div class="log-seg-group" id="seg-leftovers" role="group" aria-label="Leftover action">
+              <button type="button" class="log-seg-btn" data-setting="leftoverAction" data-value="Discarded">Discarded</button>
+              <button type="button" class="log-seg-btn" data-setting="leftoverAction" data-value="Tubed">Tubed</button>
+            </div>
+          </div>
+
+          <!-- Milk Fortification -->
+          <div class="log-setting-row">
+            <div class="log-field-head">
+              <span class="log-label">Milk Fortification</span>
+              <span class="log-setting-tag hidden" id="tag-fortification">Changed</span>
+            </div>
+            <div class="log-seg-group" id="seg-fortification" role="group" aria-label="Milk fortification">
+              <button type="button" class="log-seg-btn" data-setting="fortification" data-value="None">None (20 cal)</button>
+              <button type="button" class="log-seg-btn" data-setting="fortification" data-value="22cal">22 cal</button>
+              <button type="button" class="log-seg-btn" data-setting="fortification" data-value="24cal">24 cal</button>
+            </div>
+          </div>
+
+          <!-- Bottle & Nipple side by side -->
+          <div class="log-setting-grid">
+            <div class="log-setting-row">
+              <div class="log-field-head">
+                <span class="log-label">Bottle</span>
+                <span class="log-setting-tag hidden" id="tag-bottle-type">Changed</span>
+              </div>
+              <div class="log-seg-group" id="seg-bottle-type" role="group" aria-label="Bottle type">
+                <button type="button" class="log-seg-btn" data-setting="bottleType" data-value="Narrow">Narrow</button>
+                <button type="button" class="log-seg-btn" data-setting="bottleType" data-value="Wide">Wide</button>
+              </div>
+            </div>
+
+            <div class="log-setting-row">
+              <div class="log-field-head">
+                <span class="log-label">Nipple</span>
+                <span class="log-setting-tag hidden" id="tag-nipple">Changed</span>
+              </div>
+              <div class="log-seg-group" id="seg-nipple" role="group" aria-label="Nipple size">
+                <button type="button" class="log-seg-btn" data-setting="nipple" data-value="T">T</button>
+                <button type="button" class="log-seg-btn" data-setting="nipple" data-value="P">P</button>
+              </div>
+            </div>
+          </div>
+
+          <button type="button" class="log-reset-settings-btn hidden" id="reset-settings-btn">Reset to current sheet defaults</button>
+        </div>
+      </section>
+
+      <!-- Submit -->
+      <div class="log-submit-wrap">
+        <button type="submit" class="log-submit-btn" id="log-submit-btn">
+          <span id="log-submit-label">Log Feed</span>
+        </button>
+      </div>
+    </form>
+
+    <footer class="footer">
+      <a href="index.html">Open Dashboard</a>
+      <span class="sep">•</span>
+      <a href="https://docs.google.com/spreadsheets/d/1GkyOyF334sP27ZbtpILwU3AFTpuj61q2iMQ41uSXr1g/edit?gid=873090269#gid=873090269" target="_blank" rel="noopener noreferrer">Open Feeding Log</a>
+    </footer>
+  </div>
+
+  <script src="log.js?v=20261213-1"></script>
+</body>
+</html>
