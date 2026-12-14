@@ -6,15 +6,18 @@
   const CSV_BASE_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${RESPONSES_GID}`;
   const GVIZ_JSONP_BASE_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?gid=${RESPONSES_GID}`;
 
+  const DAY_START_HOUR = 7; // 7:00 AM starts each 24-hour feeding cycle
+  const DAY_START_MINUTES = DAY_START_HOUR * 60;
+
   const CANONICAL_SLOTS = [
-    '1 (12/2 AM)',
-    '2 (4/5 AM)',
     '3 (8 AM)',
     '4 (11 AM)',
     '5 (2 PM)',
     '6 (5 PM)',
     '7 (8 PM)',
     '8 (11 PM)',
+    '1 (12/2 AM)',
+    '2 (4/5 AM)',
   ];
 
   const SLOT_BY_DIGIT = {
@@ -28,14 +31,15 @@
     8: '8 (11 PM)',
   };
 
-  const SLOT_CENTER_MINUTES = [120, 300, 480, 660, 840, 1020, 1200, 1380];
+  const SLOT_CENTER_MINUTES = [480, 660, 840, 1020, 1200, 1380, 120, 300];
+  const PRE_CUTOFF_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)']);
   const INFERRED_START_OFFSET_MIN = 45;
   const TARGET_FEEDS_PER_DAY = 8;
   const DOUBLE_SUBMIT_WINDOW_MS = 5 * 60 * 1000;
 
   const OVERNIGHT_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)', '8 (11 PM)']);
   const TRIAL_START_SERIAL = Math.floor(Date.UTC(2026, 11, 12) / 86400000); // Dec 12, 2026
-  const TRIAL_START_SLOT_ORDER = CANONICAL_SLOTS.indexOf('3 (8 AM)'); // 8 AM feed (index 2)
+  const TRIAL_START_SLOT_ORDER = CANONICAL_SLOTS.indexOf('3 (8 AM)'); // 8 AM feed (index 0 in 7 AM cycle)
   const DEFAULT_EXTRA_EMESIS = { unfort: 7, fort: 40 };
   const EXTRA_EMESIS_STORAGE_KEY = 'po-extra-emesis';
   const EXTRA_EMESIS_MAX = 300;
@@ -389,13 +393,78 @@
 
   const ML_PER_OZ = 29.5735;
 
+  function minutesToCycleMinutes(minutesOfDay) {
+    return (((Math.floor(minutesOfDay) - DAY_START_MINUTES) % 1440) + 1440) % 1440;
+  }
+
+  function applyMorningCycleDay(dateInfo, minutesOfDay) {
+    if (!dateInfo) return null;
+    if (minutesOfDay < DAY_START_MINUTES) {
+      return serialToDateInfo(dateInfo.serial - 1);
+    }
+    return dateInfo;
+  }
+
+  function getCurrentCycleWindow(now = new Date()) {
+    const startYear = now.getFullYear();
+    const startMonth = now.getMonth();
+    const startDay = now.getDate() - (now.getHours() < DAY_START_HOUR ? 1 : 0);
+    const cycleStartObj = new Date(startYear, startMonth, startDay, DAY_START_HOUR, 0, 0, 0);
+    const cycleEndObj = new Date(
+      cycleStartObj.getFullYear(),
+      cycleStartObj.getMonth(),
+      cycleStartObj.getDate() + 1,
+      DAY_START_HOUR,
+      0,
+      0,
+      0
+    );
+    const cycleDateInfo = buildDateInfo(
+      cycleStartObj.getFullYear(),
+      cycleStartObj.getMonth() + 1,
+      cycleStartObj.getDate(),
+      DAY_START_HOUR,
+      0,
+      0,
+      true
+    );
+    const totalMs = Math.max(1, cycleEndObj.getTime() - cycleStartObj.getTime());
+    const elapsedMs = Math.max(0, Math.min(totalMs, now.getTime() - cycleStartObj.getTime()));
+    const remainingMs = Math.max(0, totalMs - elapsedMs);
+    return {
+      cycleDateInfo,
+      cycleSerial: cycleDateInfo.serial,
+      cycleStartObj,
+      cycleEndObj,
+      totalMs,
+      elapsedMs,
+      remainingMs,
+      elapsedFraction: elapsedMs / totalMs,
+    };
+  }
+
+  function formatDurationHoursMins(ms) {
+    const totalMins = Math.max(0, Math.round(ms / 60000));
+    const h = Math.floor(totalMins / 60);
+    const m = totalMins % 60;
+    if (h === 0) return `${m}m`;
+    if (m === 0) return `${h}h`;
+    return `${h}h ${m}m`;
+  }
+
   function slotFromMinutes(totalMinutes) {
     const wrapped = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
-    // Monotonic 3-hour windows covering 00:00–23:59 cleanly without midnight sort wrap-around:
-    // 00:00–03:29 -> 1 (12/2 AM), 03:30–06:29 -> 2 (4/5 AM), ..., 21:30–23:59 -> 8 (11 PM)
-    if (wrapped < 210) return CANONICAL_SLOTS[0];
-    const idx = Math.min(7, 1 + Math.floor((wrapped - 210) / 180));
-    return CANONICAL_SLOTS[idx];
+    // Aligned to 7:00 AM (420 min) cycle boundary:
+    // 00:00–03:29 -> 1 (12/2 AM), 03:30–06:59 -> 2 (4/5 AM) [prior cycle day]
+    // 07:00–09:29 -> 3 (8 AM), 09:30–12:29 -> 4 (11 AM), ..., 21:30–23:59 -> 8 (11 PM)
+    if (wrapped < 210) return '1 (12/2 AM)';
+    if (wrapped < DAY_START_MINUTES) return '2 (4/5 AM)';
+    if (wrapped < 570) return '3 (8 AM)';
+    if (wrapped < 750) return '4 (11 AM)';
+    if (wrapped < 930) return '5 (2 PM)';
+    if (wrapped < 1110) return '6 (5 PM)';
+    if (wrapped < 1290) return '7 (8 PM)';
+    return '8 (11 PM)';
   }
 
   function parseClockTime(raw) {
@@ -460,10 +529,10 @@
   }
 
   /**
-   * Resolves effective feed date, start time, and canonical 3-hour window:
-   *  1. Explicit clock time in Time Started (e.g. "2:15 PM") -> exact clock time mapped to nearest 3h window
-   *  2. Explicit legacy numbered slot (e.g. "3 (8 AM)") -> keeps legacy slot as-is
-   *  3. Blank Time Started -> infers Timestamp - 45 min (also rolling blank feed date back across midnight)
+   * Resolves effective 7:00 AM cycle date, start time, and canonical 3-hour window:
+   *  1. Explicit clock time in Time Started (e.g. "2:15 PM") -> exact clock time; times < 7:00 AM roll onto prior cycle day
+   *  2. Explicit legacy numbered slot (e.g. "3 (8 AM)") -> slots 1 (12/2 AM) & 2 (4/5 AM) roll onto prior cycle day
+   *  3. Blank Time Started -> infers Timestamp - 45 min, then rolls times < 7:00 AM onto prior cycle day
    */
   function resolveFeedTimeAndSlot(rawSlot, tsInfo, explicitDateInfo) {
     const trimmed = (rawSlot || '').trim();
@@ -471,10 +540,11 @@
     if (trimmed) {
       const clock = parseClockTime(trimmed);
       if (clock) {
-        const dateInfo = explicitDateInfo || tsInfo;
+        const rawDateInfo = explicitDateInfo || tsInfo;
+        const dateInfo = applyMorningCycleDay(rawDateInfo, clock.totalMinutes);
         const slot = slotFromMinutes(clock.totalMinutes);
-        const startTime = dateInfo
-          ? new Date(dateInfo.year, dateInfo.month - 1, dateInfo.day, clock.hour, clock.minute, 0)
+        const startTime = rawDateInfo
+          ? new Date(rawDateInfo.year, rawDateInfo.month - 1, rawDateInfo.day, clock.hour, clock.minute, 0)
           : null;
         return {
           dateInfo,
@@ -483,20 +553,25 @@
           timeSource: 'clock',
           startTime,
           hasStartTime: Boolean(startTime),
-          sortMinutes: clock.totalMinutes,
+          sortMinutes: minutesToCycleMinutes(clock.totalMinutes),
         };
       }
 
       const slot = normalizeSlot(trimmed);
       const slotOrder = getSlotOrder(slot);
+      const rawDateInfo = explicitDateInfo || tsInfo;
+      const dateInfo = PRE_CUTOFF_SLOTS.has(slot) && rawDateInfo
+        ? serialToDateInfo(rawDateInfo.serial - 1)
+        : rawDateInfo;
+      const centerMin = slotOrder < SLOT_CENTER_MINUTES.length ? SLOT_CENTER_MINUTES[slotOrder] : 9999;
       return {
-        dateInfo: explicitDateInfo || tsInfo,
+        dateInfo,
         slot,
         slotOrder,
         timeSource: 'slot',
         startTime: tsInfo ? tsInfo.dateObj : explicitDateInfo ? explicitDateInfo.dateObj : null,
         hasStartTime: tsInfo ? tsInfo.hasTime : false,
-        sortMinutes: slotOrder < SLOT_CENTER_MINUTES.length ? SLOT_CENTER_MINUTES[slotOrder] : 9999,
+        sortMinutes: centerMin < 1440 ? minutesToCycleMinutes(centerMin) : 9999,
       };
     }
 
@@ -513,15 +588,17 @@
         true
       );
       const minutesOfDay = inferredObj.getHours() * 60 + inferredObj.getMinutes();
+      const baseDateInfo = explicitDateInfo || inferredDateInfo;
+      const dateInfo = applyMorningCycleDay(baseDateInfo, minutesOfDay);
       const slot = slotFromMinutes(minutesOfDay);
       return {
-        dateInfo: explicitDateInfo || inferredDateInfo,
+        dateInfo,
         slot,
         slotOrder: getSlotOrder(slot),
         timeSource: 'inferred',
         startTime: inferredObj,
         hasStartTime: true,
-        sortMinutes: minutesOfDay,
+        sortMinutes: minutesToCycleMinutes(minutesOfDay),
       };
     }
 
@@ -740,30 +817,38 @@
 
       if (f.rawBottleType) carryBottleType = f.rawBottleType;
       if (f.rawNipple) carryNipple = f.rawNipple;
-      if (f.rawLeftoverAction) carryLeftoverAction = f.rawLeftoverAction;
+      const isCarryOverRaw = f.rawLeftoverAction.toLowerCase().includes('carry');
+      if (f.rawLeftoverAction && !isCarryOverRaw) {
+        carryLeftoverAction = f.rawLeftoverAction;
+      }
       if (f.rawFortification) carryFortification = f.rawFortification;
 
       const bottleType = carryBottleType;
       const nipple = carryNipple;
-      const leftoverAction = carryLeftoverAction;
+      // Carry Over is a one-off event for a single feed — never carries forward onto subsequent rows
+      const leftoverAction = isCarryOverRaw ? f.rawLeftoverAction : carryLeftoverAction;
       const fortification = carryFortification;
 
       // Event columns: blank always means 0 (never carried forward)
       const amountNotFinished = f.rawNotFinished !== null ? f.rawNotFinished : 0;
       const emesis = f.rawEmesis !== null ? f.rawEmesis : 0;
 
-      const amountPO = amountBottle - amountNotFinished;
-      const pctPO = amountPO / amountBottle;
-
-      const isDiscarded = leftoverAction.toLowerCase().includes('discard');
+      const isCarryOver = leftoverAction.toLowerCase().includes('carry');
+      const isDiscarded = !isCarryOver && leftoverAction.toLowerCase().includes('discard');
+      const amountCarriedOver = isCarryOver ? amountNotFinished : 0;
       const amountDiscarded = isDiscarded ? amountNotFinished : 0;
-      const amountTubed = isDiscarded ? 0 : amountNotFinished;
+      const amountTubed = !isCarryOver && !isDiscarded ? amountNotFinished : 0;
 
-      // Confirmed formula: Amount Digested = Amount in Bottle - Amount Discarded - Emesis
-      // (Tubed leftovers enter the stomach and are NOT subtracted.)
-      const amountEntered = Math.max(0, amountBottle - amountDiscarded);
-      const amountDigested = Math.max(0, amountBottle - amountDiscarded - emesis);
-      const pctTargetDigested = amountBottle > 0 ? amountDigested / amountBottle : null;
+      // Exclude carried-over milk from effective offered volume so it is neither penalized nor double-counted on the next feed
+      const amountEffectiveBottle = Math.max(0, amountBottle - amountCarriedOver);
+      const amountPO = amountBottle - amountNotFinished;
+      const pctPO = amountEffectiveBottle > 0 ? amountPO / amountEffectiveBottle : null;
+
+      // Confirmed formula: Amount Digested = Effective Offered - Amount Discarded - Emesis
+      // (Tubed leftovers enter the stomach and are NOT subtracted; carried-over milk stayed in the bottle.)
+      const amountEntered = Math.max(0, amountEffectiveBottle - amountDiscarded);
+      const amountDigested = Math.max(0, amountEffectiveBottle - amountDiscarded - emesis);
+      const pctTargetDigested = amountEffectiveBottle > 0 ? amountDigested / amountEffectiveBottle : null;
       const pctHeldDown = amountEntered > 0 ? Math.max(0, amountEntered - emesis) / amountEntered : 1;
 
       // Proportional PO vs. Tube split of digested volume (sums strictly to amountDigested)
@@ -785,7 +870,9 @@
         dateKey: f.dateKey,
         serial: f.serial,
         amountBottle,
+        amountEffectiveBottle,
         amountNotFinished,
+        amountCarriedOver,
         amountTubed,
         amountDiscarded,
         amountPO,
@@ -808,6 +895,7 @@
         bottleType,
         nipple,
         leftoverAction,
+        isCarryOver,
         isDiscarded,
         fortification,
         fortInfo,
@@ -837,11 +925,12 @@
     const daily = Array.from(byDay.values())
       .sort((a, b) => a.serial - b.serial)
       .map((d) => {
-        const totalFed = d.feeds.reduce((s, f) => s + f.amountBottle, 0);
+        const totalFed = d.feeds.reduce((s, f) => s + f.amountEffectiveBottle, 0);
         const totalNotFinished = d.feeds.reduce((s, f) => s + f.amountNotFinished, 0);
+        const totalCarriedOver = d.feeds.reduce((s, f) => s + f.amountCarriedOver, 0);
         const totalTubed = d.feeds.reduce((s, f) => s + f.amountTubed, 0);
         const totalDiscarded = d.feeds.reduce((s, f) => s + f.amountDiscarded, 0);
-        const totalPO = totalFed - totalNotFinished;
+        const totalPO = d.feeds.reduce((s, f) => s + f.amountPO, 0);
         const pctPO = totalFed > 0 ? totalPO / totalFed : null;
         const emesis = d.feeds.reduce((s, f) => s + f.emesis, 0);
         const totalEntered = Math.max(0, totalFed - totalDiscarded);
@@ -851,10 +940,10 @@
         const pctTargetDigested = totalFed > 0 ? totalDigested / totalFed : null;
         const pctHeldDown = totalEntered > 0 ? Math.max(0, totalEntered - emesis) / totalEntered : null;
 
-        const pcts = d.feeds.map((f) => f.pctPO);
-        const bestPct = Math.max(...pcts);
-        const worstPct = Math.min(...pcts);
-        const avgPct = pcts.reduce((s, v) => s + v, 0) / pcts.length;
+        const pcts = d.feeds.map((f) => f.pctPO).filter((v) => v !== null);
+        const bestPct = pcts.length ? Math.max(...pcts) : 0;
+        const worstPct = pcts.length ? Math.min(...pcts) : 0;
+        const avgPct = pcts.length ? pcts.reduce((s, v) => s + v, 0) / pcts.length : 0;
 
         const mls = d.feeds.map((f) => f.amountPO);
         const bestMl = Math.max(...mls);
@@ -871,6 +960,7 @@
           ...d,
           totalFed,
           totalNotFinished,
+          totalCarriedOver,
           totalTubed,
           totalDiscarded,
           totalPO,
@@ -1543,81 +1633,124 @@
     };
   }
 
-  function computeDailyCaloriePace(daily, weightGrams = state.weightGrams) {
+  function computeDailyCaloriePace(daily, weightGrams = state.weightGrams, now = new Date()) {
     if (!daily || !daily.length) return null;
     const latest = daily[daily.length - 1];
-    const guideline = computeIntakeGuideline(weightGrams, latest.serial);
-    const actualMl = latest.totalDigested;
+    const cycle = getCurrentCycleWindow(now);
+    const isCurrentCycle = latest.serial === cycle.cycleSerial;
+    const isFreshCycleEmpty = latest.serial === cycle.cycleSerial - 1;
+    const isActiveCycle = isCurrentCycle || isFreshCycleEmpty;
+    const isComplete = !isActiveCycle;
 
-    const kcalFeeds = latest.feeds.filter((f) => f.digestedKcal !== null);
-    if (!kcalFeeds.length) {
+    const activeSerial = isActiveCycle ? cycle.cycleSerial : latest.serial;
+    const activeDateInfo = isActiveCycle ? cycle.cycleDateInfo : latest.dateInfo;
+    const guideline = computeIntakeGuideline(weightGrams, activeSerial);
+
+    const activeFeeds = isFreshCycleEmpty ? [] : latest.feeds;
+    const actualMl = isFreshCycleEmpty ? 0 : latest.totalDigested;
+    const totalFed = isFreshCycleEmpty ? 0 : latest.totalFed;
+    const feedCount = isFreshCycleEmpty ? 0 : latest.feedCount;
+
+    // Find latest recorded fortification density across active day (or recent feeds if fresh empty morning cycle)
+    const activeKcalFeeds = activeFeeds.filter((f) => f.digestedKcal !== null);
+    let refKcalFeed = activeKcalFeeds.length ? activeKcalFeeds[activeKcalFeeds.length - 1] : null;
+    if (!refKcalFeed) {
+      for (let i = daily.length - 1; i >= 0 && !refKcalFeed; i--) {
+        const kf = daily[i].feeds.filter((f) => f.digestedKcal !== null);
+        if (kf.length) refKcalFeed = kf[kf.length - 1];
+      }
+    }
+
+    if (!refKcalFeed) {
       const mlNeededForMin = Math.max(0, Math.ceil(guideline.mlMin - actualMl));
       return {
         hasKcal: false,
         latest,
+        activeDateInfo,
+        isActiveCycle,
+        isFreshCycleEmpty,
+        isComplete,
+        cycle,
         guideline,
         actualMl,
+        totalFed,
+        feedCount,
         mlNeededForMin,
         totalMlForMin: guideline.mlMin,
       };
     }
 
-    const actualKcal = kcalFeeds.reduce((s, f) => s + f.digestedKcal, 0);
-    const kcalOfferedMl = kcalFeeds.reduce((s, f) => s + f.amountBottle, 0);
-    const kcalDigestedMl = kcalFeeds.reduce((s, f) => s + f.amountDigested, 0);
-
-    const fullDays = daily.filter((d) => d.weight >= 0.9);
-    const refDay = fullDays.length ? fullDays[fullDays.length - 1] : null;
-    const isComplete = latest.weight >= 0.9 || !refDay || latest.totalFed >= refDay.totalFed * 0.95;
-
-    const expectedFullMl = isComplete ? latest.totalFed : Math.max(latest.totalFed, refDay.totalFed);
-    const expectedFeeds = isComplete ? latest.feedCount : Math.max(latest.feedCount, refDay.feedCount);
-    const remainingMl = isComplete ? 0 : Math.max(0, expectedFullMl - latest.totalFed);
-    const remainingFeeds = isComplete ? 0 : Math.max(0, expectedFeeds - latest.feedCount);
-
-    // Project remaining feeds at today's digested retention rate & the current (latest feed's) fortification density
-    const retentionRate = kcalOfferedMl > 0 ? kcalDigestedMl / kcalOfferedMl : 0;
-    const latestKcalFeed = kcalFeeds[kcalFeeds.length - 1];
-    const currentKcalPerOz = latestKcalFeed.fortInfo.kcalPerOz;
+    const actualKcal = activeKcalFeeds.reduce((s, f) => s + f.digestedKcal, 0);
+    const currentKcalPerOz = refKcalFeed.fortInfo.kcalPerOz;
     const kcalPerMl = currentKcalPerOz / ML_PER_OZ;
-    const projectedRemainingKcal = remainingMl * retentionRate * kcalPerMl;
-    const paceKcal = actualKcal + projectedRemainingKcal;
+
+    const elapsedMs = isActiveCycle ? cycle.elapsedMs : cycle.totalMs;
+    const remainingMs = isActiveCycle ? cycle.remainingMs : 0;
+    const elapsedFraction = isActiveCycle ? cycle.elapsedFraction : 1;
+    const remainingHours = remainingMs / 3600000;
+
+    // Linear 24-hour time-based target for the current hour of the 7 AM -> 7 AM cycle
+    const expectedByNowKcal = guideline.kcalMin * elapsedFraction;
+    const paceDeltaKcal = actualKcal - expectedByNowKcal;
 
     const kcalToMin = Math.max(0, guideline.kcalMin - actualKcal);
     const kcalToMax = Math.max(0, guideline.kcalMax - actualKcal);
     const mlNeededForMin = kcalToMin > 0 ? Math.ceil(kcalToMin / kcalPerMl) : 0;
     const mlNeededForMax = kcalToMax > 0 ? Math.ceil(kcalToMax / kcalPerMl) : 0;
     const totalMlForMin = Math.round(actualMl + mlNeededForMin);
-    const mlPerRemainingFeed = remainingFeeds > 0 ? Math.ceil(mlNeededForMin / remainingFeeds) : mlNeededForMin;
+    const kcalPerHourNeeded = remainingHours > 0 && kcalToMin > 0 ? kcalToMin / remainingHours : 0;
+    const mlPerHourNeeded = remainingHours > 0 && mlNeededForMin > 0 ? mlNeededForMin / remainingHours : 0;
 
     let status;
     let statusLabel;
-    if (paceKcal >= guideline.kcalMin && paceKcal <= guideline.kcalMax) {
+    if (isComplete) {
+      if (actualKcal >= guideline.kcalMin && actualKcal <= guideline.kcalMax) {
+        status = 'good';
+        statusLabel = 'In Goal';
+      } else if (actualKcal > guideline.kcalMax) {
+        status = 'good';
+        statusLabel = 'Above Goal';
+      } else if (actualKcal >= guideline.kcalMin * 0.9) {
+        status = 'mid';
+        statusLabel = 'Just Under';
+      } else {
+        status = 'warn';
+        statusLabel = 'Below Goal';
+      }
+    } else if (kcalToMin <= 0) {
       status = 'good';
-      statusLabel = isComplete ? 'In Goal' : 'On Track';
-    } else if (paceKcal > guideline.kcalMax) {
+      statusLabel = actualKcal > guideline.kcalMax ? 'Above Goal' : 'Daily Min Hit';
+    } else if (paceDeltaKcal >= -guideline.kcalMin * 0.04) {
       status = 'good';
-      statusLabel = 'Above Goal';
-    } else if (paceKcal >= guideline.kcalMin * 0.9) {
+      statusLabel = paceDeltaKcal >= 5 ? `Ahead +${Math.round(paceDeltaKcal)} kcal` : 'On Pace';
+    } else if (paceDeltaKcal >= -guideline.kcalMin * 0.15) {
       status = 'mid';
-      statusLabel = isComplete ? 'Just Under' : 'Close';
+      statusLabel = `Close ${Math.round(paceDeltaKcal)} kcal`;
     } else {
       status = 'warn';
-      statusLabel = isComplete ? 'Below Goal' : 'Low Pace';
+      statusLabel = `Behind ${Math.round(paceDeltaKcal)} kcal`;
     }
 
     return {
       hasKcal: true,
       latest,
-      guideline,
+      activeDateInfo,
+      isActiveCycle,
+      isFreshCycleEmpty,
       isComplete,
+      cycle,
+      now,
+      guideline,
       actualMl,
+      totalFed,
+      feedCount,
       actualKcal,
-      paceKcal,
-      expectedFullMl,
-      expectedFeeds,
-      remainingMl,
-      remainingFeeds,
+      expectedByNowKcal,
+      paceDeltaKcal,
+      elapsedMs,
+      remainingMs,
+      elapsedFraction,
+      remainingHours,
       currentKcalPerOz,
       kcalPerMl,
       kcalToMin,
@@ -1625,7 +1758,8 @@
       mlNeededForMin,
       mlNeededForMax,
       totalMlForMin,
-      mlPerRemainingFeed,
+      kcalPerHourNeeded,
+      mlPerHourNeeded,
       status,
       statusLabel,
     };
@@ -1640,20 +1774,28 @@
     const roll3 = computeRollingStats(daily, 3);
     const roll7 = daily.length >= 7 ? computeRollingStats(daily, 7) : null;
 
-    // 1. Hero KPI: Today's Nutrition Goal, Pace & Digested mL Needed
+    // 1. Hero KPI: Time-Based Daily Calorie Tracker (7:00 AM -> 7:00 AM cycle)
+    const calPace = computeDailyCaloriePace(daily, state.weightGrams);
     const digBadge = document.getElementById('kpi-dig-pct');
-    digBadge.textContent = `${formatPct(latest.pctTargetDigested)} target`;
-    digBadge.className = `kpi-badge ${latest.pctTargetDigested >= 0.9 ? 'good' : latest.pctTargetDigested < 0.8 ? 'warn' : ''}`.trim();
-    document.getElementById('kpi-dig-val').textContent = `${Math.round(latest.totalDigested)} mL`;
+    const digValEl = document.getElementById('kpi-dig-val');
 
-    const digDeltaHtml = prev
+    if (calPace && calPace.isActiveCycle) {
+      digBadge.textContent = `${formatDurationHoursMins(calPace.remainingMs)} to 7 AM`;
+      digBadge.className = 'kpi-badge';
+      digValEl.textContent = `${Math.round(calPace.actualMl)} mL`;
+    } else {
+      digBadge.textContent = `${formatPct(latest.pctTargetDigested)} target`;
+      digBadge.className = `kpi-badge ${latest.pctTargetDigested >= 0.9 ? 'good' : latest.pctTargetDigested < 0.8 ? 'warn' : ''}`.trim();
+      digValEl.textContent = `${Math.round(latest.totalDigested)} mL`;
+    }
+
+    const digDeltaHtml = prev && !(calPace && calPace.isFreshCycleEmpty)
       ? formatDeltaBadge((latest.pctTargetDigested - prev.pctTargetDigested) * 100, '%', true)
       : '';
     const digRollHtml = (roll3 && roll3.volCount >= 2)
       ? `<span><strong>${roll3.isFullDaysOnly ? `${roll3.volCount} full-day avg:` : `${roll3.volCount}d avg:`}</strong> ${Math.round(roll3.avgDigestedMl)} mL/day (${formatPct(roll3.avgPctTargetDigested)})</span>`
       : '';
 
-    const calPace = computeDailyCaloriePace(daily, state.weightGrams);
     const calLabelEl = document.getElementById('kpi-cal-label');
     const calStatusEl = document.getElementById('kpi-cal-status');
     const calValLabelEl = document.getElementById('kpi-cal-val-label');
@@ -1666,100 +1808,129 @@
     if (calPace && calPace.hasKcal) {
       const {
         guideline,
+        isActiveCycle,
+        isFreshCycleEmpty,
         isComplete,
         actualKcal,
-        paceKcal,
-        expectedFeeds,
-        remainingFeeds,
+        expectedByNowKcal,
+        paceDeltaKcal,
+        remainingMs,
+        feedCount,
+        totalFed,
         currentKcalPerOz,
         kcalToMin,
+        kcalToMax,
         mlNeededForMin,
         mlNeededForMax,
         totalMlForMin,
-        mlPerRemainingFeed,
+        kcalPerHourNeeded,
+        mlPerHourNeeded,
         status,
         statusLabel,
       } = calPace;
 
+      const timeLeftStr = formatDurationHoursMins(remainingMs);
+      const nowTimeLabel = formatTime(calPace.now);
+
       if (calLabelEl) {
-        calLabelEl.textContent = isComplete ? 'Latest Day Nutrition' : "Today's Nutrition Goal & Pace";
+        calLabelEl.textContent = isActiveCycle
+          ? "Today's Calorie Tracker (7 AM Cycle)"
+          : `${formatMonthDay(latest.dateInfo)} Calorie Summary`;
       }
       if (calStatusEl) {
         calStatusEl.textContent = statusLabel;
         calStatusEl.className = `kpi-badge ${status}`;
       }
       if (calValLabelEl) {
-        calValLabelEl.textContent = isComplete ? 'Final Calories' : 'Projected Pace';
+        calValLabelEl.textContent = isActiveCycle ? 'Taken In Today' : 'Final Calories';
       }
       if (calValEl) {
-        calValEl.textContent = isComplete ? `${Math.round(actualKcal)} kcal` : `~${Math.round(paceKcal)} kcal`;
+        calValEl.textContent = `${Math.round(actualKcal)} kcal`;
       }
       if (calMetaEl) {
-        calMetaEl.innerHTML = isComplete
-          ? `<span>${formatMonthDay(latest.dateInfo)} final • of ${Math.round(latest.totalFed)} mL offered • ${latest.feedCount} feeds</span>${digDeltaHtml}`
-          : `<span>${Math.round(actualKcal)} kcal so far • of ${Math.round(latest.totalFed)} mL offered • ${latest.feedCount}/${expectedFeeds} feeds</span>${digDeltaHtml}`;
+        if (isActiveCycle) {
+          const paceSign = paceDeltaKcal >= 0 ? '+' : '';
+          const paceWord = paceDeltaKcal >= 0 ? 'ahead' : 'behind';
+          const paceText = isFreshCycleEmpty
+            ? `New 7 AM cycle started • Yesterday: ${Math.round(latest.totalDigested)} mL`
+            : `${feedCount} feed${feedCount === 1 ? '' : 's'} • ${paceSign}${Math.round(paceDeltaKcal)} kcal ${paceWord} of ${nowTimeLabel} pace (~${Math.round(expectedByNowKcal)} kcal)`;
+          calMetaEl.innerHTML = `<span>${paceText}</span>`;
+        } else {
+          calMetaEl.innerHTML = `<span>${formatMonthDay(latest.dateInfo)} final • of ${Math.round(totalFed)} mL offered • ${feedCount} feeds</span>${digDeltaHtml}`;
+        }
       }
       if (heroNeedEl) {
         if (kcalToMin <= 0) {
           heroNeedEl.className = 'kpi-hero-need is-met';
-          const metSub = mlNeededForMax > 0
-            ? `+${mlNeededForMax} mL to ${guideline.kcalMax} kcal upper bound`
-            : `Above ${guideline.kcalMax} kcal window (${(actualKcal / guideline.weightKg).toFixed(0)} kcal/kg)`;
+          const metSub = isActiveCycle
+            ? (kcalToMax > 0
+                ? `${timeLeftStr} to 7 AM reset • +${Math.round(kcalToMax)} kcal (~${mlNeededForMax} mL) to max`
+                : `${timeLeftStr} to 7 AM reset • ${(actualKcal / guideline.weightKg).toFixed(0)} kcal/kg`)
+            : (mlNeededForMax > 0
+                ? `+${mlNeededForMax} mL to ${guideline.kcalMax} kcal upper bound`
+                : `Above ${guideline.kcalMax} kcal window (${(actualKcal / guideline.weightKg).toFixed(0)} kcal/kg)`);
           heroNeedEl.innerHTML = `
             <span class="kpi-need-kicker">Daily Min Reached</span>
             <span class="kpi-need-val">✓ ${guideline.kcalMin}+ kcal met</span>
             <span class="kpi-need-sub">${metSub}</span>
           `;
-        } else if (!isComplete) {
+        } else if (isActiveCycle) {
           heroNeedEl.className = 'kpi-hero-need is-need';
-          const perFeedTxt = remainingFeeds > 0
-            ? `~${mlPerRemainingFeed} mL/feed (${remainingFeeds} left) • `
+          const rateTxt = kcalPerHourNeeded > 0
+            ? ` • ~${Math.round(kcalPerHourNeeded)} kcal/hr (~${Math.ceil(mlPerHourNeeded)} mL/hr)`
             : '';
           heroNeedEl.innerHTML = `
-            <span class="kpi-need-kicker">Need To Hold Today</span>
-            <span class="kpi-need-val">${mlNeededForMin} mL more</span>
-            <span class="kpi-need-sub">${perFeedTxt}${totalMlForMin} mL day min</span>
+            <span class="kpi-need-kicker">Needed Before 7 AM Reset</span>
+            <span class="kpi-need-val">${Math.round(kcalToMin)} kcal <span class="kpi-need-ml">(~${mlNeededForMin} mL)</span></span>
+            <span class="kpi-need-sub">${timeLeftStr} left${rateTxt}</span>
           `;
         } else {
           heroNeedEl.className = 'kpi-hero-need is-short';
           heroNeedEl.innerHTML = `
             <span class="kpi-need-kicker">Short Of Min Goal</span>
-            <span class="kpi-need-val">${mlNeededForMin} mL short</span>
-            <span class="kpi-need-sub">${Math.round(kcalToMin)} kcal under ${guideline.kcalMin} min (needed ${totalMlForMin} mL)</span>
+            <span class="kpi-need-val">${Math.round(kcalToMin)} kcal short</span>
+            <span class="kpi-need-sub">~${mlNeededForMin} mL under ${guideline.kcalMin} kcal min (needed ${totalMlForMin} mL)</span>
           `;
         }
       }
       if (calBarEl) {
-        const scaleMax = Math.max(guideline.kcalMax * 1.22, paceKcal * 1.08, actualKcal * 1.08, 600);
+        const scaleMax = Math.max(guideline.kcalMax * 1.22, actualKcal * 1.08, 600);
         const winLeft = Math.max(0, Math.min(100, (guideline.kcalMin / scaleMax) * 100));
         const winWidth = Math.max(2, Math.min(100 - winLeft, ((guideline.kcalMax - guideline.kcalMin) / scaleMax) * 100));
         const actualPct = Math.max(0, Math.min(100, (actualKcal / scaleMax) * 100));
-        const markerPct = Math.max(2, Math.min(98, (paceKcal / scaleMax) * 100));
+        const expectedPct = Math.max(1.5, Math.min(98.5, (expectedByNowKcal / scaleMax) * 100));
+        const markerHtml = isActiveCycle
+          ? `<div class="kpi-cal-marker is-clock ${status}" style="left:${expectedPct.toFixed(1)}%" title="Expected by ${nowTimeLabel}: ${Math.round(expectedByNowKcal)} kcal"></div>`
+          : '';
+        const clockTickHtml = isActiveCycle && Math.abs(expectedPct - winLeft) > 8
+          ? `<span class="kpi-cal-tick is-clock" style="left:${expectedPct.toFixed(1)}%">Now ~${Math.round(expectedByNowKcal)}</span>`
+          : '';
         calBarEl.innerHTML = `
           <div class="kpi-cal-track">
             <div class="kpi-cal-actual" style="width:${actualPct.toFixed(1)}%"></div>
             <div class="kpi-cal-window" style="left:${winLeft.toFixed(1)}%;width:${winWidth.toFixed(1)}%"></div>
-            <div class="kpi-cal-marker ${status}" style="left:${markerPct.toFixed(1)}%"></div>
+            ${markerHtml}
           </div>
           <div class="kpi-cal-ticks">
+            ${clockTickHtml}
             <span class="kpi-cal-tick is-goal" style="left:${winLeft.toFixed(1)}%">${guideline.kcalMin}</span>
             <span class="kpi-cal-tick is-goal" style="left:${(winLeft + winWidth).toFixed(1)}%">${guideline.kcalMax}</span>
           </div>
         `;
       }
       if (calSubEl) {
-        const goalHtml = `<span><strong>Goal:</strong> ${guideline.kcalMin}–${guideline.kcalMax} kcal/d (${totalMlForMin}+ mL at ${currentKcalPerOz} kcal/oz)</span>`;
+        const goalHtml = `<span><strong>Goal:</strong> ${guideline.kcalMin}–${guideline.kcalMax} kcal/24h (${totalMlForMin}+ mL at ${currentKcalPerOz} kcal/oz)</span>`;
         const rightHtml = digRollHtml || (isComplete ? `<span>${(actualKcal / guideline.weightKg).toFixed(0)} kcal/kg</span>` : '');
         calSubEl.innerHTML = `${goalHtml}${rightHtml}`;
       }
     } else if (calPace) {
       const { guideline, mlNeededForMin, totalMlForMin } = calPace;
-      if (calLabelEl) calLabelEl.textContent = "Today's Nutrition Goal & Pace";
+      if (calLabelEl) calLabelEl.textContent = "Today's Calorie Tracker (7 AM Cycle)";
       if (calStatusEl) {
         calStatusEl.textContent = 'No kcal data';
         calStatusEl.className = 'kpi-badge';
       }
-      if (calValLabelEl) calValLabelEl.textContent = 'Projected Pace';
+      if (calValLabelEl) calValLabelEl.textContent = 'Taken In Today';
       if (calValEl) calValEl.textContent = '—';
       if (calMetaEl) {
         calMetaEl.innerHTML = `<span>of ${Math.round(latest.totalFed)} mL offered • Record Milk Fortification to track kcal</span>${digDeltaHtml}`;
@@ -1774,7 +1945,7 @@
         } else {
           heroNeedEl.className = 'kpi-hero-need is-need';
           heroNeedEl.innerHTML = `
-            <span class="kpi-need-kicker">Volume Target Remaining</span>
+            <span class="kpi-need-kicker">Needed Before 7 AM Reset</span>
             <span class="kpi-need-val">${mlNeededForMin} mL more</span>
             <span class="kpi-need-sub">to reach ${totalMlForMin} mL AAP volume min</span>
           `;
@@ -1782,7 +1953,7 @@
       }
       if (calBarEl) calBarEl.innerHTML = '';
       if (calSubEl) {
-        calSubEl.innerHTML = `<span><strong>Goal:</strong> ${guideline.kcalMin}–${guideline.kcalMax} kcal/d (${guideline.mlMin}–${guideline.mlMax} mL/d)</span>${digRollHtml}`;
+        calSubEl.innerHTML = `<span><strong>Goal:</strong> ${guideline.kcalMin}–${guideline.kcalMax} kcal/24h (${guideline.mlMin}–${guideline.mlMax} mL/d)</span>${digRollHtml}`;
       }
     }
 
@@ -1862,7 +2033,8 @@
 
   function computeTrialDials(allFeeds, daily = state.daily, scope = state.trialScope) {
     const { feeds, label } = selectTrialFeeds(allFeeds, scope);
-    const fullDays = (daily || []).filter((d) => d.weight >= 0.9);
+    const typicalFullDays = (daily || []).filter((d) => d.weight >= 0.9 && d.feeds.length >= 6);
+    const fullDays = typicalFullDays.length ? typicalFullDays : (daily || []).filter((d) => d.weight >= 0.9);
     const refDailyMl = fullDays.length
       ? fullDays[fullDays.length - 1].totalFed
       : daily && daily.length
@@ -1871,7 +2043,8 @@
 
     const dayFullMlMap = new Map();
     for (const d of daily || []) {
-      const fullMl = d.weight >= 0.9 || !fullDays.length ? d.totalFed : refDailyMl;
+      const isFullDay = d.weight >= 0.9 && (!typicalFullDays.length || d.feeds.length >= 6);
+      const fullMl = isFullDay || !fullDays.length ? d.totalFed : refDailyMl;
       dayFullMlMap.set(d.dateKey, fullMl);
     }
 
@@ -1889,22 +2062,23 @@
     let nightCount = 0;
 
     for (const f of feeds) {
-      const dayFullMl = dayFullMlMap.get(f.dateKey) || refDailyMl || f.amountBottle;
+      const effBottle = f.amountEffectiveBottle;
+      const dayFullMl = dayFullMlMap.get(f.dateKey) || refDailyMl || effBottle;
       const invDay = dayFullMl > 0 ? 1 / dayFullMl : 0;
 
-      dayEquivalents += f.amountBottle * invDay;
+      dayEquivalents += effBottle * invDay;
       sumDigestedShare += f.amountDigested * invDay;
       if (f.digestedKcal !== null) {
         sumDigestedKcalShare += f.digestedKcal * invDay;
-        kcalDayEquivalents += f.amountBottle * invDay;
+        kcalDayEquivalents += effBottle * invDay;
       }
       sumEmesisShare += f.emesis * invDay;
-      sumBottle += f.amountBottle;
+      sumBottle += effBottle;
       sumPO += f.amountPO;
       if (f.emesis > 0) episodes++;
 
       if (OVERNIGHT_SLOTS.has(f.slot)) {
-        nightBottle += f.amountBottle;
+        nightBottle += effBottle;
         nightPO += f.amountPO;
         nightCount++;
       }
@@ -2589,12 +2763,13 @@
         let sumBottle = 0;
 
         for (const f of g.feeds) {
-          const dayFullMl = dayFullMlMap.get(f.dateKey) || refDailyMl || f.amountBottle;
-          const emesisStack = Math.max(0, f.amountBottle - f.amountDiscarded - f.amountDigested);
+          const effBottle = f.amountEffectiveBottle;
+          const dayFullMl = dayFullMlMap.get(f.dateKey) || refDailyMl || effBottle;
+          const emesisStack = Math.max(0, effBottle - f.amountDiscarded - f.amountDigested);
           const invDay = dayFullMl > 0 ? 1 / dayFullMl : 0;
 
-          sumBottle += f.amountBottle;
-          dayEquivalents += f.amountBottle * invDay;
+          sumBottle += effBottle;
+          dayEquivalents += effBottle * invDay;
           sumDigestedShare += f.amountDigested * invDay;
           sumEmesisStackShare += emesisStack * invDay;
           sumEmesisRawShare += f.emesis * invDay;
@@ -3197,9 +3372,12 @@
   // Helper to summarize feeds in a (day, slot) bucket
   function summarizeBucket(bucket) {
     if (!bucket || !bucket.length) return null;
-    const avgPct = bucket.reduce((s, f) => s + f.pctPO, 0) / bucket.length;
+    const validPctFeeds = bucket.filter((f) => f.pctPO !== null);
+    const avgPct = validPctFeeds.length
+      ? validPctFeeds.reduce((s, f) => s + f.pctPO, 0) / validPctFeeds.length
+      : 0;
     const totalPO = bucket.reduce((s, f) => s + f.amountPO, 0);
-    const totalBottle = bucket.reduce((s, f) => s + f.amountBottle, 0);
+    const totalBottle = bucket.reduce((s, f) => s + f.amountEffectiveBottle, 0);
     const totalTubed = bucket.reduce((s, f) => s + f.amountTubed, 0);
     const totalDiscarded = bucket.reduce((s, f) => s + f.amountDiscarded, 0);
     const totalDigested = bucket.reduce((s, f) => s + f.amountDigested, 0);
@@ -3613,7 +3791,10 @@
         const sumPO = g.feeds.reduce((s, f) => s + f.amountPO, 0);
         const sumEmesis = g.feeds.reduce((s, f) => s + f.emesis, 0);
         const episodes = g.feeds.filter((f) => f.emesis > 0).length;
-        const avgPctPO = g.feeds.reduce((s, f) => s + f.pctPO, 0) / count;
+        const validPctFeeds = g.feeds.filter((f) => f.pctPO !== null);
+        const avgPctPO = validPctFeeds.length
+          ? validPctFeeds.reduce((s, f) => s + f.pctPO, 0) / validPctFeeds.length
+          : 0;
         const avgEmesis = sumEmesis / count;
         const pctHeldDown = sumEntered > 0 ? Math.max(0, sumEntered - sumEmesis) / sumEntered : null;
         return {
@@ -3741,6 +3922,10 @@
           slotLabel = formatTime(f.startTime);
           timeStr = f.slot;
         }
+        const carryHtml =
+          f.amountCarriedOver > 0
+            ? `<span class="feed-carry-tag">${Math.round(f.amountCarriedOver)} mL carried over</span>`
+            : '';
         const discHtml =
           f.amountDiscarded > 0
             ? `<span class="feed-disc-tag">${Math.round(f.amountDiscarded)} mL disc.</span>`
@@ -3748,6 +3933,9 @@
         const tubedStr = f.amountTubed > 0 ? ` (${Math.round(f.amountTubed)} tubed)` : '';
         const emesisHtml =
           f.emesis > 0 ? `<span class="feed-emesis-tag">${Math.round(f.emesis)} mL emesis</span>` : '';
+        const poVolText = f.amountCarriedOver > 0
+          ? `${Math.round(f.amountPO)} mL PO (of ${Math.round(f.amountBottle)}) • ${Math.round(f.amountDigested)} dig.`
+          : `${Math.round(f.amountPO)}/${Math.round(f.amountBottle)} mL${tubedStr} • ${Math.round(f.amountDigested)} dig.`;
         const chipsHtml = chips.length
           ? `<div class="feed-tags">${chips
               .map((c) => {
@@ -3769,7 +3957,8 @@
               </div>
               <div class="feed-stats">
                 <span class="po-pill">${formatPct(f.pctPO)}</span>
-                <span class="feed-po-vol">${Math.round(f.amountPO)}/${Math.round(f.amountBottle)} mL${tubedStr} • ${Math.round(f.amountDigested)} dig.</span>
+                <span class="feed-po-vol">${poVolText}</span>
+                ${carryHtml}
                 ${discHtml}
                 ${emesisHtml}
               </div>
@@ -3846,8 +4035,7 @@
     const eightPlusDays = daily.filter((d) => d.feedCount >= TARGET_FEEDS_PER_DAY);
     const refFullDayMl = eightPlusDays.length ? eightPlusDays[eightPlusDays.length - 1].totalFed : 0;
 
-    const now = new Date();
-    const todaySerial = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
+    const todaySerial = getCurrentCycleWindow(new Date()).cycleSerial;
     const firstSerial = daily[0].serial;
     const latestSerial = daily[daily.length - 1].serial;
     const bySerial = new Map(daily.map((d) => [d.serial, d]));

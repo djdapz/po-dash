@@ -551,6 +551,12 @@ h1 {
   line-height: 1.2;
 }
 
+.kpi-need-ml {
+  font-size: 0.85em;
+  font-weight: 600;
+  opacity: 0.82;
+}
+
 .kpi-hero-need.is-met .kpi-need-val {
   color: var(--good);
 }
@@ -600,7 +606,7 @@ h1 {
   bottom: 0;
   left: 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--primary) 45%, transparent);
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
 }
 
 .kpi-cal-marker {
@@ -612,6 +618,13 @@ h1 {
   transform: translate(-50%, -50%);
   border: 2.5px solid var(--surface);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 20%, transparent);
+}
+
+.kpi-cal-marker.is-clock {
+  width: 5px;
+  height: 16px;
+  border-radius: 999px;
+  border-width: 1.5px;
 }
 
 .kpi-cal-marker.good {
@@ -645,6 +658,10 @@ h1 {
 
 .kpi-cal-tick.is-goal {
   color: var(--good);
+}
+
+.kpi-cal-tick.is-clock {
+  color: var(--text-muted);
 }
 
 .kpi-hero-footer {
@@ -1754,6 +1771,15 @@ h2 {
   font-size: 0.72rem;
 }
 
+.feed-carry-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 0.72rem;
+}
+
 .feed-tags {
   display: flex;
   flex-wrap: wrap;
@@ -2579,6 +2605,70 @@ h2 {
   :root:not([data-theme="light"]) .log-chip-good.active {
     color: #091418;
   }
+}
+
+/* Carry-over bottle prefill notice */
+.log-carryover-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.log-carryover-banner.hidden {
+  display: none;
+}
+
+.log-carryover-reset {
+  appearance: none;
+  border: 1px solid var(--primary);
+  background: var(--surface);
+  color: var(--primary);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.log-carryover-reset.hidden {
+  display: none;
+}
+
+.log-carryover-reset:active {
+  transform: scale(0.96);
+}
+
+/* Inline per-feed leftover disposition selector */
+.log-leftover-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.log-leftover-inline.hidden {
+  display: none;
+}
+
+.log-leftover-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text);
 }
 
 /* Live feed preview strip */

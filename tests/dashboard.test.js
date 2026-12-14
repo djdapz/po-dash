@@ -134,7 +134,7 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
 
   // Expose internals cleanly inside the VM only
   const hook =
-    'globalThis.__app = { state, parseCSV, normalizeSlot, parseClockTime, slotFromMinutes, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeFortificationGroups, computeIntakeGuideline, gramsToLbsOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderKPIs, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
+    'globalThis.__app = { state, parseCSV, normalizeSlot, parseClockTime, slotFromMinutes, getCurrentCycleWindow, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeFortificationGroups, computeIntakeGuideline, gramsToLbsOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderKPIs, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
   const instrumented = APP_JS.replace(
     "document.addEventListener('DOMContentLoaded'",
     `${hook} document.addEventListener('DOMContentLoaded'`
@@ -227,17 +227,22 @@ describe('Parsing & normalization', () => {
       // Blank Time Started at 2:15 PM -> inferred 1:30 PM -> 5 (2 PM)
       ['12/12/2026 14:15:00', 95, 0, '', '', 0, '', '', '', '', '', ''],
       // Blank Time Started + blank Date submitted at 12:15 AM Dec 13 -> inferred 11:30 PM Dec 12 -> Dec 12, 8 (11 PM)
+      // Blank Time Started submitted at 12:15 AM Dec 13 -> inferred 11:30 PM Dec 12 -> Dec 12 cycle, 8 (11 PM)
       ['12/13/2026 0:15:00', 95, 10, '', '', 0, '', '', '', '', '', ''],
-      // Blank Time Started submitted at 12:55 AM Dec 13 -> inferred 12:10 AM Dec 13 -> Dec 13, 1 (12/2 AM)
+      // Blank Time Started submitted at 12:55 AM Dec 13 -> inferred 12:10 AM Dec 13 -> STILL Dec 12 cycle (< 7 AM), 1 (12/2 AM)
       ['12/13/2026 0:55:00', 95, 8, '', '', 0, '', '', '', '', '', ''],
+      // Explicit pre-7 AM clock time 6:45 AM Dec 13 -> STILL Dec 12 cycle, 2 (4/5 AM)
+      ['12/13/2026 7:20:00', 95, 5, '6:45 AM', '12/13/2026', 0, '', '', '', '', '', ''],
+      // Explicit post-7 AM clock time 7:15 AM Dec 13 -> starts Dec 13 cycle, 3 (8 AM)
+      ['12/13/2026 8:00:00', 95, 0, '7:15 AM', '12/13/2026', 0, '', '', '', '', '', ''],
       // Explicit clock time override (backfill)
       ['12/13/2026 17:00:00', 95, 0, '11:20 AM', '12/13/2026', 0, '', '', '', '', '', ''],
     ]);
 
     const { feeds, daily } = app.processCSV(csv);
-    assert.equal(feeds.length, 5);
+    assert.equal(feeds.length, 7);
 
-    // 1. Legacy slot on Dec 12
+    // 1. Legacy slot on Dec 12 (8 AM starts the Dec 12 cycle)
     assert.equal(feeds[0].dateKey, '2026-12-12');
     assert.equal(feeds[0].slot, '3 (8 AM)');
     assert.equal(feeds[0].timeSource, 'slot');
@@ -256,17 +261,27 @@ describe('Parsing & normalization', () => {
     assert.equal(feeds[2].startTime.getHours(), 23);
     assert.equal(feeds[2].startTime.getMinutes(), 30);
 
-    // 4. Post-midnight: 12:55 AM Dec 13 - 45 min -> 12:10 AM Dec 13 (1 (12/2 AM))
-    assert.equal(feeds[3].dateKey, '2026-12-13');
+    // 4. Post-midnight < 7 AM: 12:55 AM Dec 13 - 45 min -> 12:10 AM Dec 13 -> Dec 12 cycle (1 (12/2 AM))
+    assert.equal(feeds[3].dateKey, '2026-12-12');
     assert.equal(feeds[3].slot, '1 (12/2 AM)');
     assert.equal(feeds[3].timeSource, 'inferred');
     assert.equal(feeds[3].startTime.getHours(), 0);
     assert.equal(feeds[3].startTime.getMinutes(), 10);
 
-    // 5. Explicit clock time "11:20 AM" -> 4 (11 AM)
-    assert.equal(feeds[4].dateKey, '2026-12-13');
-    assert.equal(feeds[4].slot, '4 (11 AM)');
+    // 5. 6:45 AM Dec 13 (< 7:00 AM cutoff) -> Dec 12 cycle (2 (4/5 AM))
+    assert.equal(feeds[4].dateKey, '2026-12-12');
+    assert.equal(feeds[4].slot, '2 (4/5 AM)');
     assert.equal(feeds[4].timeSource, 'clock');
+
+    // 6. 7:15 AM Dec 13 (>= 7:00 AM cutoff) -> starts Dec 13 cycle (3 (8 AM))
+    assert.equal(feeds[5].dateKey, '2026-12-13');
+    assert.equal(feeds[5].slot, '3 (8 AM)');
+    assert.equal(feeds[5].timeSource, 'clock');
+
+    // 7. Explicit clock time "11:20 AM" -> Dec 13 cycle (4 (11 AM))
+    assert.equal(feeds[6].dateKey, '2026-12-13');
+    assert.equal(feeds[6].slot, '4 (11 AM)');
+    assert.equal(feeds[6].timeSource, 'clock');
 
     // Expanded table renders inferred start time with ~ prefix
     app.state.feeds = feeds;
@@ -369,7 +384,7 @@ describe('Clinical & metric formulas', () => {
     const { app } = createAppSandbox();
     const csv = makeCSV([
       // Tubed leftovers + emesis: 95 - 0 - 13 = 82 mL digested
-      ['12/12/2026 2:30:00', 95, 17, '1 (2 AM)', '12/12/2026', 13, '', 'Wide', 'T', '', 'Tubed', '24. Cal'],
+      ['12/12/2026 8:30:00', 95, 17, '3 (8 AM)', '12/12/2026', 13, '', 'Wide', 'T', '', 'Tubed', '24. Cal'],
       // Discarded leftovers + 0 emesis: 95 - 8 - 0 = 87 mL digested (NOT 79!)
       ['12/12/2026 11:30:00', 95, 8, '4 (11 AM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
       // Extreme emesis clamping: emesis > entered clamps digested to 0
@@ -409,6 +424,63 @@ describe('Clinical & metric formulas', () => {
     assert.ok(Math.abs(d.totalDigestedPO + d.totalDigestedTubed - 169) < 1e-9);
   });
 
+  it('excludes Carry Over leftover milk from penalties and double-counting while keeping it a one-off event', () => {
+    const { app, charts, getEl } = createAppSandbox();
+    const csv = makeCSV([
+      // Baseline feed sets Discarded / None / 95 mL
+      ['12/13/2026 8:30:00', 95, 0, '8:00 AM', '12/13/2026', 0, '', 'Narrow', 'T', '', 'Discarded', 'None'],
+      // Feed 2: 95 mL bottle, 40 mL Carry Over -> 55 mL PO, 55 mL effective offered, 100% PO, 0 discarded
+      ['12/13/2026 11:30:00', 95, 40, '11:00 AM', '12/13/2026', 0, '', '', '', '', 'Carry Over', ''],
+      // Feed 3: offers the carried-over 40 mL bottle, leaves 10 mL (blank leftover MUST inherit Discarded, NOT Carry Over!)
+      ['12/13/2026 12:30:00', 40, 10, '12:15 PM', '12/13/2026', 0, '', '', '', '', '', ''],
+      // Feed 4: back to normal 95 mL bottle, all finished
+      ['12/13/2026 15:30:00', 95, 0, '3:00 PM', '12/13/2026', 0, '', '', '', '', '', ''],
+    ]);
+
+    const { feeds, daily } = app.processCSV(csv);
+    assert.equal(feeds.length, 4);
+
+    // Feed 2 (Carry Over)
+    assert.equal(feeds[1].isCarryOver, true);
+    assert.equal(feeds[1].isDiscarded, false);
+    assert.equal(feeds[1].amountCarriedOver, 40);
+    assert.equal(feeds[1].amountDiscarded, 0);
+    assert.equal(feeds[1].amountTubed, 0);
+    assert.equal(feeds[1].amountEffectiveBottle, 55);
+    assert.equal(feeds[1].amountPO, 55);
+    assert.equal(feeds[1].pctPO, 1); // Not penalized for carried-over milk!
+    assert.equal(feeds[1].amountDigested, 55);
+
+    // Feed 3 (Follow-up on carried-over 40 mL bottle) inherits Discarded (NOT Carry Over)
+    assert.equal(feeds[2].isCarryOver, false);
+    assert.equal(feeds[2].isDiscarded, true);
+    assert.equal(feeds[2].leftoverAction, 'Discarded');
+    assert.equal(feeds[2].amountEffectiveBottle, 40);
+    assert.equal(feeds[2].amountPO, 30);
+    assert.equal(feeds[2].amountDiscarded, 10);
+    assert.equal(feeds[2].amountDigested, 30);
+
+    // Daily total: 95 + 55 + 40 + 95 = 285 mL net offered (ZERO double-counting of the 40 mL!)
+    assert.equal(daily.length, 1);
+    const d = daily[0];
+    assert.equal(d.totalFed, 285);
+    assert.equal(d.totalCarriedOver, 40);
+    assert.equal(d.totalPO, 275);
+    assert.equal(d.totalDiscarded, 10);
+    assert.equal(d.totalDigested, 275);
+    assert.ok(Math.abs(d.pctPO - 275 / 285) < 1e-9);
+
+    // Stacked digested bar sums strictly to net offered (285 mL), and expanded row tags Carry Over
+    app.state.feeds = feeds;
+    app.state.daily = daily;
+    app.state.expandedDays.add('2026-12-13');
+    app.renderAll();
+    const barDatasets = charts['chart-digested'].data.datasets.filter((ds) => ds.type === 'bar');
+    const stackSum = barDatasets.reduce((acc, ds) => acc + ds.data[0], 0);
+    assert.equal(stackSum, 285);
+    assert.ok(getEl('summary-tbody').innerHTML.includes('40 mL carried over'));
+  });
+
   it('computes weighted linear regression and excludes partial latest day from rolling full-day volume averages', () => {
     const { app } = createAppSandbox();
     const csv = makeCSV([
@@ -443,39 +515,63 @@ describe('Clinical & metric formulas', () => {
   it('flags completed days with < 8 feeds and accidental ≤5 min double-submits without false-flagging today or full legacy 7-feed days', () => {
     const { app } = createAppSandbox();
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const makeDay = (offsetDays) => {
-      const dt = new Date();
-      dt.setDate(dt.getDate() + offsetDays);
+    const cycleNow = app.getCurrentCycleWindow(new Date());
+    const makeCycleDay = (offsetDays) => {
+      const dt = new Date(
+        cycleNow.cycleDateInfo.year,
+        cycleNow.cycleDateInfo.month - 1,
+        cycleNow.cycleDateInfo.day + offsetDays
+      );
+      const nextDt = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + 1);
       return {
         str: `${dt.getMonth() + 1}/${dt.getDate()}/${dt.getFullYear()}`,
+        nextStr: `${nextDt.getMonth() + 1}/${nextDt.getDate()}/${nextDt.getFullYear()}`,
         label: `${MONTHS[dt.getMonth()]} ${dt.getDate()}`,
       };
     };
-    const dLegacy7 = makeDay(-3);
-    const dFull8 = makeDay(-2);
-    const dShort = makeDay(-1);
-    const dToday = makeDay(0);
+    const dLegacy7 = makeCycleDay(-3);
+    const dFull8 = makeCycleDay(-2);
+    const dShort = makeCycleDay(-1);
+    const dToday = makeCycleDay(0);
 
     const rows = [];
-    // 3 days ago: legacy 7x108 = 756 mL scheduled day (full volume vs 8x95 = 760 mL -> should NOT warn)
-    const slots7 = ['1 (12 AM)', '2 (4 AM)', '3 (8 AM)', '4 (11 AM)', '5 (2 PM)', '6 (5 PM)', '7 (8 PM)'];
-    slots7.forEach((slot, i) => {
-      rows.push([`${dLegacy7.str} ${i * 3 + 1}:15:00`, 108, 10, slot, dLegacy7.str, 0, '', '', '', '', '', '']);
+    // 3 days ago: legacy 7x108 = 756 mL scheduled day (7 AM cycle: 8 AM..8 PM on D, 12 AM & 4 AM on D+1) -> should NOT warn
+    const legacySlots = [
+      { d: dLegacy7.str, h: 8, slot: '3 (8 AM)' },
+      { d: dLegacy7.str, h: 11, slot: '4 (11 AM)' },
+      { d: dLegacy7.str, h: 14, slot: '5 (2 PM)' },
+      { d: dLegacy7.str, h: 17, slot: '6 (5 PM)' },
+      { d: dLegacy7.str, h: 20, slot: '7 (8 PM)' },
+      { d: dLegacy7.nextStr, h: 1, slot: '1 (12 AM)' },
+      { d: dLegacy7.nextStr, h: 5, slot: '2 (4 AM)' },
+    ];
+    legacySlots.forEach(({ d, h, slot }) => {
+      rows.push([`${d} ${h}:15:00`, 108, 10, slot, d, 0, '', '', '', '', '', '']);
     });
-    // 2 days ago: full 8x95 = 760 mL cue-based day (all blank Time Started -> should NOT warn)
-    for (let i = 0; i < 8; i++) {
-      rows.push([`${dFull8.str} ${i * 3 + 1}:15:00`, 95, 5, '', dFull8.str, 0, '', '', '', '', '', '']);
-    }
+    // 2 days ago: full 8x95 = 760 mL cue-based 7 AM cycle (8:15 AM..23:15 on D, 2:15 & 5:15 on D+1) -> should NOT warn
+    const cueHours8 = [
+      { d: dFull8.str, h: 8 },
+      { d: dFull8.str, h: 11 },
+      { d: dFull8.str, h: 14 },
+      { d: dFull8.str, h: 17 },
+      { d: dFull8.str, h: 20 },
+      { d: dFull8.str, h: 23 },
+      { d: dFull8.nextStr, h: 2 },
+      { d: dFull8.nextStr, h: 5 },
+    ];
+    cueHours8.forEach(({ d, h }) => {
+      rows.push([`${d} ${h}:15:00`, 95, 5, '', '', 0, '', '', '', '', '', '']);
+    });
     // Yesterday: only 6 cue-based feeds + 1 accidental double-submit 2 min apart -> flags low-feed-count AND possible-duplicate
-    rows.push([`${dShort.str} 2:15:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']);
-    rows.push([`${dShort.str} 5:15:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']);
-    rows.push([`${dShort.str} 8:15:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']);
-    rows.push([`${dShort.str} 8:17:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']); // <= 5 min double-submit
-    rows.push([`${dShort.str} 14:15:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']);
-    rows.push([`${dShort.str} 20:15:00`, 95, 0, '', dShort.str, 0, '', '', '', '', '', '']);
-    // Today (in progress): 2 cue-based feeds so far -> should NOT warn on low feed count
-    rows.push([`${dToday.str} 5:30:00`, 95, 0, '', dToday.str, 0, '', '', '', '', '', '']);
-    rows.push([`${dToday.str} 9:00:00`, 95, 0, '', dToday.str, 0, '', '', '', '', '', '']);
+    rows.push([`${dShort.str} 8:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
+    rows.push([`${dShort.str} 8:17:00`, 95, 0, '', '', 0, '', '', '', '', '', '']); // <= 5 min double-submit
+    rows.push([`${dShort.str} 11:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
+    rows.push([`${dShort.str} 14:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
+    rows.push([`${dShort.str} 17:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
+    rows.push([`${dShort.str} 20:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
+    // Today (current 7 AM cycle in progress): 2 cue-based feeds so far -> should NOT warn on low feed count
+    rows.push([`${dToday.str} 8:30:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
+    rows.push([`${dToday.str} 11:30:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
 
     const { daily } = app.processCSV(makeCSV(rows));
     const warnings = app.computeMissingDataWarnings(daily);
@@ -500,11 +596,11 @@ describe('Clinical & metric formulas', () => {
 describe('Charts, table & theme rendering invariants', () => {
   function sampleCSV() {
     return makeCSV([
-      ['12/10/2026 0:15:00', 100, 40, '1 (12 AM)', '12/10/2026', 10, 'Veg Oil', 'Wide', 'P', '', 'Tubed', '24. Cal'],
-      ['12/10/2026 4:15:00', 100, 30, '2 (4 AM)', '12/10/2026', 0, '', '', '', '', '', ''],
-      ['12/11/2026 0:15:00', 95, 20, '1 (2 AM)', '12/11/2026', 15, '', '', 'T', 'Longer clinical note here.', '', ''],
-      ['12/11/2026 4:15:00', 95, 10, '2 (5 AM)', '12/11/2026', 0, '', '', '', '', 'Discarded', 'None'],
-      ['12/12/2026 2:15:00', 95, 8, '1 (2 AM)', '12/12/2026', 5, 'Reflux Meds', '', '', '', 'Discarded', 'None'],
+      ['12/10/2026 8:15:00', 100, 40, '3 (8 AM)', '12/10/2026', 10, 'Veg Oil', 'Wide', 'P', '', 'Tubed', '24. Cal'],
+      ['12/10/2026 11:15:00', 100, 30, '4 (11 AM)', '12/10/2026', 0, '', '', '', '', '', ''],
+      ['12/11/2026 8:15:00', 95, 20, '3 (8 AM)', '12/11/2026', 15, '', '', 'T', 'Longer clinical note here.', '', ''],
+      ['12/11/2026 11:15:00', 95, 10, '4 (11 AM)', '12/11/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/12/2026 8:15:00', 95, 8, '3 (8 AM)', '12/12/2026', 5, 'Reflux Meds', '', '', '', 'Discarded', 'None'],
     ]);
   }
 
@@ -561,15 +657,32 @@ describe('Charts, table & theme rendering invariants', () => {
   it('normalizes Fortification Impact by day-share across different bottle sizes (7x108 mL vs 8x95 mL) with interactive Between-Feed Emesis sliders', () => {
     const { app, charts, getEl } = createAppSandbox();
     const rows = [];
-    // Day 1: 7 feeds x 108 mL = 756 mL (24 kcal/oz), 10% emesis on every feed
-    const slots7 = ['1 (12 AM)', '2 (4 AM)', '3 (8 AM)', '4 (11 AM)', '5 (2 PM)', '6 (5 PM)', '7 (8 PM)'];
-    slots7.forEach((slot, i) => {
-      rows.push([`12/10/2026 ${i * 3}:15:00`, 108, 20, slot, '12/10/2026', 10.8, '', 'Wide', 'T', '', 'Tubed', '24. Cal']);
+    // Day 1 (Dec 10 7 AM cycle): 7 feeds x 108 mL = 756 mL (24 kcal/oz), 10% emesis on every feed
+    const day1Feeds = [
+      { d: '12/10/2026', h: 8, slot: '3 (8 AM)' },
+      { d: '12/10/2026', h: 11, slot: '4 (11 AM)' },
+      { d: '12/10/2026', h: 14, slot: '5 (2 PM)' },
+      { d: '12/10/2026', h: 17, slot: '6 (5 PM)' },
+      { d: '12/10/2026', h: 20, slot: '7 (8 PM)' },
+      { d: '12/11/2026', h: 1, slot: '1 (12 AM)' },
+      { d: '12/11/2026', h: 4, slot: '2 (4 AM)' },
+    ];
+    day1Feeds.forEach(({ d, h, slot }) => {
+      rows.push([`${d} ${h}:15:00`, 108, 20, slot, d, 10.8, '', 'Wide', 'T', '', 'Tubed', '24. Cal']);
     });
-    // Day 2: 8 feeds x 95 mL = 760 mL (20 kcal/oz), 10% emesis on every feed
-    const slots8 = ['1 (2 AM)', '2 (5 AM)', '3 (8 AM)', '4 (11 AM)', '5 (2 PM)', '6 (5 PM)', '7 (8 PM)', '8 (11 PM)'];
-    slots8.forEach((slot, i) => {
-      rows.push([`12/11/2026 ${i * 3}:15:00`, 95, 10, slot, '12/11/2026', 9.5, '', '', '', '', 'Tubed', 'None']);
+    // Day 2 (Dec 11 7 AM cycle): 8 feeds x 95 mL = 760 mL (20 kcal/oz), 10% emesis on every feed
+    const day2Feeds = [
+      { d: '12/11/2026', h: 8, slot: '3 (8 AM)' },
+      { d: '12/11/2026', h: 11, slot: '4 (11 AM)' },
+      { d: '12/11/2026', h: 14, slot: '5 (2 PM)' },
+      { d: '12/11/2026', h: 17, slot: '6 (5 PM)' },
+      { d: '12/11/2026', h: 20, slot: '7 (8 PM)' },
+      { d: '12/11/2026', h: 23, slot: '8 (11 PM)' },
+      { d: '12/12/2026', h: 2, slot: '1 (2 AM)' },
+      { d: '12/12/2026', h: 5, slot: '2 (5 AM)' },
+    ];
+    day2Feeds.forEach(({ d, h, slot }) => {
+      rows.push([`${d} ${h}:15:00`, 95, 10, slot, d, 9.5, '', '', '', '', 'Tubed', 'None']);
     });
 
     const parsed = app.processCSV(makeCSV(rows));
@@ -690,17 +803,24 @@ describe('Charts, table & theme rendering invariants', () => {
   it('computes and renders the 4 Trial Decision Dials across Current Trial and All Unfort. scopes', () => {
     const { app, getEl } = createAppSandbox();
     const rows = [];
-    // Day 1 (full 760 mL unfortified tubed day): mixed PO (~78%), night ~75%, emesis ~6%
-    const slots8 = ['1 (2 AM)', '2 (5 AM)', '3 (8 AM)', '4 (11 AM)', '5 (2 PM)', '6 (5 PM)', '7 (8 PM)', '8 (11 PM)'];
-    slots8.forEach((slot, i) => {
-      const notFin = i === 0 ? 24 : i === 1 ? 24 : 18;
-      const em = i === 0 ? 20 : i === 7 ? 26 : 0;
-      rows.push([`12/11/2026 ${i * 3}:15:00`, 95, notFin, slot, '12/11/2026', em, '', 'Wide', 'T', '', 'Tubed', 'None']);
+    // Day 1 (Dec 10 full 760 mL unfortified tubed 7 AM cycle): mixed PO (~78%), night ~75%, emesis ~6%
+    const day1Feeds = [
+      { d: '12/10/2026', h: 8, slot: '3 (8 AM)', notFin: 18, em: 0 },
+      { d: '12/10/2026', h: 11, slot: '4 (11 AM)', notFin: 18, em: 0 },
+      { d: '12/10/2026', h: 14, slot: '5 (2 PM)', notFin: 18, em: 0 },
+      { d: '12/10/2026', h: 17, slot: '6 (5 PM)', notFin: 18, em: 0 },
+      { d: '12/10/2026', h: 20, slot: '7 (8 PM)', notFin: 18, em: 0 },
+      { d: '12/10/2026', h: 23, slot: '8 (11 PM)', notFin: 18, em: 26 },
+      { d: '12/11/2026', h: 2, slot: '1 (2 AM)', notFin: 24, em: 20 },
+      { d: '12/11/2026', h: 5, slot: '2 (5 AM)', notFin: 24, em: 0 },
+    ];
+    day1Feeds.forEach(({ d, h, slot, notFin, em }) => {
+      rows.push([`${d} ${h}:15:00`, 95, notFin, slot, d, em, '', 'Wide', 'T', '', 'Tubed', 'None']);
     });
-    // Day 2 morning: 2 fortified feeds (breaks streak)
+    // Pre-trial fortified overnight feeds (Dec 11 7 AM cycle: 2 AM & 5 AM Dec 12)
     rows.push(['12/12/2026 2:15:00', 95, 20, '1 (2 AM)', '12/12/2026', 13, '', '', '', '', 'Tubed', '24. Cal']);
     rows.push(['12/12/2026 5:15:00', 95, 40, '2 (5 AM)', '12/12/2026', 5, '', '', '', '', 'Tubed', '24. Cal']);
-    // Day 2 daytime: 3 tube-free unfortified feeds (Current Trial streak: 0 night feeds, 97.2% PO, 0% emesis)
+    // Dec 12 daytime: 3 tube-free unfortified feeds (Current Trial streak: 0 night feeds, 97.2% PO, 0% emesis)
     rows.push(['12/12/2026 8:15:00', 95, 0, '3 (8 AM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
     rows.push(['12/12/2026 11:15:00', 95, 8, '4 (11 AM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
     rows.push(['12/12/2026 14:15:00', 95, 0, '5 (2 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
@@ -816,97 +936,113 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(getEl('weight-equiv').textContent, '10 lb 15.8 oz');
   });
 
-  it("computes and renders the Hero Today's Nutrition Goal & Pace KPI with mL needed for daily minimum", () => {
+  it("computes and renders the time-based Hero Calorie Tracker across active 7 AM cycles, overnight, fresh morning reset, and completed days", () => {
     const { app, getEl } = createAppSandbox();
-    const slots8 = ['1 (2 AM)', '2 (5 AM)', '3 (8 AM)', '4 (11 AM)', '5 (2 PM)', '6 (5 PM)', '7 (8 PM)', '8 (11 PM)'];
-    const rows = [];
-    // Day 1 (completed 8x95 = 760 mL day)
-    slots8.forEach((slot, i) => {
-      rows.push([`12/11/2026 ${i * 3}:15:00`, 95, 10, slot, '12/11/2026', 0, '', 'Wide', 'T', '', 'Tubed', 'None']);
-    });
-    // Day 2 (partial: 5/8 feeds = 475 mL — 2x 24 kcal morning + 3x 20 kcal daytime, 449 mL digested)
-    rows.push(['12/12/2026 2:15:00', 95, 20, '1 (2 AM)', '12/12/2026', 13, '', '', '', '', 'Tubed', '24. Cal']);
-    rows.push(['12/12/2026 5:15:00', 95, 40, '2 (5 AM)', '12/12/2026', 5, '', '', '', '', 'Tubed', '24. Cal']);
-    rows.push(['12/12/2026 8:15:00', 95, 0, '3 (8 AM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
-    rows.push(['12/12/2026 11:15:00', 95, 8, '4 (11 AM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
-    rows.push(['12/12/2026 14:15:00', 95, 0, '5 (2 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None']);
+    const rows = [
+      // Completed prior cycle (Dec 11 7 AM cycle)
+      ['12/11/2026 8:15:00', 95, 0, '8:00 AM', '12/11/2026', 0, '', 'Narrow', 'T', '', 'Discarded', 'None'],
+      ['12/11/2026 14:15:00', 95, 0, '2:00 PM', '12/11/2026', 0, '', '', '', '', '', ''],
+      // Dec 12 7 AM cycle: 4 feeds = 372 mL digested (~252 kcal at 20 kcal/oz)
+      ['12/12/2026 8:15:00', 95, 0, '8:00 AM', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/12/2026 11:15:00', 95, 8, '11:00 AM', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/12/2026 14:15:00', 95, 0, '2:00 PM', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/12/2026 17:15:00', 95, 0, '5:00 PM', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+    ];
 
     const parsed = app.processCSV(makeCSV(rows));
     app.state.feeds = parsed.feeds;
     app.state.daily = parsed.daily;
     app.state.regression = parsed.regression;
 
-    const pace = app.computeDailyCaloriePace(parsed.daily, app.state.weightGrams);
-    assert.equal(pace.hasKcal, true);
-    assert.equal(pace.isComplete, false);
-    assert.equal(pace.currentKcalPerOz, 20); // projects remaining 3 feeds at current unfortified 20 kcal/oz
-    assert.equal(pace.expectedFeeds, 8);
-    assert.equal(pace.remainingFeeds, 3);
-    assert.equal(pace.actualMl, 449);
-    assert.equal(pace.mlNeededForMin, 200);
-    assert.equal(pace.totalMlForMin, 649);
-    assert.equal(pace.mlPerRemainingFeed, 67);
-    assert.equal(pace.status, 'good');
-    assert.equal(pace.statusLabel, 'On Track');
-    assert.ok(pace.paceKcal >= 462 && pace.paceKcal <= 555, `Expected pace inside 462-555, got ${pace.paceKcal}`);
+    // 1. Mid-cycle at 7:00 PM Dec 12 (12h elapsed = 50% of 24h cycle -> expected ~231 kcal; actual ~252 kcal -> Ahead)
+    const midCycleNow = new Date(2026, 11, 12, 19, 0, 0);
+    const paceMid = app.computeDailyCaloriePace(parsed.daily, app.state.weightGrams, midCycleNow);
+    assert.equal(paceMid.hasKcal, true);
+    assert.equal(paceMid.isActiveCycle, true);
+    assert.equal(paceMid.isComplete, false);
+    assert.equal(paceMid.actualMl, 372);
+    assert.ok(Math.abs(paceMid.elapsedFraction - 0.5) < 1e-6);
+    assert.equal(Math.round(paceMid.expectedByNowKcal), 231);
+    assert.ok(paceMid.paceDeltaKcal > 15, `Expected ahead of 7 PM pace, got ${paceMid.paceDeltaKcal}`);
+    assert.equal(paceMid.status, 'good');
+    assert.ok(paceMid.statusLabel.startsWith('Ahead +'));
+    assert.equal(Math.round(paceMid.remainingHours), 12);
+    assert.ok(paceMid.kcalToMin > 200 && paceMid.mlNeededForMin > 300);
 
+    // 2. Overnight at 2:00 AM Dec 13 (still inside Dec 12 7 AM cycle! 19h elapsed, 5h left -> behind linear pace)
+    const overnightNow = new Date(2026, 11, 13, 2, 0, 0);
+    const paceNight = app.computeDailyCaloriePace(parsed.daily, app.state.weightGrams, overnightNow);
+    assert.equal(paceNight.isActiveCycle, true);
+    assert.equal(paceNight.isFreshCycleEmpty, false);
+    assert.equal(Math.round(paceNight.remainingHours), 5);
+    assert.equal(paceNight.status, 'warn');
+    assert.ok(paceNight.statusLabel.startsWith('Behind -'));
+
+    // 3. Fresh morning reset at 7:20 AM Dec 13 (no feeds logged yet for Dec 13 -> 0 kcal, full 462 kcal needed)
+    const freshMorningNow = new Date(2026, 11, 13, 7, 20, 0);
+    const paceFresh = app.computeDailyCaloriePace(parsed.daily, app.state.weightGrams, freshMorningNow);
+    assert.equal(paceFresh.isActiveCycle, true);
+    assert.equal(paceFresh.isFreshCycleEmpty, true);
+    assert.equal(paceFresh.actualMl, 0);
+    assert.equal(paceFresh.actualKcal, 0);
+    assert.equal(Math.round(paceFresh.kcalToMin), 462);
+
+    // 4. Live renderKPIs() on an active cycle matching real-clock today + weight stepper sync
+    const liveCycle = app.getCurrentCycleWindow(new Date());
+    const d0 = liveCycle.cycleDateInfo;
+    const d0Str = `${d0.month}/${d0.day}/${d0.year}`;
+    const activeRows = [
+      [`${d0Str} 8:15:00`, 95, 0, '8:00 AM', d0Str, 0, '', 'Narrow', 'T', '', 'Discarded', 'None'],
+      [`${d0Str} 11:15:00`, 95, 5, '11:00 AM', d0Str, 0, '', '', '', '', 'Discarded', 'None'],
+    ];
+    const parsedActive = app.processCSV(makeCSV(activeRows));
+    app.state.feeds = parsedActive.feeds;
+    app.state.daily = parsedActive.daily;
+    app.state.regression = parsedActive.regression;
     app.initControls();
     app.renderKPIs();
-    assert.equal(getEl('kpi-cal-label').textContent, "Today's Nutrition Goal & Pace");
-    assert.equal(getEl('kpi-cal-val-label').textContent, 'Projected Pace');
-    assert.equal(getEl('kpi-cal-status').textContent, 'On Track');
-    assert.ok(getEl('kpi-cal-val').textContent.startsWith('~'));
-    assert.equal(getEl('kpi-dig-val').textContent, '449 mL');
-    assert.ok(getEl('kpi-dig-pct').textContent.includes('target'));
-    assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-need');
-    assert.ok(getEl('kpi-hero-need').innerHTML.includes('200 mL more'));
-    assert.ok(getEl('kpi-hero-need').innerHTML.includes('~67 mL/feed (3 left)'));
-    assert.ok(getEl('kpi-hero-need').innerHTML.includes('649 mL day min'));
-    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-window'));
-    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-marker good'));
-    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-ticks'));
-    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('>462<'));
-    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('>555<'));
-    assert.ok(getEl('kpi-cal-meta').innerHTML.includes('5/8 feeds'));
-    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('462–555 kcal/d'));
 
-    // Adjusting weight via up arrow (+10 g) live-updates both the KPI goal range and mL needed
+    assert.equal(getEl('kpi-cal-label').textContent, "Today's Calorie Tracker (7 AM Cycle)");
+    assert.equal(getEl('kpi-cal-val-label').textContent, 'Taken In Today');
+    assert.ok(getEl('kpi-cal-val').textContent.endsWith('kcal'));
+    assert.equal(getEl('kpi-dig-val').textContent, '185 mL');
+    assert.ok(getEl('kpi-dig-pct').textContent.includes('to 7 AM'));
+    assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-need');
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('Needed Before 7 AM Reset'));
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('kcal/hr'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-window'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-marker is-clock'));
+    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('kcal/24h'));
+
+    // Adjusting weight via up arrow (+10 g) live-updates KPI goal
+    const beforeSub = getEl('kpi-cal-sub').innerHTML;
     getEl('weight-up-btn').dispatch('click');
     assert.equal(app.state.weightGrams, 4634);
-    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('463–556 kcal/d'));
-    assert.ok(getEl('kpi-hero-need').innerHTML.includes('202 mL more'));
+    assert.notEqual(getEl('kpi-cal-sub').innerHTML, beforeSub);
 
-    // Completed day hitting goal: switches to final calories & green "Daily Min Reached" callout
+    // 5. Completed historical day hitting goal: shows Final Calories & green "Daily Min Reached"
     const completedRows = [
       ...rows,
-      ['12/12/2026 17:15:00', 95, 0, '6 (5 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
-      ['12/12/2026 20:15:00', 95, 0, '7 (8 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
-      ['12/12/2026 23:15:00', 95, 0, '8 (11 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/12/2026 20:15:00', 95, 0, '8:00 PM', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/12/2026 23:15:00', 95, 0, '11:00 PM', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/13/2026 2:15:00', 95, 0, '2:00 AM', '12/13/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ['12/13/2026 5:15:00', 95, 0, '5:00 AM', '12/13/2026', 0, '', '', '', '', 'Discarded', 'None'],
     ];
     const parsedFull = app.processCSV(makeCSV(completedRows));
     app.state.feeds = parsedFull.feeds;
     app.state.daily = parsedFull.daily;
     app.renderKPIs();
-    assert.equal(getEl('kpi-cal-label').textContent, 'Latest Day Nutrition');
     assert.equal(getEl('kpi-cal-val-label').textContent, 'Final Calories');
-    assert.ok(!getEl('kpi-cal-val').textContent.startsWith('~'));
     assert.equal(getEl('kpi-cal-status').textContent, 'In Goal');
     assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-met');
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('Daily Min Reached'));
 
-    // Completed day short of goal: shows red "Short Of Min Goal" callout with exact mL short
-    const shortRows = [
-      ...rows,
-      ['12/12/2026 17:15:00', 95, 65, '6 (5 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
-      ['12/12/2026 20:15:00', 95, 65, '7 (8 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
-      ['12/12/2026 23:15:00', 95, 65, '8 (11 PM)', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
-    ];
-    const parsedShort = app.processCSV(makeCSV(shortRows));
-    app.state.feeds = parsedShort.feeds;
-    app.state.daily = parsedShort.daily;
+    // 6. Completed historical day short of goal: shows red "Short Of Min Goal"
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
     app.renderKPIs();
     assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-short');
-    assert.ok(getEl('kpi-hero-need').innerHTML.includes('mL short'));
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('kcal short'));
   });
 
   it('draws per-day horizontal avg %PO lines and pills in %PO by Date and Time Started', () => {
@@ -1147,11 +1283,161 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
       fortification: 'None',
       bottleType: 'Narrow',
       nipple: 'T',
+      pendingCarryOverMl: null,
+      sheetLastBottleAmount: 95,
+      sheetLastLeftoverAction: 'Discarded',
     });
     assert.equal(res.today.feeds, 1);
     assert.equal(res.today.totalFedMl, 95);
     assert.equal(res.today.totalPoMl, 80);
     assert.equal(res.today.digestedMl, 75);
+  });
+
+  it('handles Carry Over prefill, chained Carry Over, normal-bottle snap-back, and 7 AM cycle boundaries', () => {
+    const { logApp } = createLogSandbox();
+    const header = [
+      'Timestamp',
+      'Amount in Bottle ',
+      'Amount Not Finished',
+      'Time Started',
+      'Date to count feed for',
+      'Emesis (mL)',
+      'Additions',
+      'Bottle',
+      'Nipple',
+      'Note',
+      'What was done with the leftovers?',
+      'Milk Fortification',
+    ];
+
+    const baseSheet = {
+      bottleAmount: 95,
+      leftoverAction: 'Discarded',
+      fortification: 'None',
+      bottleType: 'Narrow',
+      nipple: 'T',
+      pendingCarryOverMl: null,
+      sheetLastBottleAmount: 95,
+      sheetLastLeftoverAction: 'Discarded',
+    };
+
+    // Feed 1: 95 mL offered, 40 mL left -> Carry Over
+    const feed1Payload = logApp.buildFormPayload(
+      {
+        notFinished: '40',
+        emesis: '',
+        note: 'Paused to burp',
+        additions: [],
+        timeMode: 'auto45',
+        feedLeftoverAction: 'Carry Over',
+        sheetDefaults: baseSheet,
+        settings: { ...baseSheet },
+      },
+      new Date(2026, 11, 13, 10, 0, 0)
+    );
+    assert.equal(feed1Payload.error, null);
+    assert.equal(feed1Payload.params.get(logApp.ENTRIES.notFinished), '40');
+    assert.equal(feed1Payload.params.get(logApp.ENTRIES.leftoverAction), 'Carry Over');
+    assert.equal(feed1Payload.params.get(logApp.ENTRIES.bottleAmount), null);
+    assert.equal(feed1Payload.meta.isCarryOver, true);
+    assert.equal(feed1Payload.meta.carriedOverMl, 40);
+    assert.equal(feed1Payload.meta.effectiveLeftoverAction, 'Carry Over');
+
+    // After Feed 1 is in sheet: normal bottle stays 95, pendingCarryOverMl is 40, Carry Over is non-sticky
+    const rowsAfterFeed1 = [
+      header,
+      ['12/12/2026 9:00:00', '95', '0', '3 (8 AM)', '', '0', '', 'Narrow', 'T', '', 'Discarded', 'None'],
+      ['12/13/2026 10:00:00', '', '40', '', '', '0', '', '', '', 'Paused', 'Carry Over', ''],
+    ];
+    const after1 = logApp.extractLatestDefaults(rowsAfterFeed1, new Date(2026, 11, 13, 11, 0, 0));
+    assert.equal(after1.defaults.bottleAmount, 95);
+    assert.equal(after1.defaults.pendingCarryOverMl, 40);
+    assert.equal(after1.defaults.leftoverAction, 'Discarded');
+    assert.equal(after1.defaults.sheetLastBottleAmount, 95);
+    assert.equal(after1.defaults.sheetLastLeftoverAction, 'Carry Over');
+    // Today excludes carried-over 40 mL (55 mL effectively offered & taken PO)
+    assert.equal(after1.today.feeds, 1);
+    assert.equal(after1.today.totalFedMl, 55);
+    assert.equal(after1.today.totalPoMl, 55);
+    assert.equal(after1.today.digestedMl, 55);
+
+    // Feed 2: Follow-up prefilled to 40 mL, 10 mL left -> Discarded
+    const feed2Payload = logApp.buildFormPayload(
+      {
+        notFinished: '10',
+        emesis: '',
+        note: '',
+        additions: [],
+        timeMode: 'auto45',
+        feedLeftoverAction: 'Discarded',
+        sheetDefaults: after1.defaults,
+        settings: { ...after1.defaults, bottleAmount: 40 },
+      },
+      new Date(2026, 11, 13, 11, 30, 0)
+    );
+    assert.equal(feed2Payload.error, null);
+    assert.equal(feed2Payload.params.get(logApp.ENTRIES.bottleAmount), '40');
+    assert.equal(feed2Payload.params.get(logApp.ENTRIES.leftoverAction), 'Discarded');
+    assert.equal(feed2Payload.meta.isCarryOver, false);
+
+    // After Feed 2: normal bottle stays 95 (40 <= prevCarryOverMl), pendingCarryOverMl clears, zero double-counting
+    const rowsAfterFeed2 = [
+      ...rowsAfterFeed1,
+      ['12/13/2026 11:30:00', '40', '10', '', '', '0', '', '', '', '', 'Discarded', ''],
+    ];
+    const after2 = logApp.extractLatestDefaults(rowsAfterFeed2, new Date(2026, 11, 13, 12, 0, 0));
+    assert.equal(after2.defaults.bottleAmount, 95);
+    assert.equal(after2.defaults.pendingCarryOverMl, null);
+    assert.equal(after2.defaults.sheetLastBottleAmount, 40);
+    assert.equal(after2.defaults.sheetLastLeftoverAction, 'Discarded');
+    assert.equal(after2.today.feeds, 2);
+    assert.equal(after2.today.totalFedMl, 95); // 55 + 40 = 95 (no double-counting!)
+    assert.equal(after2.today.totalPoMl, 85); // 55 + 30
+    assert.equal(after2.today.digestedMl, 85);
+
+    // Feed 3: Snaps back to 95 mL, finished (0 left) -> sends entry.bottleAmount=95 because sheetLastBottleAmount was 40
+    const feed3Payload = logApp.buildFormPayload(
+      {
+        notFinished: '0',
+        emesis: '',
+        note: '',
+        additions: [],
+        timeMode: 'auto45',
+        sheetDefaults: after2.defaults,
+        settings: { ...after2.defaults, bottleAmount: 95 },
+      },
+      new Date(2026, 11, 13, 15, 0, 0)
+    );
+    assert.equal(feed3Payload.error, null);
+    assert.equal(feed3Payload.params.get(logApp.ENTRIES.bottleAmount), '95');
+    assert.equal(feed3Payload.params.get(logApp.ENTRIES.leftoverAction), null);
+
+    // Chained Carry Over: 95 -> 40 Carry Over -> 15 Carry Over preserves normal 95 mL & sets pending 15 mL
+    const rowsChained = [
+      ...rowsAfterFeed1,
+      ['12/13/2026 11:30:00', '40', '15', '', '', '0', '', '', '', '', 'Carry Over', ''],
+    ];
+    const afterChained = logApp.extractLatestDefaults(rowsChained, new Date(2026, 11, 13, 12, 0, 0));
+    assert.equal(afterChained.defaults.bottleAmount, 95);
+    assert.equal(afterChained.defaults.pendingCarryOverMl, 15);
+    assert.equal(afterChained.defaults.leftoverAction, 'Discarded');
+    assert.equal(afterChained.today.totalFedMl, 80); // 55 + 25 = 80
+
+    // 7 AM cycle boundary in extractLatestDefaults:
+    // A 2:00 AM Dec 14 feed belongs to Dec 13's 7 AM cycle (active at 3:00 AM Dec 14, closed after 7:15 AM Dec 14)
+    const rowsWithOvernight = [
+      ...rowsAfterFeed2,
+      ['12/14/2026 2:45:00', '95', '0', '', '', '0', '', '', '', '', '', ''],
+    ];
+    const at3am = logApp.extractLatestDefaults(rowsWithOvernight, new Date(2026, 11, 14, 3, 0, 0));
+    assert.equal(at3am.today.feeds, 3);
+    assert.equal(at3am.today.totalFedMl, 190); // 95 + 95
+    assert.equal(at3am.today.digestedMl, 180); // 85 + 95
+
+    const at715am = logApp.extractLatestDefaults(rowsWithOvernight, new Date(2026, 11, 14, 7, 15, 0));
+    assert.equal(at715am.today.feeds, 0);
+    assert.equal(at715am.today.totalFedMl, 0);
+    assert.equal(at715am.today.digestedMl, 0);
   });
 
   it('builds Google Form POST payload omitting unchanged settings and handling midnight rollover', () => {
