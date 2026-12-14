@@ -1215,11 +1215,25 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     assert.equal(midnight.params.get(logApp.ENTRIES.bottleType), null);
     assert.equal(midnight.params.get(logApp.ENTRIES.nipple), null);
 
-    // Case 3: Validation rejects missing Amount Not Finished or leftover > bottle
+    // Case 3: Validation rejects missing Amount Not Finished, missing Amount in Bottle, or leftover > bottle
     const missingNf = logApp.buildFormPayload({ notFinished: '', sheetDefaults: baseDefaults, settings: baseDefaults });
     assert.ok(missingNf.error);
+    const missingBottle = logApp.buildFormPayload({
+      notFinished: '0',
+      sheetDefaults: baseDefaults,
+      settings: { ...baseDefaults, bottleAmount: null },
+    });
+    assert.ok(missingBottle.error);
     const overBottle = logApp.buildFormPayload({ notFinished: '120', sheetDefaults: baseDefaults, settings: baseDefaults });
     assert.ok(overBottle.error);
+
+    // Layout check: Amount in Bottle appears front-and-center before Amount Not Finished in log.html
+    const { LOG_HTML } = createLogSandbox();
+    assert.ok(
+      LOG_HTML.indexOf('id="input-bottle-ml"') > 0 &&
+        LOG_HTML.indexOf('id="input-bottle-ml"') < LOG_HTML.indexOf('id="input-not-finished"'),
+      'Expected Amount in Bottle to appear above Amount Not Finished'
+    );
   });
 });
 

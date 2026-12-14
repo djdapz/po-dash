@@ -2384,6 +2384,23 @@ h2 {
   border-radius: 999px;
 }
 
+.log-sticky-badge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.log-sticky-badge.is-changed {
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
 .log-field-hint {
   font-size: 0.74rem;
   color: var(--text-faint);

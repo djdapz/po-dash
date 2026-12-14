@@ -679,7 +679,10 @@
     }
 
     const activeBottle = parseNum(input.settings && input.settings.bottleAmount);
-    if (activeBottle !== null && activeBottle > 0 && nf > activeBottle) {
+    if (activeBottle === null || activeBottle <= 0) {
+      return { error: 'Enter the Amount in Bottle (mL) before logging.' };
+    }
+    if (nf > activeBottle) {
       return { error: `Amount Not Finished (${formatNumberCompact(nf)} mL) cannot exceed Bottle Amount (${formatNumberCompact(activeBottle)} mL).` };
     }
 
@@ -970,36 +973,41 @@
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
 
-    const changedKeys = [];
-    const tagMap = {
-      bottleAmount: 'tag-bottle-ml',
+    const bottleChanged = isSettingChanged('bottleAmount');
+    const bottleTagEl = document.getElementById('tag-bottle-ml');
+    if (bottleTagEl) {
+      bottleTagEl.textContent = bottleChanged ? 'Changed · sticky' : 'Sticky';
+      bottleTagEl.classList.toggle('is-changed', bottleChanged);
+    }
+
+    const drawerChangedKeys = [];
+    const drawerTagMap = {
       leftoverAction: 'tag-leftovers',
       fortification: 'tag-fortification',
       bottleType: 'tag-bottle-type',
       nipple: 'tag-nipple',
     };
-    for (const [key, tagId] of Object.entries(tagMap)) {
+    for (const [key, tagId] of Object.entries(drawerTagMap)) {
       const changed = isSettingChanged(key);
-      if (changed) changedKeys.push(key);
+      if (changed) drawerChangedKeys.push(key);
       const tagEl = document.getElementById(tagId);
       if (tagEl) tagEl.classList.toggle('hidden', !changed);
     }
 
     const changedBadge = document.getElementById('settings-changed-badge');
     if (changedBadge) {
-      changedBadge.classList.toggle('hidden', changedKeys.length === 0);
-      changedBadge.textContent = changedKeys.length === 1 ? '1 changed' : `${changedKeys.length} changed`;
+      changedBadge.classList.toggle('hidden', drawerChangedKeys.length === 0);
+      changedBadge.textContent = drawerChangedKeys.length === 1 ? '1 changed' : `${drawerChangedKeys.length} changed`;
     }
 
     const resetBtn = document.getElementById('reset-settings-btn');
     if (resetBtn) {
-      resetBtn.classList.toggle('hidden', changedKeys.length === 0);
+      resetBtn.classList.toggle('hidden', drawerChangedKeys.length === 0);
     }
 
     const summaryEl = document.getElementById('settings-summary-text');
     if (summaryEl) {
       const parts = [];
-      if (s.bottleAmount) parts.push(`${formatNumberCompact(s.bottleAmount)} mL`);
       if (s.leftoverAction) parts.push(s.leftoverAction);
       if (s.fortification) parts.push(formatFortLabel(s.fortification));
       if (s.bottleType) parts.push(s.bottleType);
@@ -1046,7 +1054,7 @@
 
     if (nf > bottle) {
       previewEl.className = 'log-preview is-warn';
-      previewEl.textContent = `Exceeds ${formatNumberCompact(bottle)} mL bottle — check leftover or update bottle size below`;
+      previewEl.textContent = `Exceeds ${formatNumberCompact(bottle)} mL bottle — check leftover or update Amount in Bottle above`;
       return;
     }
 
@@ -1297,9 +1305,10 @@
         : `Submitted to Google Form (sheet updates within a few seconds)${changedSuffix}`;
 
       resetEventFields();
-      // Ensure settings UI reflects latest sheet/cached defaults
-      state.sheetDefaults = refreshed ? { ...refreshed.defaults } : updatedDefaults;
+      // Keep newly submitted settings sticky even if Google Sheets gviz cache hasn't refreshed yet
+      state.sheetDefaults = confirmed && refreshed ? { ...refreshed.defaults } : { ...updatedDefaults };
       state.settings = { ...state.sheetDefaults };
+      saveCachedDefaults(state.sheetDefaults);
       renderSettingsUI();
 
       showBanner('success', headline, confirmMsg);
@@ -1456,10 +1465,17 @@
       if (settingsChevron) settingsChevron.textContent = state.settingsOpen ? '▴' : '▾';
     });
 
-    // Settings: Amount in Bottle
+    // Amount in Bottle (front & center, sticky)
     const bottleInput = document.getElementById('input-bottle-ml');
     const setBottleAmount = (val) => {
-      const n = parseNum(val);
+      const raw = String(val ?? '').trim();
+      if (raw === '') {
+        state.settings.bottleAmount = null;
+        state.dirtySettings.add('bottleAmount');
+        renderSettingsUI();
+        return;
+      }
+      const n = parseNum(raw);
       if (n !== null && n > 0) {
         state.settings.bottleAmount = n;
         state.dirtySettings.add('bottleAmount');
@@ -1468,11 +1484,11 @@
     };
     bottleInput.addEventListener('input', () => setBottleAmount(bottleInput.value));
     document.getElementById('bottle-minus-btn').addEventListener('click', () => {
-      const cur = state.settings.bottleAmount || 95;
+      const cur = state.settings.bottleAmount || state.sheetDefaults.bottleAmount || 95;
       setBottleAmount(Math.max(10, cur - 5));
     });
     document.getElementById('bottle-plus-btn').addEventListener('click', () => {
-      const cur = state.settings.bottleAmount || 95;
+      const cur = state.settings.bottleAmount || state.sheetDefaults.bottleAmount || 95;
       setBottleAmount(Math.min(300, cur + 5));
     });
     document.querySelectorAll('#bottle-ml-chips .log-chip').forEach((btn) => {
@@ -1490,10 +1506,12 @@
       });
     });
 
-    // Reset settings back to live sheet defaults
+    // Reset drawer settings back to live sheet defaults (keeps front-and-center Amount in Bottle intact)
     document.getElementById('reset-settings-btn').addEventListener('click', () => {
-      state.dirtySettings.clear();
-      state.settings = { ...state.sheetDefaults };
+      for (const key of ['leftoverAction', 'fortification', 'bottleType', 'nipple']) {
+        state.dirtySettings.delete(key);
+        state.settings[key] = state.sheetDefaults[key];
+      }
       renderSettingsUI();
     });
 
