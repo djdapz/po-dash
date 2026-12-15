@@ -2918,3 +2918,246 @@ h2 {
   cursor: not-allowed;
 }
 
+.log-banner-link.hidden {
+  display: none;
+}
+
+/* Paired Hero status markers (Caloric Range + 9 AM-Midnight Dream Feed) */
+.kpi-hero-markers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.kpi-badge.is-cleared {
+  background: var(--good-soft);
+  color: var(--good);
+  border: 1px solid color-mix(in srgb, var(--good) 40%, transparent);
+  font-weight: 700;
+}
+
+/* 9 AM -> Midnight 10 oz Dream Feed Tracker inside Hero card */
+.kpi-dream-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kpi-dream-box.is-cleared {
+  background: var(--good-soft);
+  border-color: color-mix(in srgb, var(--good) 38%, var(--border));
+}
+
+.kpi-dream-box.is-warn {
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--border));
+}
+
+.kpi-dream-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.kpi-dream-left,
+.kpi-dream-right {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kpi-dream-right {
+  text-align: right;
+}
+
+.kpi-dream-title {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.kpi-dream-val {
+  font-size: 0.9rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-dream-ml {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.kpi-dream-status-line {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.kpi-dream-box.is-cleared .kpi-dream-status-line {
+  color: var(--good);
+}
+
+.kpi-dream-box.is-warn .kpi-dream-status-line {
+  color: var(--warn);
+}
+
+.kpi-dream-sub {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.kpi-dream-track {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: visible;
+}
+
+.kpi-dream-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.25s ease;
+}
+
+.kpi-dream-fill.is-cleared {
+  background: var(--good);
+}
+
+.kpi-dream-pace-pin {
+  position: absolute;
+  top: -3px;
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  transform: translateX(-50%);
+  background: var(--text-muted);
+  box-shadow: 0 0 0 1.5px var(--surface);
+}
+
+.kpi-dream-pace-pin.good {
+  background: var(--good);
+}
+
+.kpi-dream-pace-pin.mid {
+  background: var(--mid, #d97706);
+}
+
+.kpi-dream-pace-pin.warn {
+  background: var(--warn);
+}
+
+@media (max-width: 520px) {
+  .kpi-hero-markers {
+    justify-content: flex-start;
+  }
+  .kpi-dream-right {
+    text-align: left;
+  }
+}
+
+/* 1-tap Edit link on expanded feed rows */
+.feed-edit-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
+  text-decoration: none;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.feed-edit-link:hover {
+  border-color: var(--primary);
+}
+
+/* Recent Feeds card on log.html */
+.log-recent-card {
+  margin-top: 14px;
+  padding: 14px 16px;
+}
+
+.log-recent-card.hidden {
+  display: none;
+}
+
+.log-recent-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.log-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.log-recent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.log-recent-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.log-recent-when {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.log-recent-vol {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.log-recent-edit {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 11px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--surface);
+  border: 1px solid var(--primary);
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.log-recent-edit:active {
+  transform: scale(0.96);
+}

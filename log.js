@@ -42,6 +42,30 @@
 
   const DAY_START_HOUR = 7; // 7:00 AM starts each 24-hour feeding cycle
   const DAY_START_MINUTES = DAY_START_HOUR * 60;
+  const DREAM_FEED_START_HOUR = 9;
+  const DREAM_FEED_END_HOUR = 24;
+  const DREAM_FEED_START_CYCLE_MIN = (DREAM_FEED_START_HOUR - DAY_START_HOUR) * 60; // 120
+  const DREAM_FEED_END_CYCLE_MIN = (DREAM_FEED_END_HOUR - DAY_START_HOUR) * 60; // 1020
+  const DREAM_FEED_ML_PER_OZ = 30; // Clinical 30 mL/oz
+  const DREAM_FEED_TARGET_OZ = 10;
+  const DREAM_FEED_TARGET_ML = DREAM_FEED_TARGET_OZ * DREAM_FEED_ML_PER_OZ; // 300 mL
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function sanitizeEditUrl(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^https:\/\/docs\.google\.com\/forms\//i.test(s)) return s;
+    return '';
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
   const CANONICAL_SLOTS = [
     '3 (8 AM)',
@@ -90,6 +114,7 @@
     feedLeftoverAction: null,
     dirtySettings: new Set(),
     sheetRowCount: 0,
+    recentFeeds: [],
     synced: false,
     submitting: false,
     timeMode: 'auto45', // 'timer' | 'auto45' | '30' | '60' | '75' | '90' | 'custom'
@@ -520,7 +545,8 @@
           sheetLastLeftoverAction: '',
         },
         rowCount: 0,
-        today: { feeds: 0, digestedMl: 0, digestedKcal: 0, totalFedMl: 0, totalPoMl: 0 },
+        today: { feeds: 0, digestedMl: 0, digestedKcal: 0, totalFedMl: 0, totalPoMl: 0, dreamDigestedMl: 0 },
+        recentFeeds: [],
       };
     }
 
@@ -536,6 +562,9 @@
       nipple: headers.findIndex((h) => h === 'nipple'),
       leftoverAction: headers.findIndex((h) => h.includes('leftover')),
       fortification: headers.findIndex((h) => h.includes('fortification')),
+      editUrl: headers.findIndex(
+        (h) => h.includes('edit url') || h.includes('edit link') || h.includes('edit response') || h === 'edit'
+      ),
     };
 
     const rawFeeds = [];
@@ -556,9 +585,12 @@
         rowIndex: i,
         serial: resolved.dateInfo.serial,
         dateKey: resolved.dateInfo.key,
+        shortDate: `${MONTH_NAMES[resolved.dateInfo.month - 1]} ${resolved.dateInfo.day}`,
+        rawSlot,
         slotOrder: resolved.slotOrder,
         sortMinutes: resolved.sortMinutes,
         timestamp: tsInfo ? tsInfo.dateObj : resolved.dateInfo.dateObj,
+        hasTimestampTime: tsInfo ? tsInfo.hasTime : false,
         rawBottleAmount: idx.bottle >= 0 ? parseNum(r[idx.bottle]) : null,
         rawNotFinished: idx.notFinished >= 0 ? parseNum(r[idx.notFinished]) : null,
         rawEmesis: idx.emesis >= 0 ? parseNum(r[idx.emesis]) : null,
@@ -566,6 +598,7 @@
         rawFortification: idx.fortification >= 0 ? String(r[idx.fortification] || '').trim() : '',
         rawBottleType: idx.bottleType >= 0 ? String(r[idx.bottleType] || '').trim() : '',
         rawNipple: idx.nipple >= 0 ? String(r[idx.nipple] || '').trim() : '',
+        editUrl: idx.editUrl >= 0 ? sanitizeEditUrl(r[idx.editUrl]) : '',
       });
     }
 
@@ -588,7 +621,8 @@
     let prevCarryOverMl = 0;
 
     const cycle = getCurrentCycleWindow(now);
-    const today = { feeds: 0, digestedMl: 0, digestedKcal: 0, totalFedMl: 0, totalPoMl: 0 };
+    const today = { feeds: 0, digestedMl: 0, digestedKcal: 0, totalFedMl: 0, totalPoMl: 0, dreamDigestedMl: 0 };
+    const processed = [];
 
     for (const rf of rawFeeds) {
       if (rf.rawBottleAmount !== null && rf.rawBottleAmount > 0) {
@@ -626,7 +660,7 @@
       const notFinished = rf.rawNotFinished !== null ? Math.max(0, rf.rawNotFinished) : 0;
       const emesis = rf.rawEmesis !== null ? Math.max(0, rf.rawEmesis) : 0;
 
-      if (rf.serial === cycle.cycleSerial && effBottle !== null && effBottle > 0) {
+      if (effBottle !== null && effBottle > 0) {
         const carriedOver = isCarryOver ? notFinished : 0;
         const isDiscarded = !isCarryOver && effectiveLeftoverAction === 'Discarded';
         const discarded = isDiscarded ? notFinished : 0;
@@ -635,15 +669,46 @@
         const digested = Math.max(0, effectiveBottle - discarded - emesis);
         const kcalPerOz = kcalPerOzFromFortOption(carryFortification || 'None');
 
-        today.feeds += 1;
-        today.totalFedMl += effectiveBottle;
-        today.totalPoMl += po;
-        today.digestedMl += digested;
-        today.digestedKcal += digested * (kcalPerOz / ML_PER_OZ);
+        if (rf.serial === cycle.cycleSerial) {
+          today.feeds += 1;
+          today.totalFedMl += effectiveBottle;
+          today.totalPoMl += po;
+          today.digestedMl += digested;
+          today.digestedKcal += digested * (kcalPerOz / ML_PER_OZ);
+          if (rf.sortMinutes >= DREAM_FEED_START_CYCLE_MIN && rf.sortMinutes < DREAM_FEED_END_CYCLE_MIN) {
+            today.dreamDigestedMl += digested;
+          }
+        }
+
+        const timeLabel = rf.rawSlot
+          ? rf.rawSlot
+          : rf.hasTimestampTime
+            ? `~${formatClock12h(new Date(rf.timestamp.getTime() - INFERRED_START_OFFSET_MIN * 60000))}`
+            : '';
+
+        processed.push({
+          rowIndex: rf.rowIndex,
+          dateKey: rf.dateKey,
+          shortDate: rf.shortDate,
+          isTodayCycle: rf.serial === cycle.cycleSerial,
+          timeLabel,
+          bottleMl: effBottle,
+          effectiveBottleMl: effectiveBottle,
+          notFinishedMl: notFinished,
+          carriedOverMl: carriedOver,
+          amountPO: po,
+          digestedMl: digested,
+          emesisMl: emesis,
+          isCarryOver,
+          leftoverAction: effectiveLeftoverAction,
+          editUrl: rf.editUrl,
+        });
       }
 
       prevCarryOverMl = isCarryOver && notFinished > 0 ? notFinished : 0;
     }
+
+    const recentFeeds = processed.slice(-5).reverse();
 
     return {
       defaults: {
@@ -658,6 +723,7 @@
       },
       rowCount: nonEmptyRows,
       today,
+      recentFeeds,
     };
   }
 
@@ -1059,14 +1125,79 @@
     const remainingKcal = Math.max(0, minKcal - t.digestedKcal);
     const remainingMl = remainingKcal > 0 ? Math.ceil(remainingKcal / (kcalPerOz / ML_PER_OZ)) : 0;
 
+    const dreamMl = t.dreamDigestedMl || 0;
+    const dreamOz = dreamMl / DREAM_FEED_ML_PER_OZ;
+    const startDate = cycle.cycleStartObj;
+    const windowStartMs = new Date(
+      startDate.getFullYear(),
+      startDate.getMonth(),
+      startDate.getDate(),
+      DREAM_FEED_START_HOUR,
+      0,
+      0,
+      0
+    ).getTime();
+    const dreamPart =
+      now.getTime() < windowStartMs
+        ? ''
+        : dreamMl >= DREAM_FEED_TARGET_ML
+          ? ` • 9A–12A: ${dreamOz.toFixed(1)} oz ✓`
+          : ` • 9A–12A: ${dreamOz.toFixed(1)}/${DREAM_FEED_TARGET_OZ} oz`;
+
     if (t.feeds === 0) {
-      el.textContent = `7 AM cycle: 0 kcal • ${minKcal} kcal (~${remainingMl} mL) needed in ${timeLeft}`;
+      el.textContent = `7 AM cycle: 0 kcal • ${minKcal} kcal (~${remainingMl} mL) needed in ${timeLeft}${dreamPart}`;
       return;
     }
     const goalPart = remainingKcal <= 0
-      ? `Daily min reached ✓ (${timeLeft} left)`
+      ? `Daily min ✓ (${timeLeft} left)`
       : `${Math.round(remainingKcal)} kcal (~${remainingMl} mL) left in ${timeLeft}`;
-    el.textContent = `7 AM cycle: ${Math.round(t.digestedKcal)} kcal (${Math.round(t.digestedMl)} mL) • ${goalPart}`;
+    el.textContent = `7 AM cycle: ${Math.round(t.digestedKcal)} kcal • ${goalPart}${dreamPart}`;
+  }
+
+  function renderRecentFeeds() {
+    const card = document.getElementById('recent-feeds-card');
+    const list = document.getElementById('recent-feeds-list');
+    const hint = document.getElementById('recent-feeds-hint');
+    if (!card || !list) return;
+
+    const items = state.recentFeeds || [];
+    if (!items.length) {
+      card.classList.add('hidden');
+      list.innerHTML = '';
+      return;
+    }
+
+    const anyEditLinks = items.some((f) => Boolean(f.editUrl));
+    if (hint) {
+      hint.textContent = anyEditLinks
+        ? 'Tap Edit to update a previous entry'
+        : 'Latest 5 logged feeds';
+    }
+
+    list.innerHTML = items
+      .map((f) => {
+        const when = `${f.isTodayCycle ? 'Today' : f.shortDate}${f.timeLabel ? ` · ${f.timeLabel}` : ''}`;
+        const pct = f.effectiveBottleMl > 0 ? Math.round((f.amountPO / f.effectiveBottleMl) * 100) : null;
+        const summary = f.isCarryOver
+          ? `${formatNumberCompact(f.amountPO)} mL PO (${formatNumberCompact(f.carriedOverMl)} mL carried over)`
+          : `${formatNumberCompact(f.amountPO)}/${formatNumberCompact(f.bottleMl)} mL${pct !== null ? ` (${pct}% PO)` : ''}`;
+        const emesisTxt = f.emesisMl > 0 ? ` · ${formatNumberCompact(f.emesisMl)} mL emesis` : '';
+        const editBtn = f.editUrl
+          ? `<a class="log-recent-edit" href="${escapeHtml(f.editUrl)}" target="_blank" rel="noopener noreferrer">Edit ↗</a>`
+          : '';
+        return `
+          <div class="log-recent-row">
+            <div class="log-recent-info">
+              <span class="log-recent-when">${escapeHtml(when)}</span>
+              <span class="log-recent-vol">${escapeHtml(summary + emesisTxt)}</span>
+            </div>
+            ${editBtn}
+          </div>
+        `;
+      })
+      .join('');
+
+    card.classList.remove('hidden');
   }
 
   function formatFortLabel(opt) {
@@ -1323,14 +1454,25 @@
     }
   }
 
-  function showBanner(type, title, detail) {
+  function showBanner(type, title, detail, editUrl = '') {
     const ok = document.getElementById('log-success-banner');
     const err = document.getElementById('log-error-banner');
+    const editLink = document.getElementById('log-success-edit-link');
     if (type === 'success') {
       if (err) err.classList.add('hidden');
       if (ok) {
         document.getElementById('log-success-title').textContent = title;
         document.getElementById('log-success-detail').textContent = detail;
+        if (editLink) {
+          const safeUrl = sanitizeEditUrl(editUrl);
+          if (safeUrl) {
+            editLink.href = safeUrl;
+            editLink.classList.remove('hidden');
+          } else {
+            editLink.href = '#';
+            editLink.classList.add('hidden');
+          }
+        }
         ok.classList.remove('hidden');
       }
     } else if (type === 'error') {
@@ -1343,12 +1485,14 @@
     } else {
       if (ok) ok.classList.add('hidden');
       if (err) err.classList.add('hidden');
+      if (editLink) editLink.classList.add('hidden');
     }
   }
 
   function applySheetResult(res) {
     state.sheetRowCount = res.rowCount;
     state.todayStats = res.today;
+    state.recentFeeds = Array.isArray(res.recentFeeds) ? res.recentFeeds : [];
     state.sheetDefaults = { ...state.sheetDefaults, ...res.defaults };
     state.synced = true;
 
@@ -1369,6 +1513,7 @@
     saveCachedDefaults(state.sheetDefaults);
     renderSettingsUI();
     renderTodaySummary();
+    renderRecentFeeds();
     setSyncStatus('live', 'Live');
   }
 
@@ -1496,7 +1641,7 @@
       };
       saveCachedDefaults(updatedDefaults);
 
-      // Re-fetch live sheet to confirm the new row landed
+      // Re-fetch live sheet to confirm the new row landed (and pick up Apps Script Edit URL)
       if (submitLabel) submitLabel.textContent = 'Confirming in sheet…';
       let confirmed = false;
       await waitMs(1400);
@@ -1544,7 +1689,11 @@
       saveCachedDefaults(state.sheetDefaults);
       renderSettingsUI();
 
-      showBanner('success', headline, confirmMsg);
+      const latestEditUrl =
+        confirmed && refreshed && refreshed.recentFeeds && refreshed.recentFeeds.length
+          ? refreshed.recentFeeds[0].editUrl || ''
+          : '';
+      showBanner('success', headline, confirmMsg, latestEditUrl);
       if (typeof window !== 'undefined' && window.scrollTo) {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }

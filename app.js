@@ -8,6 +8,21 @@
 
   const DAY_START_HOUR = 7; // 7:00 AM starts each 24-hour feeding cycle
   const DAY_START_MINUTES = DAY_START_HOUR * 60;
+  const DREAM_FEED_START_HOUR = 9; // 9:00 AM -> 12:00 AM (Midnight) window (15 hours)
+  const DREAM_FEED_END_HOUR = 24;
+  const DREAM_FEED_WINDOW_HOURS = DREAM_FEED_END_HOUR - DREAM_FEED_START_HOUR;
+  const DREAM_FEED_START_CYCLE_MIN = (DREAM_FEED_START_HOUR - DAY_START_HOUR) * 60; // 120
+  const DREAM_FEED_END_CYCLE_MIN = (DREAM_FEED_END_HOUR - DAY_START_HOUR) * 60; // 1020
+  const DREAM_FEED_ML_PER_OZ = 30; // Clinical 30 mL/oz
+  const DREAM_FEED_TARGET_OZ = 10;
+  const DREAM_FEED_TARGET_ML = DREAM_FEED_TARGET_OZ * DREAM_FEED_ML_PER_OZ; // 300 mL
+
+  function sanitizeEditUrl(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^https:\/\/docs\.google\.com\/forms\//i.test(s)) return s;
+    return '';
+  }
 
   const CANONICAL_SLOTS = [
     '3 (8 AM)',
@@ -737,6 +752,9 @@
       note: headers.findIndex((h) => h === 'note'),
       leftoverAction: headers.findIndex((h) => h.includes('leftover')),
       fortification: headers.findIndex((h) => h.includes('fortification')),
+      editUrl: headers.findIndex(
+        (h) => h.includes('edit url') || h.includes('edit link') || h.includes('edit response') || h === 'edit'
+      ),
     };
 
     if (idx.bottle === -1 || idx.notFinished === -1) {
@@ -785,6 +803,7 @@
         note: idx.note >= 0 ? (r[idx.note] || '').trim() : '',
         rawLeftoverAction: idx.leftoverAction >= 0 ? (r[idx.leftoverAction] || '').trim() : '',
         rawFortification: idx.fortification >= 0 ? (r[idx.fortification] || '').trim() : '',
+        editUrl: idx.editUrl >= 0 ? sanitizeEditUrl(r[idx.editUrl]) : '',
       });
     }
 
@@ -901,6 +920,7 @@
         fortInfo,
         digestedKcal,
         note: f.note,
+        editUrl: f.editUrl,
       });
     }
 
@@ -1706,29 +1726,29 @@
     if (isComplete) {
       if (actualKcal >= guideline.kcalMin && actualKcal <= guideline.kcalMax) {
         status = 'good';
-        statusLabel = 'In Goal';
+        statusLabel = '✓ In Caloric Range';
       } else if (actualKcal > guideline.kcalMax) {
         status = 'good';
-        statusLabel = 'Above Goal';
+        statusLabel = '✓ Above Caloric Range';
       } else if (actualKcal >= guideline.kcalMin * 0.9) {
         status = 'mid';
-        statusLabel = 'Just Under';
+        statusLabel = 'Just Under Caloric Range';
       } else {
         status = 'warn';
-        statusLabel = 'Below Goal';
+        statusLabel = 'Below Caloric Range';
       }
     } else if (kcalToMin <= 0) {
       status = 'good';
-      statusLabel = actualKcal > guideline.kcalMax ? 'Above Goal' : 'Daily Min Hit';
+      statusLabel = actualKcal > guideline.kcalMax ? '✓ Above Caloric Range' : '✓ Caloric Range Hit';
     } else if (paceDeltaKcal >= -guideline.kcalMin * 0.04) {
       status = 'good';
-      statusLabel = paceDeltaKcal >= 5 ? `Ahead +${Math.round(paceDeltaKcal)} kcal` : 'On Pace';
+      statusLabel = 'On Track · Caloric Range';
     } else if (paceDeltaKcal >= -guideline.kcalMin * 0.15) {
       status = 'mid';
-      statusLabel = `Close ${Math.round(paceDeltaKcal)} kcal`;
+      statusLabel = 'Close · Caloric Range';
     } else {
       status = 'warn';
-      statusLabel = `Behind ${Math.round(paceDeltaKcal)} kcal`;
+      statusLabel = 'Behind · Caloric Range';
     }
 
     return {
@@ -1765,6 +1785,126 @@
     };
   }
 
+  /**
+   * Tracks Siena's 9:00 AM -> 12:00 AM (Midnight) "No Dream Feed" threshold:
+   * 10 oz (300 mL at clinical 30 mL/oz) of net digested milk during the 15-hour daytime/evening window.
+   */
+  function computeDreamFeedStatus(daily, now = new Date()) {
+    if (!daily || !daily.length) return null;
+    const latest = daily[daily.length - 1];
+    const cycle = getCurrentCycleWindow(now);
+    const isLatestToday = latest.serial === cycle.cycleSerial;
+    const isFreshCycleEmpty = latest.serial === cycle.cycleSerial - 1;
+    const isActiveCycle = isLatestToday || isFreshCycleEmpty;
+
+    const activeFeeds = isFreshCycleEmpty ? [] : latest.feeds;
+    const windowFeeds = activeFeeds.filter(
+      (f) => f.sortMinutes >= DREAM_FEED_START_CYCLE_MIN && f.sortMinutes < DREAM_FEED_END_CYCLE_MIN
+    );
+
+    const digestedMl = windowFeeds.reduce((s, f) => s + f.amountDigested, 0);
+    const digestedOz = digestedMl / DREAM_FEED_ML_PER_OZ;
+    const mlRemaining = Math.max(0, DREAM_FEED_TARGET_ML - digestedMl);
+    const ozRemaining = mlRemaining / DREAM_FEED_ML_PER_OZ;
+    const excessMl = Math.max(0, digestedMl - DREAM_FEED_TARGET_ML);
+    const excessOz = excessMl / DREAM_FEED_ML_PER_OZ;
+    const cleared = digestedMl >= DREAM_FEED_TARGET_ML;
+
+    const startDate = cycle.cycleStartObj;
+    const windowStartMs = new Date(
+      startDate.getFullYear(),
+      startDate.getMonth(),
+      startDate.getDate(),
+      DREAM_FEED_START_HOUR,
+      0,
+      0,
+      0
+    ).getTime();
+    const windowEndMs = new Date(
+      startDate.getFullYear(),
+      startDate.getMonth(),
+      startDate.getDate() + 1,
+      0,
+      0,
+      0,
+      0
+    ).getTime();
+    const windowDurationMs = Math.max(1, windowEndMs - windowStartMs);
+    const nowMs = now.getTime();
+
+    let phase;
+    if (!isActiveCycle) {
+      phase = 'historical';
+    } else if (nowMs < windowStartMs) {
+      phase = 'pre_window';
+    } else if (nowMs < windowEndMs) {
+      phase = 'active';
+    } else {
+      phase = 'after_midnight';
+    }
+
+    const msUntilStart = phase === 'pre_window' ? Math.max(0, windowStartMs - nowMs) : 0;
+    const elapsedMs = phase === 'active' ? Math.max(0, nowMs - windowStartMs) : phase === 'after_midnight' || phase === 'historical' ? windowDurationMs : 0;
+    const remainingMs = phase === 'active' ? Math.max(0, windowEndMs - nowMs) : 0;
+    const elapsedFraction = windowDurationMs > 0 ? Math.min(1, elapsedMs / windowDurationMs) : 0;
+    const expectedByNowMl = phase === 'active' ? DREAM_FEED_TARGET_ML * elapsedFraction : phase === 'pre_window' ? 0 : DREAM_FEED_TARGET_ML;
+    const expectedByNowOz = expectedByNowMl / DREAM_FEED_ML_PER_OZ;
+    const paceDeltaMl = digestedMl - expectedByNowMl;
+    const paceDeltaOz = paceDeltaMl / DREAM_FEED_ML_PER_OZ;
+
+    let status;
+    let pillLabel;
+    if (cleared) {
+      status = 'good';
+      pillLabel = '✓ 10 oz Cleared · No Dream Feed';
+    } else if (phase === 'pre_window') {
+      status = '';
+      pillLabel = 'Dream Feed Window · 9 AM';
+    } else if (phase === 'active') {
+      if (paceDeltaMl >= -DREAM_FEED_TARGET_ML * 0.04) {
+        status = 'good';
+        pillLabel = 'On Track · No Dream Feed';
+      } else if (paceDeltaMl >= -DREAM_FEED_TARGET_ML * 0.15) {
+        status = 'mid';
+        pillLabel = 'Close · Watch Dream Feed';
+      } else {
+        status = 'warn';
+        pillLabel = 'Behind · Dream Feed Likely';
+      }
+    } else {
+      status = 'warn';
+      pillLabel = phase === 'after_midnight' ? 'Under 10 oz · Dream Feed' : 'Under 10 oz (9A–12A)';
+    }
+
+    return {
+      isActiveCycle,
+      phase,
+      cleared,
+      feedCount: windowFeeds.length,
+      targetOz: DREAM_FEED_TARGET_OZ,
+      targetMl: DREAM_FEED_TARGET_ML,
+      mlPerOz: DREAM_FEED_ML_PER_OZ,
+      digestedMl,
+      digestedOz,
+      mlRemaining,
+      ozRemaining,
+      excessMl,
+      excessOz,
+      msUntilStart,
+      elapsedMs,
+      remainingMs,
+      elapsedFraction,
+      expectedByNowMl,
+      expectedByNowOz,
+      paceDeltaMl,
+      paceDeltaOz,
+      status,
+      pillLabel,
+      now,
+      latest,
+    };
+  }
+
   function renderKPIs() {
     const daily = state.daily;
     if (!daily.length) return;
@@ -1774,8 +1914,10 @@
     const roll3 = computeRollingStats(daily, 3);
     const roll7 = daily.length >= 7 ? computeRollingStats(daily, 7) : null;
 
-    // 1. Hero KPI: Time-Based Daily Calorie Tracker (7:00 AM -> 7:00 AM cycle)
-    const calPace = computeDailyCaloriePace(daily, state.weightGrams);
+    // 1. Hero KPI: Time-Based Daily Calorie Tracker (7:00 AM -> 7:00 AM cycle) + 9 AM-Midnight Dream Feed Tracker
+    const now = new Date();
+    const calPace = computeDailyCaloriePace(daily, state.weightGrams, now);
+    const dream = computeDreamFeedStatus(daily, now);
     const digBadge = document.getElementById('kpi-dig-pct');
     const digValEl = document.getElementById('kpi-dig-val');
 
@@ -1798,6 +1940,8 @@
 
     const calLabelEl = document.getElementById('kpi-cal-label');
     const calStatusEl = document.getElementById('kpi-cal-status');
+    const dreamStatusEl = document.getElementById('kpi-dream-status');
+    const dreamSectionEl = document.getElementById('kpi-dream-section');
     const calValLabelEl = document.getElementById('kpi-cal-val-label');
     const calValEl = document.getElementById('kpi-cal-val');
     const calMetaEl = document.getElementById('kpi-cal-meta');
@@ -1955,6 +2099,64 @@
       if (calSubEl) {
         calSubEl.innerHTML = `<span><strong>Goal:</strong> ${guideline.kcalMin}–${guideline.kcalMax} kcal/24h (${guideline.mlMin}–${guideline.mlMax} mL/d)</span>${digRollHtml}`;
       }
+    }
+
+    // 1b. 9 AM -> Midnight 10 oz (300 mL) Dream Feed Threshold marker & bar
+    if (dreamStatusEl && dream) {
+      dreamStatusEl.textContent = dream.pillLabel;
+      dreamStatusEl.className = `kpi-badge ${dream.status}${dream.cleared ? ' is-cleared' : ''}`.trim();
+    }
+    if (dreamSectionEl && dream) {
+      const fillPct = Math.max(0, Math.min(100, (dream.digestedMl / dream.targetMl) * 100));
+      const clockPct = Math.max(1.5, Math.min(98.5, dream.elapsedFraction * 100));
+      const ozStr = dream.digestedOz.toFixed(1);
+      const nowTimeLabel = formatTime(dream.now);
+
+      let rightHeadline = '';
+      let rightSub = '';
+      if (dream.cleared) {
+        const extraTxt = dream.excessMl >= 3 ? `+${dream.excessOz.toFixed(1)} oz (${Math.round(dream.excessMl)} mL) over 10 oz` : 'Hit 10.0 oz threshold';
+        rightHeadline = '✓ Cleared — she can sleep & wake you';
+        rightSub = dream.phase === 'active'
+          ? `${extraTxt} • ${formatDurationHoursMins(dream.remainingMs)} to midnight`
+          : extraTxt;
+      } else if (dream.phase === 'pre_window') {
+        rightHeadline = `Starts at 9:00 AM (in ${formatDurationHoursMins(dream.msUntilStart)})`;
+        rightSub = `Target: ${dream.targetOz} oz (${dream.targetMl} mL) digested 9 AM–12 AM`;
+      } else if (dream.phase === 'active') {
+        const sign = dream.paceDeltaOz >= 0 ? '+' : '';
+        const word = dream.paceDeltaOz >= 0 ? 'ahead' : 'behind';
+        rightHeadline = `${dream.ozRemaining.toFixed(1)} oz (${Math.round(dream.mlRemaining)} mL) to go`;
+        rightSub = `${formatDurationHoursMins(dream.remainingMs)} to midnight • ${sign}${dream.paceDeltaOz.toFixed(1)} oz ${word} of ${nowTimeLabel} pace`;
+      } else {
+        rightHeadline = `${dream.ozRemaining.toFixed(1)} oz (${Math.round(dream.mlRemaining)} mL) under 10 oz`;
+        rightSub = dream.phase === 'after_midnight'
+          ? '9 AM–12 AM window closed • below 10 oz threshold'
+          : `${formatMonthDay(dream.latest.dateInfo)} 9 AM–12 AM total`;
+      }
+
+      const pacePinHtml =
+        dream.phase === 'active' && !dream.cleared
+          ? `<div class="kpi-dream-pace-pin ${dream.status}" style="left:${clockPct.toFixed(1)}%" title="Expected by ${nowTimeLabel}: ${dream.expectedByNowOz.toFixed(1)} oz (${Math.round(dream.expectedByNowMl)} mL)"></div>`
+          : '';
+
+      dreamSectionEl.className = `kpi-dream-box${dream.cleared ? ' is-cleared' : dream.status === 'warn' ? ' is-warn' : ''}`;
+      dreamSectionEl.innerHTML = `
+        <div class="kpi-dream-top">
+          <div class="kpi-dream-left">
+            <span class="kpi-dream-title">9 AM – Midnight 10 oz Check</span>
+            <span class="kpi-dream-val"><strong>${ozStr} / ${dream.targetOz.toFixed(1)} oz</strong> <span class="kpi-dream-ml">(${Math.round(dream.digestedMl)} / ${dream.targetMl} mL)</span></span>
+          </div>
+          <div class="kpi-dream-right">
+            <span class="kpi-dream-status-line">${rightHeadline}</span>
+            <span class="kpi-dream-sub">${rightSub}</span>
+          </div>
+        </div>
+        <div class="kpi-dream-track">
+          <div class="kpi-dream-fill${dream.cleared ? ' is-cleared' : ''}" style="width:${fillPct.toFixed(1)}%"></div>
+          ${pacePinHtml}
+        </div>
+      `;
     }
 
     // 2. Latest Day %PO
@@ -3947,6 +4149,9 @@
         const notesHtml = notes.length
           ? notes.map((n) => `<p class="feed-note">${escapeHtml(n)}</p>`).join('')
           : '';
+        const editHtml = f.editUrl
+          ? `<a class="feed-edit-link" href="${escapeHtml(f.editUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" title="Edit this submission in Google Forms">Edit ↗</a>`
+          : '';
 
         return `
           <div class="feed-item">
@@ -3961,6 +4166,7 @@
                 ${carryHtml}
                 ${discHtml}
                 ${emesisHtml}
+                ${editHtml}
               </div>
             </div>
             ${chipsHtml}

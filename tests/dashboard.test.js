@@ -134,7 +134,7 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
 
   // Expose internals cleanly inside the VM only
   const hook =
-    'globalThis.__app = { state, parseCSV, normalizeSlot, parseClockTime, slotFromMinutes, getCurrentCycleWindow, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeFortificationGroups, computeIntakeGuideline, gramsToLbsOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderKPIs, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
+    'globalThis.__app = { state, parseCSV, normalizeSlot, parseClockTime, slotFromMinutes, getCurrentCycleWindow, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeDreamFeedStatus, computeFortificationGroups, computeIntakeGuideline, gramsToLbsOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderKPIs, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
   const instrumented = APP_JS.replace(
     "document.addEventListener('DOMContentLoaded'",
     `${hook} document.addEventListener('DOMContentLoaded'`
@@ -965,7 +965,7 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(Math.round(paceMid.expectedByNowKcal), 231);
     assert.ok(paceMid.paceDeltaKcal > 15, `Expected ahead of 7 PM pace, got ${paceMid.paceDeltaKcal}`);
     assert.equal(paceMid.status, 'good');
-    assert.ok(paceMid.statusLabel.startsWith('Ahead +'));
+    assert.equal(paceMid.statusLabel, 'On Track · Caloric Range');
     assert.equal(Math.round(paceMid.remainingHours), 12);
     assert.ok(paceMid.kcalToMin > 200 && paceMid.mlNeededForMin > 300);
 
@@ -976,7 +976,7 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(paceNight.isFreshCycleEmpty, false);
     assert.equal(Math.round(paceNight.remainingHours), 5);
     assert.equal(paceNight.status, 'warn');
-    assert.ok(paceNight.statusLabel.startsWith('Behind -'));
+    assert.equal(paceNight.statusLabel, 'Behind · Caloric Range');
 
     // 3. Fresh morning reset at 7:20 AM Dec 13 (no feeds logged yet for Dec 13 -> 0 kcal, full 462 kcal needed)
     const freshMorningNow = new Date(2026, 11, 13, 7, 20, 0);
@@ -1033,7 +1033,7 @@ describe('Charts, table & theme rendering invariants', () => {
     app.state.daily = parsedFull.daily;
     app.renderKPIs();
     assert.equal(getEl('kpi-cal-val-label').textContent, 'Final Calories');
-    assert.equal(getEl('kpi-cal-status').textContent, 'In Goal');
+    assert.equal(getEl('kpi-cal-status').textContent, '✓ In Caloric Range');
     assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-met');
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('Daily Min Reached'));
 
@@ -1043,6 +1043,127 @@ describe('Charts, table & theme rendering invariants', () => {
     app.renderKPIs();
     assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-short');
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('kcal short'));
+  });
+
+  it('tracks the 9 AM–Midnight 10 oz (300 mL) Dream Feed threshold across pre-window, pace, cleared, and after-midnight phases', () => {
+    const { app, getEl } = createAppSandbox();
+    const baseRows = [
+      // 8:00 AM feed (95 mL) is BEFORE 9 AM and must NOT count toward the 9 AM–Midnight 10 oz window
+      ['12/14/2026 8:30:00', 95, 0, '8:00 AM', '12/14/2026', 0, '', 'Narrow', 'T', '', 'Discarded', 'None'],
+      // 9:15 AM feed: 95 mL, 5 discarded, 10 emesis -> 80 mL digested (counts!)
+      ['12/14/2026 10:00:00', 95, 5, '9:15 AM', '12/14/2026', 10, '', '', '', '', 'Discarded', 'None'],
+      // 1:00 PM feed: 95 mL -> 95 mL digested (running 9A-12A = 175 mL = 5.83 oz)
+      ['12/14/2026 13:45:00', 95, 0, '1:00 PM', '12/14/2026', 0, '', '', '', '', 'Discarded', 'None'],
+    ];
+    const parsed = app.processCSV(makeCSV(baseRows));
+
+    // 1. Pre-window (8:30 AM Dec 14): window starts at 9:00 AM
+    const pre = app.computeDreamFeedStatus(parsed.daily, new Date(2026, 11, 14, 8, 30, 0));
+    assert.equal(pre.phase, 'pre_window');
+    assert.equal(pre.cleared, false);
+    assert.equal(pre.pillLabel, 'Dream Feed Window · 9 AM');
+
+    // 2. Active & On Track (3:00 PM Dec 14 -> 6/15h = 40% elapsed -> expected 120 mL; actual 175 mL -> ahead!)
+    const onTrack = app.computeDreamFeedStatus(parsed.daily, new Date(2026, 11, 14, 15, 0, 0));
+    assert.equal(onTrack.phase, 'active');
+    assert.equal(onTrack.digestedMl, 175); // Excludes 8:00 AM feed, subtracts discarded + emesis
+    assert.ok(Math.abs(onTrack.digestedOz - 175 / 30) < 1e-6);
+    assert.equal(onTrack.mlRemaining, 125);
+    assert.equal(onTrack.cleared, false);
+    assert.equal(onTrack.status, 'good');
+    assert.equal(onTrack.pillLabel, 'On Track · No Dream Feed');
+
+    // 3. Active & Behind (10:30 PM Dec 14 -> 13.5/15h = 90% elapsed -> expected 270 mL; actual 175 mL -> behind!)
+    const behind = app.computeDreamFeedStatus(parsed.daily, new Date(2026, 11, 14, 22, 30, 0));
+    assert.equal(behind.phase, 'active');
+    assert.equal(behind.status, 'warn');
+    assert.equal(behind.pillLabel, 'Behind · Dream Feed Likely');
+
+    // 4. After Midnight (12:30 AM Dec 15, still Dec 14's 7 AM cycle) with a 12:15 AM feed:
+    // The 12:15 AM feed is AFTER midnight so it must NOT clear the 9 AM–Midnight window!
+    const withMidnightFeed = app.processCSV(
+      makeCSV([
+        ...baseRows,
+        ['12/15/2026 0:45:00', 130, 0, '12:15 AM', '12/15/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ])
+    );
+    const afterMidShort = app.computeDreamFeedStatus(withMidnightFeed.daily, new Date(2026, 11, 15, 1, 0, 0));
+    assert.equal(afterMidShort.phase, 'after_midnight');
+    assert.equal(afterMidShort.digestedMl, 175);
+    assert.equal(afterMidShort.cleared, false);
+    assert.equal(afterMidShort.pillLabel, 'Under 10 oz · Dream Feed');
+
+    // 5. Cleared! Adding a 5:00 PM (95 mL) + 8:30 PM (45 mL) -> 175 + 140 = 315 mL = 10.5 oz >= 300 mL
+    const clearedParsed = app.processCSV(
+      makeCSV([
+        ...baseRows,
+        ['12/14/2026 17:30:00', 95, 0, '5:00 PM', '12/14/2026', 0, '', '', '', '', 'Discarded', 'None'],
+        ['12/14/2026 21:00:00', 45, 0, '8:30 PM', '12/14/2026', 0, '', '', '', '', 'Discarded', 'None'],
+      ])
+    );
+    const cleared = app.computeDreamFeedStatus(clearedParsed.daily, new Date(2026, 11, 14, 21, 15, 0));
+    assert.equal(cleared.cleared, true);
+    assert.equal(cleared.digestedMl, 315);
+    assert.equal(cleared.digestedOz, 10.5);
+    assert.equal(cleared.mlRemaining, 0);
+    assert.equal(cleared.status, 'good');
+    assert.equal(cleared.pillLabel, '✓ 10 oz Cleared · No Dream Feed');
+
+    // Renders both status markers + Dream Feed bar cleanly in the Hero card
+    app.state.feeds = clearedParsed.feeds;
+    app.state.daily = clearedParsed.daily;
+    app.renderKPIs();
+    assert.ok(getEl('kpi-dream-status').textContent.includes('10 oz Cleared'));
+    assert.ok(getEl('kpi-dream-section').innerHTML.includes('10.5 / 10.0 oz'));
+  });
+
+  it('parses Google Form Edit URLs safely (non-carry-forward) and renders 1-tap Edit links in dashboard and log form', () => {
+    const { app, getEl } = createAppSandbox();
+    const editUrl1 = 'https://docs.google.com/forms/d/e/1FAIpQLSd7hI4/viewform?edit2=abc123';
+    const rowsWithEdit = [
+      [
+        'Timestamp',
+        'Amount in Bottle ',
+        'Amount Not Finished',
+        'Time Started',
+        'Date to count feed for',
+        'Emesis (mL)',
+        'Additions',
+        'Bottle',
+        'Nipple',
+        'Note',
+        'What was done with the leftovers?',
+        'Milk Fortification',
+        'Edit URL',
+      ],
+      ['12/14/2026 10:00:00', '95', '0', '9:15 AM', '12/14/2026', '0', '', 'Narrow', 'T', '', 'Discarded', 'None', editUrl1],
+      // Blank Edit URL must NOT inherit editUrl1 (one-off event column!)
+      ['12/14/2026 13:00:00', '95', '10', '12:15 PM', '12/14/2026', '0', '', '', '', '', '', '', ''],
+      // Non-Google-Forms URL must be rejected for safety
+      ['12/14/2026 16:00:00', '95', '0', '3:15 PM', '12/14/2026', '0', '', '', '', '', '', '', 'javascript:alert(1)'],
+    ];
+
+    const parsed = app.processRows(rowsWithEdit);
+    assert.equal(parsed.feeds[0].editUrl, editUrl1);
+    assert.equal(parsed.feeds[1].editUrl, '');
+    assert.equal(parsed.feeds[2].editUrl, '');
+
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.expandedDays.add(parsed.daily[0].dateKey);
+    app.renderTable();
+    const tableHtml = getEl('summary-tbody').innerHTML;
+    assert.ok(tableHtml.includes(`href="${editUrl1}"`));
+    assert.ok(tableHtml.includes('Edit ↗'));
+    assert.ok(!tableHtml.includes('javascript:alert'));
+
+    // Also verify log.js extracts recentFeeds with editUrl and 9 AM–Midnight dreamDigestedMl
+    const { logApp } = createLogSandbox();
+    const logRes = logApp.extractLatestDefaults(rowsWithEdit, new Date(2026, 11, 14, 17, 0, 0));
+    assert.equal(logRes.recentFeeds.length, 3);
+    assert.equal(logRes.recentFeeds[0].editUrl, ''); // newest (rejected unsafe URL)
+    assert.equal(logRes.recentFeeds[2].editUrl, editUrl1); // oldest (valid Edit URL)
+    assert.equal(logRes.today.dreamDigestedMl, 95 + 85 + 95); // 275 mL across all 3 feeds after 9 AM
   });
 
   it('draws per-day horizontal avg %PO lines and pills in %PO by Date and Time Started', () => {

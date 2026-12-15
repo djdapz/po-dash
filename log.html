@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261214-1" />
+  <link rel="stylesheet" href="styles.css?v=20261214-2" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -64,6 +64,7 @@
         <span id="log-success-detail">Confirmed in Google Sheet.</span>
       </div>
       <div class="log-banner-actions">
+        <a class="log-banner-link hidden" id="log-success-edit-link" href="#" target="_blank" rel="noopener noreferrer">Edit Entry ↗</a>
         <a class="log-banner-link" href="index.html">View Dashboard →</a>
         <button type="button" class="log-banner-dismiss" id="log-success-dismiss" aria-label="Dismiss">×</button>
       </div>
@@ -358,6 +359,15 @@
       </div>
     </form>
 
+    <!-- Recent Feeds (with 1-tap Edit links when Edit URL column is enabled) -->
+    <section class="card log-recent-card hidden" id="recent-feeds-card" aria-label="Recent feeds">
+      <div class="log-recent-head">
+        <span class="log-settings-heading">Recent Feeds</span>
+        <span class="log-field-hint" id="recent-feeds-hint">Tap Edit to update a previous entry</span>
+      </div>
+      <div class="log-recent-list" id="recent-feeds-list"></div>
+    </section>
+
     <footer class="footer">
       <a href="index.html">Open Dashboard</a>
       <span class="sep">•</span>
@@ -365,6 +375,6 @@
     </footer>
   </div>
 
-  <script src="log.js?v=20261214-1"></script>
+  <script src="log.js?v=20261214-2"></script>
 </body>
 </html>
