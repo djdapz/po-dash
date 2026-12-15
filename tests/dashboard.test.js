@@ -1010,8 +1010,11 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-need');
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('Needed Before 7 AM Reset'));
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('kcal/hr'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-legend'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('Taken in:'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('24h goal:'));
     assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-window'));
-    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-marker is-clock'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('class="kpi-cal-marker is-clock"'));
     assert.ok(getEl('kpi-cal-sub').innerHTML.includes('kcal/24h'));
 
     // Adjusting weight via up arrow (+10 g) live-updates KPI goal

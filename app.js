@@ -2043,16 +2043,26 @@
         const winWidth = Math.max(2, Math.min(100 - winLeft, ((guideline.kcalMax - guideline.kcalMin) / scaleMax) * 100));
         const actualPct = Math.max(0, Math.min(100, (actualKcal / scaleMax) * 100));
         const expectedPct = Math.max(1.5, Math.min(98.5, (expectedByNowKcal / scaleMax) * 100));
+        const actualMet = kcalToMin <= 0;
         const markerHtml = isActiveCycle
-          ? `<div class="kpi-cal-marker is-clock ${status}" style="left:${expectedPct.toFixed(1)}%" title="Expected by ${nowTimeLabel}: ${Math.round(expectedByNowKcal)} kcal"></div>`
+          ? `<div class="kpi-cal-marker is-clock" style="left:${expectedPct.toFixed(1)}%" title="Expected by ${nowTimeLabel}: ~${Math.round(expectedByNowKcal)} kcal"></div>`
           : '';
-        const clockTickHtml = isActiveCycle && Math.abs(expectedPct - winLeft) > 8
-          ? `<span class="kpi-cal-tick is-clock" style="left:${expectedPct.toFixed(1)}%">Now ~${Math.round(expectedByNowKcal)}</span>`
+        const clockTickPct = Math.max(10, Math.min(88, expectedPct));
+        const clockTickHtml = isActiveCycle && Math.abs(expectedPct - winLeft) > 12
+          ? `<span class="kpi-cal-tick is-clock" style="left:${clockTickPct.toFixed(1)}%">${nowTimeLabel} pace</span>`
+          : '';
+        const paceLegendHtml = isActiveCycle
+          ? `<span class="kpi-cal-leg-item"><span class="kpi-cal-swatch is-pace"></span>${nowTimeLabel} pace: <strong>~${Math.round(expectedByNowKcal)}</strong></span>`
           : '';
         calBarEl.innerHTML = `
+          <div class="kpi-cal-legend">
+            <span class="kpi-cal-leg-item"><span class="kpi-cal-swatch is-actual${actualMet ? ' is-met' : ''}"></span>${isActiveCycle ? 'Taken in' : 'Final'}: <strong>${Math.round(actualKcal)} kcal</strong></span>
+            ${paceLegendHtml}
+            <span class="kpi-cal-leg-item"><span class="kpi-cal-swatch is-goal"></span>24h goal: <strong>${guideline.kcalMin}–${guideline.kcalMax}</strong></span>
+          </div>
           <div class="kpi-cal-track">
-            <div class="kpi-cal-actual" style="width:${actualPct.toFixed(1)}%"></div>
             <div class="kpi-cal-window" style="left:${winLeft.toFixed(1)}%;width:${winWidth.toFixed(1)}%"></div>
+            <div class="kpi-cal-actual${actualMet ? ' is-met' : ''}" style="width:${actualPct.toFixed(1)}%"></div>
             ${markerHtml}
           </div>
           <div class="kpi-cal-ticks">
@@ -2135,10 +2145,18 @@
           : `${formatMonthDay(dream.latest.dateInfo)} 9 AM–12 AM total`;
       }
 
-      const pacePinHtml =
-        dream.phase === 'active' && !dream.cleared
-          ? `<div class="kpi-dream-pace-pin ${dream.status}" style="left:${clockPct.toFixed(1)}%" title="Expected by ${nowTimeLabel}: ${dream.expectedByNowOz.toFixed(1)} oz (${Math.round(dream.expectedByNowMl)} mL)"></div>`
-          : '';
+      const showPacePin = dream.phase === 'active' && !dream.cleared;
+      const pacePinHtml = showPacePin
+        ? `<div class="kpi-dream-pace-pin" style="left:${clockPct.toFixed(1)}%" title="Expected by ${nowTimeLabel}: ${dream.expectedByNowOz.toFixed(1)} oz (${Math.round(dream.expectedByNowMl)} mL)"></div>`
+        : '';
+      const paceLabelPct = Math.max(22, Math.min(78, clockPct));
+      const dreamTicksHtml = showPacePin
+        ? `<div class="kpi-dream-ticks">
+            <span class="kpi-dream-tick is-start">0 oz</span>
+            <span class="kpi-dream-tick is-pace" style="left:${paceLabelPct.toFixed(1)}%">${nowTimeLabel} pace (~${dream.expectedByNowOz.toFixed(1)} oz)</span>
+            <span class="kpi-dream-tick is-end">${dream.targetOz} oz</span>
+          </div>`
+        : '';
 
       dreamSectionEl.className = `kpi-dream-box${dream.cleared ? ' is-cleared' : dream.status === 'warn' ? ' is-warn' : ''}`;
       dreamSectionEl.innerHTML = `
@@ -2156,6 +2174,7 @@
           <div class="kpi-dream-fill${dream.cleared ? ' is-cleared' : ''}" style="width:${fillPct.toFixed(1)}%"></div>
           ${pacePinHtml}
         </div>
+        ${dreamTicksHtml}
       `;
     }
 

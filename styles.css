@@ -582,9 +582,64 @@ h1 {
   display: none;
 }
 
+.kpi-cal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-cal-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.kpi-cal-leg-item strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.kpi-cal-swatch {
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.kpi-cal-swatch.is-actual {
+  width: 12px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--primary);
+}
+
+.kpi-cal-swatch.is-actual.is-met {
+  background: var(--good);
+}
+
+.kpi-cal-swatch.is-pace {
+  width: 2.5px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--text);
+}
+
+.kpi-cal-swatch.is-goal {
+  width: 12px;
+  height: 8px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--good) 24%, transparent);
+  border-left: 2px solid var(--good);
+  border-right: 2px solid var(--good);
+}
+
 .kpi-cal-track {
   position: relative;
-  height: 10px;
+  height: 11px;
   border-radius: 999px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
@@ -595,9 +650,10 @@ h1 {
   top: -1px;
   bottom: -1px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--good) 24%, transparent);
+  background: color-mix(in srgb, var(--good) 20%, transparent);
   border-left: 2px solid var(--good);
   border-right: 2px solid var(--good);
+  z-index: 0;
 }
 
 .kpi-cal-actual {
@@ -606,7 +662,14 @@ h1 {
   bottom: 0;
   left: 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--primary) 55%, transparent);
+  background: var(--primary);
+  opacity: 0.88;
+  z-index: 1;
+  transition: width 0.25s ease;
+}
+
+.kpi-cal-actual.is-met {
+  background: var(--good);
 }
 
 .kpi-cal-marker {
@@ -618,31 +681,22 @@ h1 {
   transform: translate(-50%, -50%);
   border: 2.5px solid var(--surface);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 20%, transparent);
+  z-index: 2;
 }
 
 .kpi-cal-marker.is-clock {
-  width: 5px;
-  height: 16px;
-  border-radius: 999px;
-  border-width: 1.5px;
-}
-
-.kpi-cal-marker.good {
-  background: var(--good);
-}
-
-.kpi-cal-marker.mid {
-  background: var(--dial-mixed);
-}
-
-.kpi-cal-marker.warn {
-  background: var(--warn);
+  width: 2.5px;
+  height: 17px;
+  border-radius: 2px;
+  border: none;
+  background: var(--text);
+  box-shadow: 0 0 0 1.5px var(--surface);
 }
 
 .kpi-cal-ticks {
   position: relative;
-  height: 14px;
-  margin-top: 3px;
+  height: 15px;
+  margin-top: 4px;
   font-size: 0.66rem;
   font-weight: 600;
   color: var(--text-faint);
@@ -3039,24 +3093,42 @@ h2 {
 .kpi-dream-pace-pin {
   position: absolute;
   top: -3px;
-  width: 3px;
+  width: 2.5px;
   height: 14px;
   border-radius: 2px;
   transform: translateX(-50%);
-  background: var(--text-muted);
+  background: var(--text);
   box-shadow: 0 0 0 1.5px var(--surface);
+  z-index: 2;
 }
 
-.kpi-dream-pace-pin.good {
-  background: var(--good);
+.kpi-dream-ticks {
+  position: relative;
+  height: 14px;
+  margin-top: 2px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
 }
 
-.kpi-dream-pace-pin.mid {
-  background: var(--mid, #d97706);
+.kpi-dream-tick {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
 }
 
-.kpi-dream-pace-pin.warn {
-  background: var(--warn);
+.kpi-dream-tick.is-start {
+  left: 0;
+}
+
+.kpi-dream-tick.is-pace {
+  transform: translateX(-50%);
+  color: var(--text-muted);
+}
+
+.kpi-dream-tick.is-end {
+  right: 0;
 }
 
 @media (max-width: 520px) {
