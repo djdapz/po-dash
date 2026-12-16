@@ -28,7 +28,7 @@
     fortification: ['None', '22cal', '24cal'],
     additions: ['Reflux Meds', 'Veg Oil', 'Multivitamin'],
     bottleType: ['Wide', 'Narrow'],
-    nipple: ['T', 'P'],
+    nipple: ['P', 'T', '1'],
   };
 
   const DEFAULTS_STORAGE_KEY = 'po-log-defaults';
@@ -496,7 +496,7 @@
   function mapNippleToFormOption(raw) {
     const s = String(raw || '').trim().toUpperCase();
     if (!s) return '';
-    if (s === 'T' || s === 'P') return s;
+    if (s === 'T' || s === 'P' || s === '1') return s;
     return '';
   }
 
@@ -1171,7 +1171,7 @@
     if (hint) {
       hint.textContent = anyEditLinks
         ? 'Tap Edit to update a previous entry'
-        : 'Latest 5 logged feeds';
+        : 'Latest 5 feeds · run Apps Script setup() for Edit links';
     }
 
     list.innerHTML = items

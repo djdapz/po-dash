@@ -1,22 +1,45 @@
 /**
  * Siena PO Feeding Log — Auto-Save Google Form Edit URLs
  *
- * Setup (takes ~1 minute):
+ * 1-Click Setup (takes ~20 seconds):
  * 1. Open your Google Sheet ("Form Responses 1") -> Extensions -> Apps Script.
- * 2. Delete any placeholder code and paste this entire file, then Save (Cmd+S).
- * 3. (Optional) Select "backfillAllEditUrls" in the toolbar dropdown and click Run
- *    once to authorize and add Edit URLs to all existing rows.
- * 4. Click Triggers (clock icon on left) -> "+ Add Trigger":
- *      - Choose which function to run: onFormSubmit
- *      - Select event source:          From spreadsheet
- *      - Select event type:            On form submit
- *      - Click Save.
+ * 2. Select all, paste this entire file, and Save (Cmd+S).
+ * 3. Make sure "setup" is selected in the toolbar dropdown and click Run.
+ *    (Approve permissions if prompted — click Advanced -> Go to ... unsafe -> Allow.)
  *
- * That's it! Every new submission (from log.html or Google Forms) will automatically
- * get its "Edit URL" saved in the sheet, enabling 1-tap Edit links across all devices.
+ * That single Run both:
+ *  - Installs the automatic "On form submit" trigger (no manual Triggers menu needed!), AND
+ *  - Backfills Edit URLs for all existing rows that are missing one.
  */
 
 var EDIT_URL_HEADER = 'Edit URL';
+
+/**
+ * Run this ONCE from the toolbar dropdown: installs the On Form Submit trigger
+ * and immediately backfills Edit URLs for all existing rows.
+ */
+function setup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // Remove any existing triggers for onFormSubmit so re-running never creates duplicates
+  var existing = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < existing.length; i++) {
+    if (existing[i].getHandlerFunction() === 'onFormSubmit') {
+      ScriptApp.deleteTrigger(existing[i]);
+    }
+  }
+
+  // Install the spreadsheet "On form submit" trigger
+  ScriptApp.newTrigger('onFormSubmit')
+    .forSpreadsheet(ss)
+    .onFormSubmit()
+    .create();
+
+  Logger.log('Installed automatic onFormSubmit trigger.');
+
+  // Backfill all existing rows missing an Edit URL
+  backfillAllEditUrls();
+}
 
 function getOrCreateEditUrlColumn_(sheet) {
   var lastCol = Math.max(1, sheet.getLastColumn());
@@ -57,8 +80,8 @@ function findMatchingResponseUrl_(responses, targetDate) {
     if (respMs < targetMs - 60000) break;
   }
 
-  // Allow up to 15 seconds difference between Form timestamp and Sheet timestamp
-  if (bestResp && bestDiff <= 15000) {
+  // Allow up to 20 seconds difference between Form timestamp and Sheet timestamp
+  if (bestResp && bestDiff <= 20000) {
     return bestResp.getEditResponseUrl();
   }
   return '';
@@ -77,17 +100,25 @@ function onFormSubmit(e) {
   if (sheet.getRange(row, editCol).getValue()) return;
 
   var form = getLinkedForm_(sheet);
-  var responses = form.getResponses();
-  if (!responses.length) return;
-
   var tsCell = sheet.getRange(row, 1).getValue();
+  var responses = form.getResponses();
   var editUrl =
     tsCell instanceof Date
       ? findMatchingResponseUrl_(responses, tsCell)
       : '';
 
-  // Fallback to the latest response if timestamp wasn't parsed as a Date
+  // Brief retry in case Form response propagation lagged behind Sheet row insertion
   if (!editUrl) {
+    Utilities.sleep(1000);
+    responses = form.getResponses();
+    editUrl =
+      tsCell instanceof Date
+        ? findMatchingResponseUrl_(responses, tsCell)
+        : '';
+  }
+
+  // Fallback to the latest response if timestamp wasn't parsed as a Date
+  if (!editUrl && responses.length) {
     editUrl = responses[responses.length - 1].getEditResponseUrl();
   }
 
@@ -97,7 +128,7 @@ function onFormSubmit(e) {
 }
 
 /**
- * Run once manually from Apps Script to backfill Edit URLs for all existing rows.
+ * Backfill Edit URLs for all existing rows missing one.
  */
 function backfillAllEditUrls() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();

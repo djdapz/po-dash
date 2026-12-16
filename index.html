@@ -7,11 +7,11 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="theme-color" content="#f5f8f9" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0d1417" media="(prefers-color-scheme: dark)" />
-  <title>Siena PO Feeding Overview</title>
+  <title>Siena Feeding Overview</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261214-3" />
+  <link rel="stylesheet" href="styles.css?v=20261215-1" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -26,20 +26,19 @@
     <header class="topbar">
       <div class="topbar-title">
         <div class="title-row">
-          <h1>Siena PO Feeding Overview</h1>
-          <span class="live-pill" id="live-pill" title="Pulls live data from Google Sheets">
+          <h1>Siena Feeding Overview</h1>
+          <span class="live-pill" id="live-pill" title="Connected to Google Sheets">
             <span class="live-dot" id="live-dot"></span>
-            <span id="live-text">Loading…</span>
+            <span id="live-text">Loading</span>
           </span>
         </div>
-        <p class="subtitle" id="last-updated">Connecting to feeding log…</p>
+        <p class="subtitle" id="last-updated">Syncing live feeding log…</p>
       </div>
 
       <div class="topbar-controls">
-        <a class="log-cta-btn" href="log.html">
+        <a class="nav-pill-btn nav-pill-primary" href="log.html" title="Log a new feed">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
+            <path d="M12 5v14M5 12h14" />
           </svg>
           <span>Log Feed</span>
         </a>
@@ -78,17 +77,60 @@
     </div>
 
     <main id="dashboard" class="dashboard is-loading">
-      <!-- Headline KPIs -->
+      <!-- 1. Headline KPIs -->
       <section class="kpi-grid" aria-label="Key metrics">
         <article class="kpi-card kpi-hero card-highlight" id="kpi-hero-card">
           <div class="kpi-header kpi-hero-header">
             <div class="kpi-hero-title-group">
-              <span class="kpi-label kpi-hero-label" id="kpi-cal-label">Today's Calorie Tracker (7 AM Cycle)</span>
-              <span class="kpi-badge" id="kpi-dig-pct">—</span>
+              <span class="kpi-label kpi-hero-label" id="kpi-cal-label">Today's Intake (7 AM Cycle)</span>
+              <button
+                type="button"
+                class="hero-weight-pill"
+                id="hero-weight-btn"
+                aria-expanded="false"
+                aria-controls="hero-weight-panel"
+                title="Tap to update Siena's weight (updates daily calorie goal)"
+              >
+                <span id="hero-weight-label">4624 g</span>
+                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.2 13l-3 .8.8-3 8.3-8.1z" />
+                </svg>
+              </button>
             </div>
             <div class="kpi-hero-markers">
               <span class="kpi-badge" id="kpi-cal-status">—</span>
               <span class="kpi-badge" id="kpi-dream-status">—</span>
+            </div>
+          </div>
+
+          <!-- Collapsible Weight Adjuster (live-updates Hero goal & Daily Intake chart) -->
+          <div class="hero-weight-panel hidden" id="hero-weight-panel" aria-label="Siena weight setting">
+            <div class="hero-weight-info">
+              <span class="hero-weight-title">Siena's Weight</span>
+              <span class="hero-weight-meta" id="hero-weight-meta">DOB 10/1/2026 • 4.62 kg • AAP 100–120 kcal/kg/d</span>
+            </div>
+            <div class="weight-control" aria-label="Siena current weight">
+              <div class="weight-input-stack">
+                <div class="weight-inputs">
+                  <div class="weight-field">
+                    <input type="number" id="weight-grams" class="fort-num weight-num" min="1000" max="20000" step="1" value="4624" inputmode="numeric" aria-label="Weight in grams" />
+                    <span class="fort-num-unit">g</span>
+                  </div>
+                  <div class="weight-arrows" role="group" aria-label="Adjust weight by 10 grams">
+                    <button type="button" class="weight-arrow-btn" id="weight-up-btn" aria-label="Increase weight by 10 g" title="Increase weight (+10 g)">
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 10.5L8 6l4.5 4.5" />
+                      </svg>
+                    </button>
+                    <button type="button" class="weight-arrow-btn" id="weight-down-btn" aria-label="Decrease weight by 10 g" title="Decrease weight (-10 g)">
+                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 5.5L8 10l4.5-4.5" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="weight-equiv" id="weight-equiv">10 lb 3.1 oz</div>
+              </div>
             </div>
           </div>
 
@@ -120,12 +162,12 @@
 
         <article class="kpi-card">
           <div class="kpi-header">
-            <span class="kpi-label">Latest Day %PO</span>
-            <span class="kpi-badge" id="kpi-po-date">—</span>
+            <span class="kpi-label">3-Day Avg Intake</span>
+            <span class="kpi-badge" id="kpi-avg-badge">—</span>
           </div>
-          <div class="kpi-value" id="kpi-po-val">—</div>
-          <div class="kpi-meta" id="kpi-po-meta">Loading…</div>
-          <div class="kpi-submeta" id="kpi-po-rolling"></div>
+          <div class="kpi-value" id="kpi-avg-val">—</div>
+          <div class="kpi-meta" id="kpi-avg-meta">Loading…</div>
+          <div class="kpi-submeta" id="kpi-avg-rolling"></div>
         </article>
 
         <article class="kpi-card">
@@ -139,140 +181,41 @@
         </article>
       </section>
 
-      <!-- Trial Decision Dials -->
-      <section class="card dials-card" aria-label="Trial Decision Dials">
+      <!-- 2. Today's Feeds (quick glance & 1-tap Edit) -->
+      <section class="card today-feeds-card" id="today-feeds-card" aria-label="Today's feeds">
         <div class="card-header">
           <div>
-            <h2>Trial Decision Dials</h2>
-            <p class="card-sub" id="dials-sub">Tube-free &amp; unfortified trial against Monday decision zones</p>
+            <h2 id="today-feeds-title">Today's Feeds</h2>
+            <p class="card-sub" id="today-feeds-sub">Loading active 7 AM cycle…</p>
           </div>
-          <div class="mini-segmented" role="group" aria-label="Decision dials scope">
-            <button type="button" class="mini-seg-btn active" data-trial-scope="trial" aria-pressed="true">Current Trial</button>
-            <button type="button" class="mini-seg-btn" data-trial-scope="unfort" aria-pressed="false">All Unfort.</button>
-          </div>
+          <a class="today-log-link" href="log.html">+ Log</a>
         </div>
-        <div class="dials-grid" id="trial-dials"></div>
-        <div class="clinical-callout" id="dials-context"></div>
+        <div class="today-feeds-list" id="today-feeds-list"></div>
       </section>
 
-      <!-- Charts Grid -->
-      <section class="charts-grid" aria-label="Feeding charts">
-        <!-- Chart 1 (Hero): %PO Ranges by Day -->
-        <article class="card card-full">
-          <div class="card-header">
-            <div>
-              <h2>%PO Ranges by Day</h2>
-              <p class="card-sub">Best, average, and worst feed %PO per day with weighted trend &amp; 80% milestone</p>
-            </div>
-            <div class="scrub-hint" aria-hidden="true">Press &amp; slide to inspect</div>
-          </div>
-          <div class="chart-wrap chart-wrap-tall">
-            <canvas id="chart-po-ranges" aria-label="%PO Ranges by Day chart"></canvas>
-          </div>
-        </article>
-
-        <!-- Chart 2 (2nd Highlighted Hero): Daily Volume Digested & % of Target -->
+      <!-- 3. Core Daily Trend Charts -->
+      <section class="charts-grid" aria-label="Daily feeding trends">
+        <!-- Chart 1 (Highlighted Hero): Daily Intake vs. Goal -->
         <article class="card card-full card-highlight">
           <div class="card-header">
             <div>
-              <h2>Daily Volume Digested &amp; % of Target</h2>
-              <p class="card-sub">Stacked to daily offered target: Digested (PO &amp; Tubed), Emesis &amp; Discarded</p>
+              <h2>Daily Intake vs. Goal</h2>
+              <p class="card-sub" id="intake-sub">Daily digested intake vs. shaded pediatric goal range (with emesis lost)</p>
             </div>
-            <span class="range-tag" id="tag-digested">Last 7 days</span>
+            <div class="chart-header-controls">
+              <div class="mini-segmented" role="group" aria-label="Daily intake chart unit">
+                <button type="button" class="mini-seg-btn active" data-intake-unit="kcal" aria-pressed="true">kcal</button>
+                <button type="button" class="mini-seg-btn" data-intake-unit="ml" aria-pressed="false">mL</button>
+              </div>
+              <span class="range-tag" id="tag-digested">Last 7 days</span>
+            </div>
           </div>
           <div class="chart-wrap chart-wrap-tall">
-            <canvas id="chart-digested" aria-label="Daily Volume Digested and Percent of Target chart"></canvas>
+            <canvas id="chart-digested" aria-label="Daily Intake vs Goal chart"></canvas>
           </div>
         </article>
 
-        <!-- Chart 3: Fortification Impact (Single-Axis Stacked Bar Comparison) -->
-        <article class="card card-full">
-          <div class="card-header">
-            <div>
-              <h2>Fortification Impact: Emesis vs. Digested Intake</h2>
-              <p class="card-sub" id="fort-sub">Normalized to full-day intake (weighted by each feed's share of its day)</p>
-            </div>
-            <div class="mini-segmented" role="group" aria-label="Fortification chart unit">
-              <button type="button" class="mini-seg-btn active" data-fort-unit="kcal" aria-pressed="true">kcal/day</button>
-              <button type="button" class="mini-seg-btn" data-fort-unit="pct" aria-pressed="false">% Offered</button>
-            </div>
-          </div>
-          <div class="chart-wrap">
-            <canvas id="chart-fortification" aria-label="Fortification comparison chart"></canvas>
-          </div>
-          <div class="fort-goal-bar" aria-label="Age and weight intake guideline">
-            <div class="fort-goal-info">
-              <div class="fort-goal-title-row">
-                <span class="fort-goal-swatch" aria-hidden="true"></span>
-                <span class="fort-goal-title">Daily Goal Range</span>
-                <span class="fort-goal-badge" id="fort-goal-age">2.4 mo</span>
-              </div>
-              <div class="fort-goal-range" id="fort-goal-summary">462–555 kcal/day • 647–740 mL/day</div>
-              <div class="fort-goal-meta" id="fort-goal-meta">DOB 10/1/2026 • 4.62 kg • AAP 100–120 kcal/kg/d</div>
-            </div>
-            <div class="weight-control" aria-label="Siena current weight">
-              <span class="weight-control-label">Weight</span>
-              <div class="weight-input-stack">
-                <div class="weight-inputs">
-                  <div class="weight-field">
-                    <input type="number" id="weight-grams" class="fort-num weight-num" min="1000" max="20000" step="1" value="4624" inputmode="numeric" aria-label="Weight in grams" />
-                    <span class="fort-num-unit">g</span>
-                  </div>
-                  <div class="weight-arrows" role="group" aria-label="Adjust weight by 10 grams">
-                    <button type="button" class="weight-arrow-btn" id="weight-up-btn" aria-label="Increase weight by 10 g" title="Increase weight (+10 g)">
-                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M3.5 10.5L8 6l4.5 4.5" />
-                      </svg>
-                    </button>
-                    <button type="button" class="weight-arrow-btn" id="weight-down-btn" aria-label="Decrease weight by 10 g" title="Decrease weight (-10 g)">
-                      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M3.5 5.5L8 10l4.5-4.5" />
-                      </svg>
-                    </button>
-                  </div>
-                </div>
-                <div class="weight-equiv" id="weight-equiv">10 lb 3.1 oz</div>
-              </div>
-            </div>
-          </div>
-          <div class="fort-adjust" aria-label="Between-feed emesis adjustment">
-            <div class="fort-adjust-head">
-              <div>
-                <div class="fort-adjust-title">Between-Feed Emesis Estimate</div>
-                <div class="fort-adjust-sub">Avg unlogged emesis outside feed windows (mL/day)</div>
-              </div>
-              <div class="fort-adjust-actions">
-                <button type="button" class="fort-adjust-btn" id="extra-emesis-zero">Logged only</button>
-                <button type="button" class="fort-adjust-btn" id="extra-emesis-reset">Reset</button>
-              </div>
-            </div>
-            <div class="fort-adjust-grid">
-              <div class="fort-slider-field">
-                <div class="fort-slider-top">
-                  <label class="fort-slider-label" for="extra-emesis-unfort-num">Unfortified (20 kcal)</label>
-                  <div class="fort-num-wrap">
-                    <input type="number" id="extra-emesis-unfort-num" class="fort-num" min="0" max="300" step="1" value="7" inputmode="numeric" aria-label="Unfortified between-feed emesis mL per day" />
-                    <span class="fort-num-unit">mL/d</span>
-                  </div>
-                </div>
-                <input type="range" id="extra-emesis-unfort-range" class="fort-range" min="0" max="120" step="1" value="7" aria-label="Unfortified between-feed emesis slider" />
-              </div>
-              <div class="fort-slider-field">
-                <div class="fort-slider-top">
-                  <label class="fort-slider-label" for="extra-emesis-fort-num">Fortified (24 kcal)</label>
-                  <div class="fort-num-wrap">
-                    <input type="number" id="extra-emesis-fort-num" class="fort-num" min="0" max="300" step="1" value="40" inputmode="numeric" aria-label="Fortified between-feed emesis mL per day" />
-                    <span class="fort-num-unit">mL/d</span>
-                  </div>
-                </div>
-                <input type="range" id="extra-emesis-fort-range" class="fort-range" min="0" max="120" step="1" value="40" aria-label="Fortified between-feed emesis slider" />
-              </div>
-            </div>
-          </div>
-          <div class="fort-summary" id="fortification-summary"></div>
-        </article>
-
-        <!-- Chart 4: Emesis & % Held Down (Combined) -->
+        <!-- Chart 2: Emesis & % Held Down -->
         <article class="card card-full">
           <div class="card-header">
             <div>
@@ -284,71 +227,14 @@
             <canvas id="chart-emesis-held" aria-label="Emesis and % Held Down combined chart"></canvas>
           </div>
         </article>
-
-        <!-- Chart 5: %PO by Date and Time Started -->
-        <article class="card card-full">
-          <div class="card-header">
-            <div>
-              <h2>%PO by Date and Time Started</h2>
-              <p class="card-sub">Each feed slot grouped by day with daily avg %PO lines — tap any bar for mL details</p>
-            </div>
-            <span class="range-tag" id="tag-date-slot">Last 7 days</span>
-          </div>
-          <div class="chart-wrap chart-wrap-tall">
-            <canvas id="chart-by-date-slot" aria-label="%PO by Date and Time Started chart"></canvas>
-          </div>
-        </article>
-
-        <!-- Chart 6: %PO by Time Started and Date (with per-window trends) -->
-        <article class="card card-full">
-          <div class="card-header">
-            <div>
-              <h2>%PO by Time Started and Date</h2>
-              <p class="card-sub">Compare each feed time across days with per-window trend lines</p>
-            </div>
-            <span class="range-tag" id="tag-slot-date">Last 7 days</span>
-          </div>
-          <div class="chart-wrap chart-wrap-tall">
-            <canvas id="chart-by-slot-date" aria-label="%PO by Time Started and Date chart"></canvas>
-          </div>
-        </article>
-
-        <!-- Insight Card 1: Emesis by Feed Window -->
-        <article class="card">
-          <div class="card-header">
-            <div>
-              <h2>Emesis by Feed Window</h2>
-              <p class="card-sub">Total mL &amp; episode rate by time of day — tap a bar for dates</p>
-            </div>
-            <span class="range-tag" id="tag-emesis-slot">Last 7 days</span>
-          </div>
-          <div class="chart-wrap">
-            <canvas id="chart-emesis-by-slot" aria-label="Emesis by Feed Window chart"></canvas>
-          </div>
-        </article>
-
-        <!-- Insight Card 2: Bottle & Nipple Comparison -->
-        <article class="card breakdown-card">
-          <div class="card-header">
-            <div>
-              <h2>Bottle &amp; Nipple Comparison</h2>
-              <p class="card-sub">Avg %PO vs. emesis by bottle &amp; nipple flow</p>
-            </div>
-            <span class="range-tag" id="tag-nipple">Last 7 days</span>
-          </div>
-          <div class="breakdown-list" id="breakdown-list">
-            <div class="breakdown-empty">Loading breakdown…</div>
-          </div>
-          <p class="breakdown-footnote" id="breakdown-footnote"></p>
-        </article>
       </section>
 
-      <!-- Daily Feeding Summary Table -->
+      <!-- 4. Daily Feeding Summary Table (Home-Focused Columns) -->
       <section class="card table-card" aria-label="Daily Feeding Summary">
         <div class="card-header">
           <div>
             <h2>Daily Feeding Summary</h2>
-            <p class="card-sub">Tap any day to inspect individual feeds, additions &amp; notes</p>
+            <p class="card-sub">Tap any day to inspect individual feeds, carry-overs, notes &amp; Edit links</p>
           </div>
           <button type="button" class="sort-btn" id="sort-table-btn" title="Toggle date sort order">
             <span id="sort-label">Newest first</span>
@@ -363,38 +249,180 @@
             <thead>
               <tr>
                 <th class="sticky-col">Date</th>
-                <th class="num">Target</th>
-                <th class="num">Tubed</th>
-                <th class="num">Disc.</th>
-                <th class="num">% PO</th>
-                <th class="num">Emesis</th>
+                <th class="num">Feeds</th>
                 <th class="num">Digested</th>
-                <th class="num">% Target</th>
+                <th class="num">kcal</th>
+                <th class="num">9A–12A</th>
+                <th class="num">Emesis</th>
               </tr>
             </thead>
             <tbody id="summary-tbody">
               <tr>
-                <td colspan="8" class="table-empty">Loading daily summary…</td>
+                <td colspan="6" class="table-empty">Loading daily summary…</td>
               </tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <!-- Missed Data Warnings -->
-      <section class="card warnings-card" id="warnings-section" aria-label="Data completeness warnings">
+      <!-- 5. Quiet Data Alert (hidden unless duplicate submits or missing full days exist) -->
+      <section class="card warnings-card hidden" id="warnings-section" aria-label="Log alerts">
         <div class="card-header warnings-header">
           <div class="warnings-title-group">
             <span class="warnings-icon" id="warnings-icon" aria-hidden="true">!</span>
             <div>
-              <h2>Data Completeness</h2>
-              <p class="card-sub" id="warnings-sub">Checking daily feed counts &amp; possible double-submits…</p>
+              <h2>Log Check</h2>
+              <p class="card-sub" id="warnings-sub">Checking for duplicate submits or missing days…</p>
             </div>
           </div>
           <a class="warnings-link" href="https://docs.google.com/spreadsheets/d/1GkyOyF334sP27ZbtpILwU3AFTpuj61q2iMQ41uSXr1g/edit?gid=873090269#gid=873090269" target="_blank" rel="noopener noreferrer">Edit Sheet</a>
         </div>
         <ul class="warnings-list" id="warnings-list"></ul>
       </section>
+
+      <!-- 6. Collapsible Archival & Care Team Analysis -->
+      <details class="archive-drawer" id="archive-drawer">
+        <summary class="archive-summary">
+          <div class="archive-summary-left">
+            <span class="archive-chevron" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 6 15 12 9 18" />
+              </svg>
+            </span>
+            <div>
+              <span class="archive-title">Archival &amp; Care Team Analysis</span>
+              <span class="archive-sub" id="archive-summary-sub">Trial dials, fortification impact, %PO weaning history, emesis by time &amp; nipple comparison</span>
+            </div>
+          </div>
+          <span class="archive-pill">5 tools</span>
+        </summary>
+
+        <div class="archive-body">
+          <!-- Archive 1: Trial Decision Dials -->
+          <section class="card dials-card" aria-label="Trial Decision Dials">
+            <div class="card-header">
+              <div>
+                <h2>Trial Decision Dials</h2>
+                <p class="card-sub" id="dials-sub">Tube-free &amp; unfortified trial against Monday decision zones</p>
+              </div>
+              <div class="mini-segmented" role="group" aria-label="Decision dials scope">
+                <button type="button" class="mini-seg-btn active" data-trial-scope="trial" aria-pressed="true">Current Trial</button>
+                <button type="button" class="mini-seg-btn" data-trial-scope="unfort" aria-pressed="false">All Unfort.</button>
+              </div>
+            </div>
+            <div class="dials-grid" id="trial-dials"></div>
+            <div class="clinical-callout" id="dials-context"></div>
+          </section>
+
+          <section class="charts-grid" aria-label="Archival charts">
+            <!-- Archive 2: Fortification Impact -->
+            <article class="card card-full">
+              <div class="card-header">
+                <div>
+                  <h2>Fortification Impact: Emesis vs. Digested Intake</h2>
+                  <p class="card-sub" id="fort-sub">Normalized to full-day intake (weighted by each feed's share of its day)</p>
+                </div>
+                <div class="mini-segmented" role="group" aria-label="Fortification chart unit">
+                  <button type="button" class="mini-seg-btn active" data-fort-unit="kcal" aria-pressed="true">kcal/day</button>
+                  <button type="button" class="mini-seg-btn" data-fort-unit="pct" aria-pressed="false">% Offered</button>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="chart-fortification" aria-label="Fortification comparison chart"></canvas>
+              </div>
+              <div class="fort-goal-bar" aria-label="Age and weight intake guideline">
+                <div class="fort-goal-info">
+                  <div class="fort-goal-title-row">
+                    <span class="fort-goal-swatch" aria-hidden="true"></span>
+                    <span class="fort-goal-title">Daily Goal Range</span>
+                    <span class="fort-goal-badge" id="fort-goal-age">2.4 mo</span>
+                  </div>
+                  <div class="fort-goal-range" id="fort-goal-summary">462–555 kcal/day • 647–740 mL/day</div>
+                  <div class="fort-goal-meta" id="fort-goal-meta">DOB 10/1/2026 • 4.62 kg • AAP 100–120 kcal/kg/d</div>
+                </div>
+              </div>
+              <div class="fort-adjust" aria-label="Between-feed emesis adjustment">
+                <div class="fort-adjust-head">
+                  <div>
+                    <div class="fort-adjust-title">Between-Feed Emesis Estimate</div>
+                    <div class="fort-adjust-sub">Avg unlogged emesis outside feed windows (mL/day)</div>
+                  </div>
+                  <div class="fort-adjust-actions">
+                    <button type="button" class="fort-adjust-btn" id="extra-emesis-zero">Logged only</button>
+                    <button type="button" class="fort-adjust-btn" id="extra-emesis-reset">Reset</button>
+                  </div>
+                </div>
+                <div class="fort-adjust-grid">
+                  <div class="fort-slider-field">
+                    <div class="fort-slider-top">
+                      <label class="fort-slider-label" for="extra-emesis-unfort-num">Unfortified (20 kcal)</label>
+                      <div class="fort-num-wrap">
+                        <input type="number" id="extra-emesis-unfort-num" class="fort-num" min="0" max="300" step="1" value="7" inputmode="numeric" aria-label="Unfortified between-feed emesis mL per day" />
+                        <span class="fort-num-unit">mL/d</span>
+                      </div>
+                    </div>
+                    <input type="range" id="extra-emesis-unfort-range" class="fort-range" min="0" max="120" step="1" value="7" aria-label="Unfortified between-feed emesis slider" />
+                  </div>
+                  <div class="fort-slider-field">
+                    <div class="fort-slider-top">
+                      <label class="fort-slider-label" for="extra-emesis-fort-num">Fortified (24 kcal)</label>
+                      <div class="fort-num-wrap">
+                        <input type="number" id="extra-emesis-fort-num" class="fort-num" min="0" max="300" step="1" value="40" inputmode="numeric" aria-label="Fortified between-feed emesis mL per day" />
+                        <span class="fort-num-unit">mL/d</span>
+                      </div>
+                    </div>
+                    <input type="range" id="extra-emesis-fort-range" class="fort-range" min="0" max="120" step="1" value="40" aria-label="Fortified between-feed emesis slider" />
+                  </div>
+                </div>
+              </div>
+              <div class="fort-summary" id="fortification-summary"></div>
+            </article>
+
+            <!-- Archive 3: %PO Ranges by Day (Tube-Weaning History) -->
+            <article class="card card-full">
+              <div class="card-header">
+                <div>
+                  <h2>%PO Ranges by Day</h2>
+                  <p class="card-sub">Best, average, and worst feed %PO per day with weighted trend &amp; 80% milestone</p>
+                </div>
+                <div class="scrub-hint" aria-hidden="true">Press &amp; slide to inspect</div>
+              </div>
+              <div class="chart-wrap chart-wrap-tall">
+                <canvas id="chart-po-ranges" aria-label="%PO Ranges by Day chart"></canvas>
+              </div>
+            </article>
+
+            <!-- Archive 4: Emesis by Feed Window -->
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Emesis by Feed Window</h2>
+                  <p class="card-sub">Total mL &amp; episode rate by time of day — tap a bar for dates</p>
+                </div>
+                <span class="range-tag" id="tag-emesis-slot">Last 7 days</span>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="chart-emesis-by-slot" aria-label="Emesis by Feed Window chart"></canvas>
+              </div>
+            </article>
+
+            <!-- Archive 5: Bottle & Nipple Comparison -->
+            <article class="card breakdown-card">
+              <div class="card-header">
+                <div>
+                  <h2>Bottle &amp; Nipple Comparison</h2>
+                  <p class="card-sub">Avg %PO vs. emesis by bottle &amp; nipple flow</p>
+                </div>
+                <span class="range-tag" id="tag-nipple">Last 7 days</span>
+              </div>
+              <div class="breakdown-list" id="breakdown-list">
+                <div class="breakdown-empty">Loading breakdown…</div>
+              </div>
+              <p class="breakdown-footnote" id="breakdown-footnote"></p>
+            </article>
+          </section>
+        </div>
+      </details>
     </main>
 
     <footer class="footer">
@@ -405,6 +433,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <script src="app.js?v=20261214-3"></script>
+  <script src="app.js?v=20261215-1"></script>
 </body>
 </html>

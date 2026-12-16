@@ -30,9 +30,14 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
     if (!HTML_IDS.has(id) || omitted.has(id)) return null;
     if (!elements.has(id)) {
       const classes = new Set();
+      if (id === 'hero-weight-panel' || id === 'warnings-section') {
+        classes.add('hidden');
+      }
+      const attrs = {};
       const listeners = new Map();
       elements.set(id, {
         id,
+        open: false,
         textContent: '',
         innerHTML: '',
         className: '',
@@ -60,7 +65,14 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
         dispatch(type, evt = {}) {
           for (const fn of listeners.get(type) || []) fn(evt);
         },
-        setAttribute() {},
+        setAttribute(k, v) {
+          attrs[k] = String(v);
+        },
+        getAttribute(k) {
+          return k in attrs ? attrs[k] : null;
+        },
+        focus() {},
+        select() {},
       });
     }
     return elements.get(id);
@@ -134,7 +146,7 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
 
   // Expose internals cleanly inside the VM only
   const hook =
-    'globalThis.__app = { state, parseCSV, normalizeSlot, parseClockTime, slotFromMinutes, getCurrentCycleWindow, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeDreamFeedStatus, computeFortificationGroups, computeIntakeGuideline, gramsToLbsOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderKPIs, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, getPalette, initControls };';
+    'globalThis.__app = { state, parseCSV, normalizeSlot, parseClockTime, slotFromMinutes, getCurrentCycleWindow, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeDreamFeedStatus, computeFortificationGroups, computeIntakeGuideline, gramsToLbsOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderArchival, renderKPIs, renderTodayFeeds, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, renderWarnings, getPalette, initControls };';
   const instrumented = APP_JS.replace(
     "document.addEventListener('DOMContentLoaded'",
     `${hook} document.addEventListener('DOMContentLoaded'`
@@ -470,14 +482,19 @@ describe('Clinical & metric formulas', () => {
     assert.equal(d.totalDigested, 275);
     assert.ok(Math.abs(d.pctPO - 275 / 285) < 1e-9);
 
-    // Stacked digested bar sums strictly to net offered (285 mL), and expanded row tags Carry Over
+    // Daily Intake chart renders exact digested kcal (default) and exact net digested mL (mL toggle), and expanded row tags Carry Over
     app.state.feeds = feeds;
     app.state.daily = daily;
     app.state.expandedDays.add('2026-12-13');
     app.renderAll();
-    const barDatasets = charts['chart-digested'].data.datasets.filter((ds) => ds.type === 'bar');
-    const stackSum = barDatasets.reduce((acc, ds) => acc + ds.data[0], 0);
-    assert.equal(stackSum, 285);
+    const kcalBarDatasets = charts['chart-digested'].data.datasets.filter((ds) => ds.type === 'bar');
+    const kcalSum = kcalBarDatasets.reduce((acc, ds) => acc + ds.data[0], 0);
+    assert.equal(kcalSum, Math.round(d.totalDigestedKcal));
+    app.state.intakeUnit = 'ml';
+    app.renderDigestedChart(daily, app.getPalette());
+    const mlBarDatasets = charts['chart-digested'].data.datasets.filter((ds) => ds.type === 'bar');
+    const mlSum = mlBarDatasets.reduce((acc, ds) => acc + ds.data[0], 0);
+    assert.equal(mlSum, 275);
     assert.ok(getEl('summary-tbody').innerHTML.includes('40 mL carried over'));
   });
 
@@ -512,8 +529,8 @@ describe('Clinical & metric formulas', () => {
     assert.equal(roll3.avgEmesisMl, 10);
   });
 
-  it('flags completed days with < 8 feeds and accidental ≤5 min double-submits without false-flagging today or full legacy 7-feed days', () => {
-    const { app } = createAppSandbox();
+  it('flags missing full days and accidental ≤5 min double-submits quietly without cue-based feed-count false alarms', () => {
+    const { app, getEl } = createAppSandbox();
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const cycleNow = app.getCurrentCycleWindow(new Date());
     const makeCycleDay = (offsetDays) => {
@@ -522,74 +539,57 @@ describe('Clinical & metric formulas', () => {
         cycleNow.cycleDateInfo.month - 1,
         cycleNow.cycleDateInfo.day + offsetDays
       );
-      const nextDt = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + 1);
       return {
         str: `${dt.getMonth() + 1}/${dt.getDate()}/${dt.getFullYear()}`,
-        nextStr: `${nextDt.getMonth() + 1}/${nextDt.getDate()}/${nextDt.getFullYear()}`,
         label: `${MONTHS[dt.getMonth()]} ${dt.getDate()}`,
       };
     };
-    const dLegacy7 = makeCycleDay(-3);
-    const dFull8 = makeCycleDay(-2);
-    const dShort = makeCycleDay(-1);
+    const d1 = makeCycleDay(-3);
+    const dMissing = makeCycleDay(-2);
+    const dDup = makeCycleDay(-1);
     const dToday = makeCycleDay(0);
 
-    const rows = [];
-    // 3 days ago: legacy 7x108 = 756 mL scheduled day (7 AM cycle: 8 AM..8 PM on D, 12 AM & 4 AM on D+1) -> should NOT warn
-    const legacySlots = [
-      { d: dLegacy7.str, h: 8, slot: '3 (8 AM)' },
-      { d: dLegacy7.str, h: 11, slot: '4 (11 AM)' },
-      { d: dLegacy7.str, h: 14, slot: '5 (2 PM)' },
-      { d: dLegacy7.str, h: 17, slot: '6 (5 PM)' },
-      { d: dLegacy7.str, h: 20, slot: '7 (8 PM)' },
-      { d: dLegacy7.nextStr, h: 1, slot: '1 (12 AM)' },
-      { d: dLegacy7.nextStr, h: 5, slot: '2 (4 AM)' },
+    // Clean cue-based 6-feed days should produce zero warnings and keep #warnings-section hidden
+    const cleanRows = [
+      [`${d1.str} 8:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
+      [`${d1.str} 11:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
+      [`${d1.str} 14:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
+      [`${d1.str} 17:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
+      [`${d1.str} 20:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
+      [`${d1.str} 23:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
     ];
-    legacySlots.forEach(({ d, h, slot }) => {
-      rows.push([`${d} ${h}:15:00`, 108, 10, slot, d, 0, '', '', '', '', '', '']);
-    });
-    // 2 days ago: full 8x95 = 760 mL cue-based 7 AM cycle (8:15 AM..23:15 on D, 2:15 & 5:15 on D+1) -> should NOT warn
-    const cueHours8 = [
-      { d: dFull8.str, h: 8 },
-      { d: dFull8.str, h: 11 },
-      { d: dFull8.str, h: 14 },
-      { d: dFull8.str, h: 17 },
-      { d: dFull8.str, h: 20 },
-      { d: dFull8.str, h: 23 },
-      { d: dFull8.nextStr, h: 2 },
-      { d: dFull8.nextStr, h: 5 },
+    const cleanParsed = app.processCSV(makeCSV(cleanRows));
+    assert.equal(app.computeMissingDataWarnings(cleanParsed.daily).length, 0);
+    app.state.daily = cleanParsed.daily;
+    app.renderWarnings();
+    assert.equal(getEl('warnings-section').classList.contains('hidden'), true);
+
+    // Missing full day (dMissing) + accidental double-submit 2 min apart (dDup) -> both flagged and section shown
+    const issueRows = [
+      ...cleanRows,
+      [`${dDup.str} 8:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
+      [`${dDup.str} 8:17:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
+      [`${dDup.str} 11:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
+      [`${dToday.str} 8:30:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
     ];
-    cueHours8.forEach(({ d, h }) => {
-      rows.push([`${d} ${h}:15:00`, 95, 5, '', '', 0, '', '', '', '', '', '']);
-    });
-    // Yesterday: only 6 cue-based feeds + 1 accidental double-submit 2 min apart -> flags low-feed-count AND possible-duplicate
-    rows.push([`${dShort.str} 8:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
-    rows.push([`${dShort.str} 8:17:00`, 95, 0, '', '', 0, '', '', '', '', '', '']); // <= 5 min double-submit
-    rows.push([`${dShort.str} 11:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
-    rows.push([`${dShort.str} 14:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
-    rows.push([`${dShort.str} 17:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
-    rows.push([`${dShort.str} 20:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
-    // Today (current 7 AM cycle in progress): 2 cue-based feeds so far -> should NOT warn on low feed count
-    rows.push([`${dToday.str} 8:30:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
-    rows.push([`${dToday.str} 11:30:00`, 95, 0, '', '', 0, '', '', '', '', '', '']);
+    const issueParsed = app.processCSV(makeCSV(issueRows));
+    const warnings = app.computeMissingDataWarnings(issueParsed.daily);
 
-    const { daily } = app.processCSV(makeCSV(rows));
-    const warnings = app.computeMissingDataWarnings(daily);
-
-    assert.ok(!warnings.some((w) => w.dateLabel === dLegacy7.label), 'Full legacy 7x108 day should not warn');
-    assert.ok(!warnings.some((w) => w.dateLabel === dFull8.label), 'Complete 8-feed cue day should not warn');
     assert.ok(
-      warnings.some((w) => w.type === 'low-feed-count' && w.dateLabel === dShort.label && w.chips.includes('2 short')),
-      'Expected low-feed-count warning for completed day with 6/8 feeds'
+      warnings.some((w) => w.type === 'missing-day' && w.dateLabel === dMissing.label),
+      'Expected missing-day warning for completely unlogged day'
     );
     assert.ok(
-      warnings.some((w) => w.type === 'possible-duplicate' && w.dateLabel === dShort.label),
+      warnings.some((w) => w.type === 'possible-duplicate' && w.dateLabel === dDup.label),
       'Expected possible-duplicate warning for entries 2 min apart'
     );
     assert.ok(
-      !warnings.some((w) => w.type === 'low-feed-count' && w.dateLabel === dToday.label),
-      'In-progress today should not warn on feed count'
+      !warnings.some((w) => w.type === 'low-feed-count'),
+      'Should never emit noisy cue-based low-feed-count warnings'
     );
+    app.state.daily = issueParsed.daily;
+    app.renderWarnings();
+    assert.equal(getEl('warnings-section').classList.contains('hidden'), false);
   });
 });
 
@@ -604,36 +604,48 @@ describe('Charts, table & theme rendering invariants', () => {
     ]);
   }
 
-  it('renders all 7 charts cleanly across light/dark themes and date ranges', () => {
-    const { app, charts, setTheme } = createAppSandbox({ dark: false });
+  it('renders core charts immediately and lazily renders archival charts cleanly across light/dark themes and date ranges', () => {
+    const { app, charts, getEl, setTheme } = createAppSandbox({ dark: false });
+    app.initControls();
     const parsed = app.processCSV(sampleCSV());
     app.state.feeds = parsed.feeds;
     app.state.daily = parsed.daily;
     app.state.regression = parsed.regression;
 
-    const expectedCharts = [
-      'chart-po-ranges',
-      'chart-digested',
-      'chart-fortification',
-      'chart-emesis-held',
-      'chart-by-date-slot',
-      'chart-by-slot-date',
-      'chart-emesis-by-slot',
-    ];
+    const coreCharts = ['chart-digested', 'chart-emesis-held'];
+    const archiveCharts = ['chart-po-ranges', 'chart-fortification', 'chart-emesis-by-slot'];
 
+    // Collapsed by default: core charts render, archival canvases wait until drawer opens
+    app.renderAll();
+    for (const id of coreCharts) {
+      assert.ok(charts[id], `Expected core chart ${id} to render while archive is closed`);
+    }
+    for (const id of archiveCharts) {
+      assert.equal(charts[id], undefined, `Expected archival chart ${id} to defer until drawer opens`);
+    }
+
+    // Opening #archive-drawer triggers lazy render of all archival charts + dials + breakdown
+    const drawer = getEl('archive-drawer');
+    drawer.open = true;
+    drawer.dispatch('toggle');
+    for (const id of archiveCharts) {
+      assert.ok(charts[id], `Expected archival chart ${id} to render when drawer opens`);
+    }
+
+    // Switching light/dark themes and date ranges re-renders every core + open archival chart cleanly
     for (const theme of ['light', 'dark']) {
       setTheme(theme);
       for (const range of ['7', '14', 'all']) {
         app.state.range = range;
         app.renderAll();
-        for (const id of expectedCharts) {
+        for (const id of [...coreCharts, ...archiveCharts]) {
           assert.ok(charts[id], `Expected chart ${id} to render in ${theme}/${range}`);
         }
       }
     }
   });
 
-  it('stacks Daily Volume Digested bars strictly up to exact daily offered total', () => {
+  it('renders Daily Intake vs. Goal in kcal and mL modes with shaded pediatric target band and conditional tubed segment', () => {
     const { app, charts } = createAppSandbox();
     const parsed = app.processCSV(sampleCSV());
     app.state.feeds = parsed.feeds;
@@ -641,17 +653,38 @@ describe('Charts, table & theme rendering invariants', () => {
     app.state.regression = parsed.regression;
     app.renderAll();
 
-    const ch = charts['chart-digested'];
-    const barDatasets = ch.data.datasets.filter((d) => d.type === 'bar');
+    // Default unit: kcal with shaded AAP kcal goal band and Digested (PO) + Digested (Tubed) + Emesis bars
+    let ch = charts['chart-digested'];
+    assert.deepEqual(Object.keys(ch.options.scales), ['x', 'y']);
+    const kcalBand = ch.options.plugins.targetRangeBand;
+    assert.equal(kcalBand.enabled, true);
+    assert.ok(kcalBand.min > 400 && kcalBand.max > kcalBand.min);
     assert.deepEqual(
-      Array.from(barDatasets, (d) => d.label),
-      ['Digested (PO)', 'Digested (Tubed)', 'Emesis', 'Discarded']
+      Array.from(ch.data.datasets, (d) => d.label),
+      ['Digested (PO)', 'Digested (Tubed)', 'Emesis']
     );
 
+    // Switch to mL mode: shaded AAP mL goal band and exact mL totals
+    app.state.intakeUnit = 'ml';
+    app.renderDigestedChart(parsed.daily, app.getPalette());
+    ch = charts['chart-digested'];
+    const mlBand = ch.options.plugins.targetRangeBand;
+    assert.equal(mlBand.enabled, true);
+    assert.ok(mlBand.min > 600 && mlBand.max > mlBand.min);
     parsed.daily.forEach((day, i) => {
-      const sum = barDatasets.reduce((acc, ds) => acc + ds.data[i], 0);
-      assert.equal(sum, Math.round(day.totalFed), `Stacked total mismatch on ${day.dateKey}`);
+      const digestedSum = ch.data.datasets[0].data[i] + ch.data.datasets[1].data[i];
+      assert.equal(digestedSum, Math.round(day.totalDigested), `Digested mL mismatch on ${day.dateKey}`);
+      assert.equal(ch.data.datasets[2].data[i], Math.round(day.emesis), `Emesis mL mismatch on ${day.dateKey}`);
     });
+
+    // Tube-free days omit the Digested (Tubed) dataset cleanly
+    const tubeFreeOnly = parsed.daily.filter((d) => d.totalDigestedTubed === 0);
+    app.renderDigestedChart(tubeFreeOnly, app.getPalette());
+    ch = charts['chart-digested'];
+    assert.deepEqual(
+      Array.from(ch.data.datasets, (d) => d.label),
+      ['Digested', 'Emesis']
+    );
   });
 
   it('normalizes Fortification Impact by day-share across different bottle sizes (7x108 mL vs 8x95 mL) with interactive Between-Feed Emesis sliders', () => {
@@ -787,7 +820,7 @@ describe('Charts, table & theme rendering invariants', () => {
   });
 
   it('initializes controls cleanly and degrades gracefully if optional badges/subtitles are absent from cached HTML', () => {
-    const { app, charts } = createAppSandbox({
+    const { app, charts, getEl } = createAppSandbox({
       omitIds: ['tag-nipple', 'fort-sub', 'breakdown-footnote'],
     });
     app.initControls();
@@ -797,6 +830,9 @@ describe('Charts, table & theme rendering invariants', () => {
     app.state.regression = parsed.regression;
     app.renderAll();
     assert.ok(charts['chart-digested']);
+    const drawer = getEl('archive-drawer');
+    drawer.open = true;
+    drawer.dispatch('toggle');
     assert.ok(charts['chart-fortification']);
   });
 
@@ -920,13 +956,16 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(band.min > 0 && band.max > band.min);
     assert.ok(band.label.includes('647–740 mL/d'));
 
-    // Up/down arrow buttons step cleanly by ±10 g and live-update lbs/oz readout & chart band
+    // Up/down arrow buttons step cleanly by ±10 g and live-update lbs/oz readout, Hero weight pill, Daily Intake band & open Fortification band
+    getEl('archive-drawer').open = true;
     app.state.fortUnit = 'kcal';
     app.state.weightGrams = 4985;
     getEl('weight-up-btn').dispatch('click');
     assert.equal(app.state.weightGrams, 4995);
     assert.equal(getEl('weight-grams').value, '4995');
+    assert.equal(getEl('hero-weight-label').textContent, '4995 g · 11 lb 0.2 oz');
     assert.equal(getEl('weight-equiv').textContent, '11 lb 0.2 oz');
+    assert.ok(charts['chart-digested'].options.plugins.targetRangeBand.min > 462);
     const updatedBand = charts['chart-fortification'].options.plugins.targetRangeBand;
     assert.ok(updatedBand.min > 462);
 
@@ -1002,11 +1041,10 @@ describe('Charts, table & theme rendering invariants', () => {
     app.initControls();
     app.renderKPIs();
 
-    assert.equal(getEl('kpi-cal-label').textContent, "Today's Calorie Tracker (7 AM Cycle)");
+    assert.equal(getEl('kpi-cal-label').textContent, "Today's Intake (7 AM Cycle)");
     assert.equal(getEl('kpi-cal-val-label').textContent, 'Taken In Today');
     assert.ok(getEl('kpi-cal-val').textContent.endsWith('kcal'));
     assert.equal(getEl('kpi-dig-val').textContent, '185 mL');
-    assert.ok(getEl('kpi-dig-pct').textContent.includes('to 7 AM'));
     assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-need');
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('Needed Before 7 AM Reset'));
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('kcal/hr'));
@@ -1112,9 +1150,21 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(cleared.status, 'good');
     assert.equal(cleared.pillLabel, '✓ 10 oz Cleared · No Dream Feed');
 
-    // Renders both status markers + Dream Feed bar cleanly in the Hero card
-    app.state.feeds = clearedParsed.feeds;
-    app.state.daily = clearedParsed.daily;
+    // Renders both status markers + Dream Feed bar cleanly in the Hero card (date-independent active cycle)
+    const liveCycle = app.getCurrentCycleWindow(new Date());
+    const d0 = liveCycle.cycleDateInfo;
+    const d0Str = `${d0.month}/${d0.day}/${d0.year}`;
+    const liveCleared = app.processCSV(
+      makeCSV([
+        [`${d0Str} 8:30:00`, 95, 0, '8:00 AM', d0Str, 0, '', 'Narrow', 'T', '', 'Discarded', 'None'],
+        [`${d0Str} 10:00:00`, 95, 5, '9:15 AM', d0Str, 10, '', '', '', '', 'Discarded', 'None'],
+        [`${d0Str} 13:45:00`, 95, 0, '1:00 PM', d0Str, 0, '', '', '', '', 'Discarded', 'None'],
+        [`${d0Str} 17:30:00`, 95, 0, '5:00 PM', d0Str, 0, '', '', '', '', 'Discarded', 'None'],
+        [`${d0Str} 21:00:00`, 45, 0, '8:30 PM', d0Str, 0, '', '', '', '', 'Discarded', 'None'],
+      ])
+    );
+    app.state.feeds = liveCleared.feeds;
+    app.state.daily = liveCleared.daily;
     app.renderKPIs();
     assert.ok(getEl('kpi-dream-status').textContent.includes('10 oz Cleared'));
     assert.ok(getEl('kpi-dream-section').innerHTML.includes('10.5 / 10.0 oz'));
@@ -1169,88 +1219,83 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(logRes.today.dreamDigestedMl, 95 + 85 + 95); // 275 mL across all 3 feeds after 9 AM
   });
 
-  it('draws per-day horizontal avg %PO lines and pills in %PO by Date and Time Started', () => {
-    const { app, charts, plugins } = createAppSandbox();
-    const parsed = app.processCSV(sampleCSV());
+  it("renders Today's Feeds card, 3-Day Avg Intake KPI, Hero weight drawer, 6-column home summary table, and Level 1 nipple support", () => {
+    const { app, getEl } = createAppSandbox();
+    const editUrl = 'https://docs.google.com/forms/d/e/1FAIpQLSd7hI4/viewform?edit2=today1';
+    const liveCycle = app.getCurrentCycleWindow(new Date());
+    const dToday = liveCycle.cycleDateInfo;
+    const todayStr = `${dToday.month}/${dToday.day}/${dToday.year}`;
+    const prevDt = new Date(dToday.year, dToday.month - 1, dToday.day - 1);
+    const prevStr = `${prevDt.getMonth() + 1}/${prevDt.getDate()}/${prevDt.getFullYear()}`;
+
+    const rows = [
+      [
+        'Timestamp',
+        'Amount in Bottle ',
+        'Amount Not Finished',
+        'Time Started',
+        'Date to count feed for',
+        'Emesis (mL)',
+        'Additions',
+        'Bottle',
+        'Nipple',
+        'Note',
+        'What was done with the leftovers?',
+        'Milk Fortification',
+        'Edit URL',
+      ],
+      // Prior completed full day: 8 feeds x 95 mL = 760 mL digested (~514 kcal) -> hits kcal goal & 10 oz check
+      [`${prevStr} 8:30:00`, '95', '0', '8:00 AM', prevStr, '0', '', 'Narrow', 'T', '', 'Discarded', 'None', ''],
+      [`${prevStr} 10:00:00`, '95', '0', '9:30 AM', prevStr, '0', '', '', '', '', '', '', ''],
+      [`${prevStr} 13:00:00`, '95', '0', '12:30 PM', prevStr, '0', '', '', '', '', '', '', ''],
+      [`${prevStr} 16:00:00`, '95', '0', '3:30 PM', prevStr, '0', '', '', '', '', '', '', ''],
+      [`${prevStr} 19:00:00`, '95', '0', '6:30 PM', prevStr, '0', '', '', '', '', '', '', ''],
+      [`${prevStr} 22:00:00`, '95', '0', '9:30 PM', prevStr, '0', '', '', '', '', '', '', ''],
+      // Today active 7 AM cycle: 2 feeds (8:00 AM outside 9A-12A + 10:15 AM inside 9A-12A with Level 1 nipple & Edit URL)
+      [`${todayStr} 8:30:00`, '95', '0', '8:00 AM', todayStr, '0', '', 'Narrow', 'T', '', 'Discarded', 'None', ''],
+      [`${todayStr} 11:00:00`, '95', '5', '10:15 AM', todayStr, '0', 'Reflux Meds', 'Narrow', '1', 'Took well', 'Discarded', 'None', editUrl],
+    ];
+
+    const parsed = app.processRows(rows);
     app.state.feeds = parsed.feeds;
     app.state.daily = parsed.daily;
     app.state.regression = parsed.regression;
+    app.initControls();
     app.renderAll();
 
-    const ch = charts['chart-by-date-slot'];
-    const cfg = ch.options.plugins.dayAvgLine;
-    assert.equal(cfg.enabled, true);
-    assert.deepEqual(
-      Array.from(cfg.averages),
-      parsed.daily.map((d) => +(d.pctPO * 100).toFixed(1))
-    );
+    // 1. 3-Day Avg Intake KPI replaces Latest Day %PO
+    assert.ok(getEl('kpi-avg-val').textContent.endsWith('kcal/d'));
+    assert.ok(getEl('kpi-avg-meta').innerHTML.includes('feeds/day'));
 
-    // Tooltip footer displays the day's avg %PO
-    const footerText = ch.options.plugins.tooltip.callbacks.footer([{ dataIndex: 0 }]);
-    assert.ok(footerText.includes(`Daily avg %PO: ${(parsed.daily[0].pctPO * 100).toFixed(1)}%`));
+    // 2. Hero Weight pill opens/closes inline #hero-weight-panel
+    const weightBtn = getEl('hero-weight-btn');
+    const weightPanel = getEl('hero-weight-panel');
+    assert.equal(weightPanel.classList.contains('hidden'), true);
+    weightBtn.dispatch('click');
+    assert.equal(weightPanel.classList.contains('hidden'), false);
+    assert.equal(weightBtn.getAttribute('aria-expanded'), 'true');
+    weightBtn.dispatch('click');
+    assert.equal(weightPanel.classList.contains('hidden'), true);
 
-    // Plugin draws horizontal lines and percentage pills onto canvas without errors
-    const plugin = plugins.dayAvgLine;
-    assert.ok(plugin, 'Expected dayAvgLinePlugin to be registered');
+    // 3. Today's Feeds card shows chronological list, 9A-12A pill, Reflux Meds chip, note, and 1-tap Edit link
+    assert.equal(getEl('today-feeds-title').textContent, "Today's Feeds");
+    assert.ok(getEl('today-feeds-sub').textContent.includes('2 feeds'));
+    const todayHtml = getEl('today-feeds-list').innerHTML;
+    assert.ok(todayHtml.includes('8:00 AM'));
+    assert.ok(todayHtml.includes('10:15 AM'));
+    assert.ok(todayHtml.includes('9A–12A'));
+    assert.ok(todayHtml.includes(`href="${editUrl}"`));
+    assert.ok(todayHtml.includes('Reflux Meds'));
+    assert.ok(todayHtml.includes('Took well'));
 
-    const drawnTexts = [];
-    const lines = [];
-    let movePt = null;
-    const fakeCtx = {
-      save() {},
-      restore() {},
-      beginPath() {},
-      closePath() {},
-      moveTo(x, y) {
-        movePt = { x, y };
-      },
-      lineTo(x, y) {
-        if (movePt && Math.abs(movePt.y - y) < 1e-6 && Math.abs(movePt.x - x) > 5) {
-          lines.push({ x1: movePt.x, x2: x, y });
-        }
-        movePt = { x, y };
-      },
-      quadraticCurveTo() {},
-      arc() {},
-      stroke() {},
-      fill() {},
-      measureText: (t) => ({ width: t.length * 6.5 }),
-      fillText(t) {
-        drawnTexts.push(t);
-      },
-    };
+    // 4. Home 6-column summary table shows ✓ oz badge for days clearing 10 oz (300 mL) in 9A-12A
+    const tableHtml = getEl('summary-tbody').innerHTML;
+    assert.ok(tableHtml.includes('✓ 15.8 oz'));
 
-    const fakeChart = {
-      width: 680,
-      ctx: fakeCtx,
-      chartArea: { left: 40, right: 660, top: 30, bottom: 260 },
-      scales: {
-        y: {
-          getPixelForValue: (v) => 260 - (v / 100) * 230,
-        },
-      },
-      data: ch.data,
-      options: ch.options,
-      getDatasetMeta: (dsIdx) => ({
-        hidden: false,
-        data: ch.data.labels.map((_, dayIdx) => {
-          const val = ch.data.datasets[dsIdx].data[dayIdx];
-          const baseX = 120 + dayIdx * 180 + dsIdx * 16;
-          return {
-            x: baseX,
-            y: val !== null ? 260 - (val / 100) * 230 : 260,
-            width: 12,
-          };
-        }),
-      }),
-    };
-
-    plugin.afterDatasetsDraw(fakeChart);
-    assert.ok(lines.length >= parsed.daily.length * 2, 'Expected halo + horizontal avg line per day');
-    assert.deepEqual(
-      drawnTexts,
-      parsed.daily.map((d) => `${(d.pctPO * 100).toFixed(1)}%`)
-    );
+    // 5. log.js supports Level 1 nipple from live sheet
+    const { logApp } = createLogSandbox();
+    const logRes = logApp.extractLatestDefaults(rows, new Date());
+    assert.equal(logRes.defaults.nipple, '1');
   });
 });
 
@@ -1655,7 +1700,8 @@ if (process.env.LIVE_SHEET === '1') {
       const csv = await res.text();
       assert.ok(!csv.trim().startsWith('<!DOCTYPE'), 'Expected CSV, got HTML login/error page');
 
-      const { app, charts } = createAppSandbox();
+      const { app, charts, getEl } = createAppSandbox();
+      app.initControls();
       const parsed = app.processCSV(csv);
       assert.ok(parsed.feeds.length > 0);
       assert.ok(parsed.daily.length > 0);
@@ -1665,13 +1711,30 @@ if (process.env.LIVE_SHEET === '1') {
       app.state.regression = parsed.regression;
       app.renderAll();
 
+      // Core charts rendered in kcal mode + switch to mL to verify exact digested + emesis totals
+      assert.ok(charts['chart-digested']);
+      assert.ok(charts['chart-emesis-held']);
+      const visible = parsed.daily.slice(-7);
+      app.state.intakeUnit = 'ml';
+      app.renderDigestedChart(visible, app.getPalette());
       const ch = charts['chart-digested'];
       const barDatasets = ch.data.datasets.filter((d) => d.type === 'bar');
-      const visible = parsed.daily.slice(-7);
       visible.forEach((day, i) => {
         const sum = barDatasets.reduce((acc, ds) => acc + ds.data[i], 0);
-        assert.equal(sum, Math.round(day.totalFed), `Live stacked total mismatch on ${day.dateKey}`);
+        const expected = Math.round(day.totalDigested) + Math.round(day.emesis);
+        assert.ok(
+          Math.abs(sum - expected) <= 1,
+          `Live digested+emesis total mismatch on ${day.dateKey}: ${sum} vs ${expected}`
+        );
       });
+
+      // Archival drawer opens and renders cleanly against live data
+      const drawer = getEl('archive-drawer');
+      drawer.open = true;
+      drawer.dispatch('toggle');
+      assert.ok(charts['chart-po-ranges']);
+      assert.ok(charts['chart-fortification']);
+      assert.ok(charts['chart-emesis-by-slot']);
 
       // Also verify log.js extracts valid Google Form defaults from the live sheet
       const { logApp } = createLogSandbox();

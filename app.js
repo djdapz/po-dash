@@ -210,12 +210,14 @@
     daily: [],
     regression: null,
     range: '7', // '7' | '14' | 'all'
+    intakeUnit: 'kcal', // 'kcal' | 'ml'
     fortUnit: 'kcal', // 'kcal' | 'pct'
     trialScope: 'trial', // 'trial' | 'unfort'
     extraEmesis: loadSavedExtraEmesis(),
     weightGrams: loadSavedWeightGrams(),
     expandedDays: new Set(),
     tableDesc: true,
+    archiveDirty: true,
     charts: {},
     lastFetchedAt: null,
   };
@@ -960,6 +962,28 @@
         const pctTargetDigested = totalFed > 0 ? totalDigested / totalFed : null;
         const pctHeldDown = totalEntered > 0 ? Math.max(0, totalEntered - emesis) / totalEntered : null;
 
+        const kcalFeeds = d.feeds.filter((f) => f.digestedKcal !== null);
+        const hasKcal = kcalFeeds.length > 0;
+        const totalDigestedKcal = hasKcal
+          ? kcalFeeds.reduce((s, f) => s + f.digestedKcal, 0)
+          : null;
+        const totalDigestedPOKcal = hasKcal
+          ? kcalFeeds.reduce((s, f) => s + f.digestedPO * (f.fortInfo.kcalPerOz / ML_PER_OZ), 0)
+          : null;
+        const totalDigestedTubedKcal = hasKcal
+          ? kcalFeeds.reduce((s, f) => s + f.digestedTubed * (f.fortInfo.kcalPerOz / ML_PER_OZ), 0)
+          : null;
+        const totalEmesisKcal = hasKcal
+          ? kcalFeeds.reduce((s, f) => s + f.emesis * (f.fortInfo.kcalPerOz / ML_PER_OZ), 0)
+          : null;
+
+        const dreamFeeds = d.feeds.filter(
+          (f) => f.sortMinutes >= DREAM_FEED_START_CYCLE_MIN && f.sortMinutes < DREAM_FEED_END_CYCLE_MIN
+        );
+        const dreamDigestedMl = dreamFeeds.reduce((s, f) => s + f.amountDigested, 0);
+        const dreamDigestedOz = dreamDigestedMl / DREAM_FEED_ML_PER_OZ;
+        const dreamCleared = dreamDigestedMl >= DREAM_FEED_TARGET_ML;
+
         const pcts = d.feeds.map((f) => f.pctPO).filter((v) => v !== null);
         const bestPct = pcts.length ? Math.max(...pcts) : 0;
         const worstPct = pcts.length ? Math.min(...pcts) : 0;
@@ -995,6 +1019,14 @@
           totalDigested,
           totalDigestedPO,
           totalDigestedTubed,
+          hasKcal,
+          totalDigestedKcal,
+          totalDigestedPOKcal,
+          totalDigestedTubedKcal,
+          totalEmesisKcal,
+          dreamDigestedMl,
+          dreamDigestedOz,
+          dreamCleared,
           pctTargetDigested,
           pctHeldDown,
           feedCount: d.feeds.length,
@@ -1122,292 +1154,6 @@
       ctx.moveTo(x, chartArea.top);
       ctx.lineTo(x, chartArea.bottom);
       ctx.stroke();
-      ctx.restore();
-    },
-  };
-
-  // --- Per-feeding-window trend line & pill plugin ---
-  const slotTrendPlugin = {
-    id: 'slotTrend',
-    afterDatasetsDraw(chart) {
-      const cfg = chart.options.plugins?.slotTrend;
-      if (!cfg || !cfg.enabled || !Array.isArray(cfg.trends)) return;
-
-      const { ctx, chartArea, scales } = chart;
-      const yScale = scales.y;
-      if (!yScale) return;
-
-      const palette = getPalette();
-      const slotCount = chart.data.labels.length;
-      const dsCount = chart.data.datasets.length;
-      const compact = chart.width < 520;
-
-      ctx.save();
-
-      for (let sIdx = 0; sIdx < slotCount; sIdx++) {
-        const tr = cfg.trends[sIdx];
-        if (!tr || tr.count < 2) continue;
-
-        let firstX = null;
-        let lastX = null;
-        let minTopY = chartArea.bottom;
-
-        for (let dIdx = 0; dIdx < dsCount; dIdx++) {
-          const val = chart.data.datasets[dIdx].data[sIdx];
-          if (val === null || val === undefined) continue;
-          const meta = chart.getDatasetMeta(dIdx);
-          if (meta.hidden) continue;
-          const bar = meta.data[sIdx];
-          if (!bar) continue;
-          if (firstX === null) firstX = bar.x;
-          lastX = bar.x;
-          if (bar.y < minTopY) minTopY = bar.y;
-        }
-
-        if (firstX === null || lastX === null || firstX === lastX) continue;
-
-        const y1 = yScale.getPixelForValue(Math.max(0, Math.min(100, tr.startVal)));
-        const y2 = yScale.getPixelForValue(Math.max(0, Math.min(100, tr.endVal)));
-
-        const color =
-          tr.slope >= 0.5
-            ? palette.best
-            : tr.slope <= -0.5
-              ? palette.worst
-              : palette.muted;
-
-        // Halo stroke underneath for crisp readability over bars
-        ctx.beginPath();
-        ctx.lineCap = 'round';
-        ctx.lineWidth = 4.5;
-        ctx.strokeStyle = palette.surfaceHalo;
-        ctx.moveTo(firstX, y1);
-        ctx.lineTo(lastX, y2);
-        ctx.stroke();
-
-        // Trend line
-        ctx.beginPath();
-        ctx.lineCap = 'round';
-        ctx.lineWidth = 2.4;
-        ctx.strokeStyle = color;
-        ctx.moveTo(firstX, y1);
-        ctx.lineTo(lastX, y2);
-        ctx.stroke();
-
-        // Start & end dots
-        ctx.fillStyle = color;
-        ctx.strokeStyle = palette.surfaceHalo;
-        ctx.lineWidth = 1.5;
-
-        ctx.beginPath();
-        ctx.arc(firstX, y1, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.beginPath();
-        ctx.arc(lastX, y2, 3.6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Compact slope pill centered above the cluster
-        const arrow = tr.slope >= 0.5 ? '↗' : tr.slope <= -0.5 ? '↘' : '→';
-        const rounded = Math.abs(tr.slope) >= 9.95 ? tr.slope.toFixed(0) : tr.slope.toFixed(1);
-        const sign = tr.slope > 0.05 ? '+' : '';
-        const text = compact ? `${arrow}${sign}${rounded}%` : `${arrow} ${sign}${rounded}%/d`;
-
-        ctx.font = `700 ${compact ? 9.5 : 10.5}px Inter, -apple-system, sans-serif`;
-        const textW = ctx.measureText(text).width;
-        const padX = compact ? 4 : 6;
-        const pillW = textW + padX * 2;
-        const pillH = compact ? 16 : 18;
-
-        const centerX = Math.max(
-          chartArea.left + pillW / 2 + 2,
-          Math.min(chartArea.right - pillW / 2 - 2, (firstX + lastX) / 2)
-        );
-        const highestVisualY = Math.min(minTopY, y1, y2);
-        const pillY = Math.max(chartArea.top - 18, highestVisualY - pillH - 6);
-        const pillX = centerX - pillW / 2;
-
-        // Rounded pill background
-        ctx.beginPath();
-        const r = 5;
-        ctx.moveTo(pillX + r, pillY);
-        ctx.lineTo(pillX + pillW - r, pillY);
-        ctx.quadraticCurveTo(pillX + pillW, pillY, pillX + pillW, pillY + r);
-        ctx.lineTo(pillX + pillW, pillY + pillH - r);
-        ctx.quadraticCurveTo(pillX + pillW, pillY + pillH, pillX + pillW - r, pillY + pillH);
-        ctx.lineTo(pillX + r, pillY + pillH);
-        ctx.quadraticCurveTo(pillX, pillY + pillH, pillX, pillY + pillH - r);
-        ctx.lineTo(pillX, pillY + r);
-        ctx.quadraticCurveTo(pillX, pillY, pillX + r, pillY);
-        ctx.closePath();
-
-        ctx.fillStyle = palette.pillBg;
-        ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = color;
-        ctx.stroke();
-
-        ctx.fillStyle = color;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(text, centerX, pillY + pillH / 2 + 0.5);
-      }
-
-      ctx.restore();
-    },
-  };
-
-  // --- Per-day horizontal average %PO line & pill plugin ---
-  const dayAvgLinePlugin = {
-    id: 'dayAvgLine',
-    afterDatasetsDraw(chart) {
-      const cfg = chart.options.plugins?.dayAvgLine;
-      if (!cfg || !cfg.enabled || !Array.isArray(cfg.averages)) return;
-
-      const { ctx, chartArea, scales } = chart;
-      const yScale = scales.y;
-      if (!yScale) return;
-
-      const palette = getPalette();
-      const dayCount = chart.data.labels.length;
-      const dsCount = chart.data.datasets.length;
-      const compact = chart.width < 520;
-      const slotPitch = (chartArea.right - chartArea.left) / Math.max(1, dayCount);
-
-      let anyHidden = false;
-      for (let dIdx = 0; dIdx < dsCount; dIdx++) {
-        if (chart.getDatasetMeta(dIdx).hidden) {
-          anyHidden = true;
-          break;
-        }
-      }
-
-      ctx.save();
-
-      for (let dayIdx = 0; dayIdx < dayCount; dayIdx++) {
-        let leftEdge = Infinity;
-        let rightEdge = -Infinity;
-        let minTopY = chartArea.bottom;
-        let visSum = 0;
-        let visCount = 0;
-
-        for (let dIdx = 0; dIdx < dsCount; dIdx++) {
-          const val = chart.data.datasets[dIdx].data[dayIdx];
-          if (val === null || val === undefined) continue;
-          const meta = chart.getDatasetMeta(dIdx);
-          if (meta.hidden) continue;
-          const bar = meta.data[dayIdx];
-          if (!bar) continue;
-
-          const halfW = Math.max(3, (bar.width || 8) / 2);
-          if (bar.x - halfW < leftEdge) leftEdge = bar.x - halfW;
-          if (bar.x + halfW > rightEdge) rightEdge = bar.x + halfW;
-          if (bar.y < minTopY) minTopY = bar.y;
-          visSum += val;
-          visCount += 1;
-        }
-
-        if (!visCount || !Number.isFinite(leftEdge) || !Number.isFinite(rightEdge)) continue;
-
-        const rawAvg = anyHidden ? visSum / visCount : cfg.averages[dayIdx];
-        if (rawAvg === null || rawAvg === undefined || Number.isNaN(rawAvg)) continue;
-
-        const avg = Math.max(0, Math.min(100, rawAvg));
-        const y = yScale.getPixelForValue(avg);
-
-        // Keep horizontal bar visually clear even on single-feed morning clusters
-        let x1 = leftEdge;
-        let x2 = rightEdge;
-        if (x2 - x1 < 18) {
-          const mid = (x1 + x2) / 2;
-          x1 = Math.max(chartArea.left + 2, mid - 9);
-          x2 = Math.min(chartArea.right - 2, mid + 9);
-        }
-
-        const color =
-          avg >= 80
-            ? palette.best
-            : avg >= 65
-              ? palette.primary
-              : palette.worst;
-
-        // Halo stroke underneath for crisp readability over bars
-        ctx.beginPath();
-        ctx.lineCap = 'round';
-        ctx.lineWidth = 4.5;
-        ctx.strokeStyle = palette.surfaceHalo;
-        ctx.moveTo(x1, y);
-        ctx.lineTo(x2, y);
-        ctx.stroke();
-
-        // Horizontal average line
-        ctx.beginPath();
-        ctx.lineCap = 'round';
-        ctx.lineWidth = 2.4;
-        ctx.strokeStyle = color;
-        ctx.moveTo(x1, y);
-        ctx.lineTo(x2, y);
-        ctx.stroke();
-
-        // Crisp end dots matching slotTrendPlugin style
-        ctx.fillStyle = color;
-        ctx.strokeStyle = palette.surfaceHalo;
-        ctx.lineWidth = 1.5;
-
-        ctx.beginPath();
-        ctx.arc(x1, y, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(x2, y, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Compact avg % pill centered above the cluster (skip only if clumps are too tight to avoid overlap)
-        const text = compact || dayCount > 8 ? `${Math.round(avg)}%` : `${avg.toFixed(1)}%`;
-        ctx.font = `700 ${compact ? 9.5 : 10.5}px Inter, -apple-system, sans-serif`;
-        const textW = ctx.measureText(text).width;
-        const padX = compact ? 4 : 6;
-        const pillW = textW + padX * 2;
-        const pillH = compact ? 16 : 18;
-
-        if (slotPitch < pillW + 2) continue;
-
-        const centerX = Math.max(
-          chartArea.left + pillW / 2 + 2,
-          Math.min(chartArea.right - pillW / 2 - 2, (x1 + x2) / 2)
-        );
-        const highestVisualY = Math.min(minTopY, y);
-        const pillY = Math.max(chartArea.top - 18, highestVisualY - pillH - 6);
-        const pillX = centerX - pillW / 2;
-
-        ctx.beginPath();
-        const r = 5;
-        ctx.moveTo(pillX + r, pillY);
-        ctx.lineTo(pillX + pillW - r, pillY);
-        ctx.quadraticCurveTo(pillX + pillW, pillY, pillX + pillW, pillY + r);
-        ctx.lineTo(pillX + pillW, pillY + pillH - r);
-        ctx.quadraticCurveTo(pillX + pillW, pillY + pillH, pillX + pillW - r, pillY + pillH);
-        ctx.lineTo(pillX + r, pillY + pillH);
-        ctx.quadraticCurveTo(pillX, pillY + pillH, pillX, pillY + pillH - r);
-        ctx.lineTo(pillX, pillY + r);
-        ctx.quadraticCurveTo(pillX, pillY, pillX + r, pillY);
-        ctx.closePath();
-
-        ctx.fillStyle = palette.pillBg;
-        ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = color;
-        ctx.stroke();
-
-        ctx.fillStyle = color;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(text, centerX, pillY + pillH / 2 + 0.5);
-      }
-
       ctx.restore();
     },
   };
@@ -1617,8 +1363,6 @@
   Chart.register(
     singleTooltipPlugin,
     crosshairPlugin,
-    slotTrendPlugin,
-    dayAvgLinePlugin,
     goalLinesPlugin,
     emesisEpisodeLabelsPlugin,
     fortBarLabelsPlugin,
@@ -1632,7 +1376,7 @@
     const sumFed = slice.reduce((s, d) => s + d.totalFed, 0);
     const sumPO = slice.reduce((s, d) => s + d.totalPO, 0);
 
-    // For daily volume averages (digested mL, emesis mL), exclude an in-progress partial latest day
+    // For daily volume & calorie averages, exclude an in-progress partial latest day
     // so morning feeds don't artificially drag down full-day intake totals.
     const latest = daily[daily.length - 1];
     const isLatestPartial = daily.length > 1 && latest.weight < 0.9;
@@ -1641,6 +1385,9 @@
     const sumDigested = volSlice.reduce((s, d) => s + d.totalDigested, 0);
     const sumVolFed = volSlice.reduce((s, d) => s + d.totalFed, 0);
     const sumEmesis = volSlice.reduce((s, d) => s + d.emesis, 0);
+    const sumFeeds = volSlice.reduce((s, d) => s + d.feedCount, 0);
+    const kcalDays = volSlice.filter((d) => d.totalDigestedKcal !== null && d.totalDigestedKcal !== undefined);
+    const sumKcal = kcalDays.reduce((s, d) => s + d.totalDigestedKcal, 0);
 
     return {
       count: slice.length,
@@ -1648,6 +1395,9 @@
       volCount: volSlice.length,
       isFullDaysOnly: isLatestPartial,
       avgDigestedMl: volSlice.length ? sumDigested / volSlice.length : 0,
+      avgDigestedKcal: kcalDays.length ? sumKcal / kcalDays.length : null,
+      kcalCount: kcalDays.length,
+      avgFeedsPerDay: volSlice.length ? sumFeeds / volSlice.length : 0,
       avgPctTargetDigested: sumVolFed > 0 ? sumDigested / sumVolFed : null,
       avgEmesisMl: volSlice.length ? sumEmesis / volSlice.length : 0,
     };
@@ -1914,28 +1664,23 @@
     const roll3 = computeRollingStats(daily, 3);
     const roll7 = daily.length >= 7 ? computeRollingStats(daily, 7) : null;
 
-    // 1. Hero KPI: Time-Based Daily Calorie Tracker (7:00 AM -> 7:00 AM cycle) + 9 AM-Midnight Dream Feed Tracker
+    // 1. Hero KPI: Time-Based Daily Intake Tracker (7:00 AM -> 7:00 AM cycle) + 9 AM-Midnight Dream Feed Tracker
     const now = new Date();
     const calPace = computeDailyCaloriePace(daily, state.weightGrams, now);
     const dream = computeDreamFeedStatus(daily, now);
-    const digBadge = document.getElementById('kpi-dig-pct');
     const digValEl = document.getElementById('kpi-dig-val');
 
-    if (calPace && calPace.isActiveCycle) {
-      digBadge.textContent = `${formatDurationHoursMins(calPace.remainingMs)} to 7 AM`;
-      digBadge.className = 'kpi-badge';
-      digValEl.textContent = `${Math.round(calPace.actualMl)} mL`;
-    } else {
-      digBadge.textContent = `${formatPct(latest.pctTargetDigested)} target`;
-      digBadge.className = `kpi-badge ${latest.pctTargetDigested >= 0.9 ? 'good' : latest.pctTargetDigested < 0.8 ? 'warn' : ''}`.trim();
-      digValEl.textContent = `${Math.round(latest.totalDigested)} mL`;
+    if (digValEl) {
+      digValEl.textContent = calPace && calPace.isActiveCycle
+        ? `${Math.round(calPace.actualMl)} mL`
+        : `${Math.round(latest.totalDigested)} mL`;
     }
 
     const digDeltaHtml = prev && !(calPace && calPace.isFreshCycleEmpty)
       ? formatDeltaBadge((latest.pctTargetDigested - prev.pctTargetDigested) * 100, '%', true)
       : '';
     const digRollHtml = (roll3 && roll3.volCount >= 2)
-      ? `<span><strong>${roll3.isFullDaysOnly ? `${roll3.volCount} full-day avg:` : `${roll3.volCount}d avg:`}</strong> ${Math.round(roll3.avgDigestedMl)} mL/day (${formatPct(roll3.avgPctTargetDigested)})</span>`
+      ? `<span><strong>${roll3.isFullDaysOnly ? `${roll3.volCount} full-day avg:` : `${roll3.volCount}d avg:`}</strong> ${Math.round(roll3.avgDigestedMl)} mL/day</span>`
       : '';
 
     const calLabelEl = document.getElementById('kpi-cal-label');
@@ -1978,8 +1723,8 @@
 
       if (calLabelEl) {
         calLabelEl.textContent = isActiveCycle
-          ? "Today's Calorie Tracker (7 AM Cycle)"
-          : `${formatMonthDay(latest.dateInfo)} Calorie Summary`;
+          ? "Today's Intake (7 AM Cycle)"
+          : `${formatMonthDay(latest.dateInfo)} Intake Summary`;
       }
       if (calStatusEl) {
         calStatusEl.textContent = statusLabel;
@@ -2079,7 +1824,7 @@
       }
     } else if (calPace) {
       const { guideline, mlNeededForMin, totalMlForMin } = calPace;
-      if (calLabelEl) calLabelEl.textContent = "Today's Calorie Tracker (7 AM Cycle)";
+      if (calLabelEl) calLabelEl.textContent = "Today's Intake (7 AM Cycle)";
       if (calStatusEl) {
         calStatusEl.textContent = 'No kcal data';
         calStatusEl.className = 'kpi-badge';
@@ -2178,18 +1923,62 @@
       `;
     }
 
-    // 2. Latest Day %PO
-    document.getElementById('kpi-po-date').textContent = formatMonthDay(latest.dateInfo);
-    document.getElementById('kpi-po-val').textContent = formatPct(latest.pctPO);
+    // 2. 3-Day Avg Intake (full completed days so partial mornings never drag down the average)
+    const guideline = calPace ? calPace.guideline : computeIntakeGuideline(state.weightGrams, latest.serial);
+    const avgBadgeEl = document.getElementById('kpi-avg-badge');
+    const avgValEl = document.getElementById('kpi-avg-val');
+    const avgMetaEl = document.getElementById('kpi-avg-meta');
+    const avgRollEl = document.getElementById('kpi-avg-rolling');
 
-    const poDeltaHtml = prev ? formatDeltaBadge((latest.pctPO - prev.pctPO) * 100, '%', true) : '';
-    document.getElementById('kpi-po-meta').innerHTML =
-      `<span>${Math.round(latest.totalPO)} / ${Math.round(latest.totalFed)} mL • ${latest.feedCount} feed${latest.feedCount === 1 ? '' : 's'}</span>${poDeltaHtml}`;
+    if (roll3 && roll3.volCount > 0) {
+      const hasKcal = roll3.avgDigestedKcal !== null;
+      const avgKcal = hasKcal ? Math.round(roll3.avgDigestedKcal) : null;
+      const avgMl = Math.round(roll3.avgDigestedMl);
+      const feedsPerDay = roll3.avgFeedsPerDay >= 10
+        ? roll3.avgFeedsPerDay.toFixed(0)
+        : roll3.avgFeedsPerDay.toFixed(1);
 
-    const poRollParts = [];
-    if (roll3 && roll3.count >= 2) poRollParts.push(`<strong>${roll3.count}d rolling:</strong> ${formatPct(roll3.pctPO)}`);
-    if (roll7) poRollParts.push(`<strong>7d:</strong> ${formatPct(roll7.pctPO)}`);
-    document.getElementById('kpi-po-rolling').innerHTML = poRollParts.join(' • ');
+      if (avgValEl) {
+        avgValEl.textContent = hasKcal ? `${avgKcal} kcal/d` : `${avgMl} mL/d`;
+      }
+      if (avgBadgeEl) {
+        if (hasKcal) {
+          const inGoal = avgKcal >= guideline.kcalMin;
+          const nearGoal = avgKcal >= guideline.kcalMin * 0.9;
+          avgBadgeEl.textContent = inGoal ? '✓ In Goal' : nearGoal ? 'Near Goal' : 'Below Goal';
+          avgBadgeEl.className = `kpi-badge ${inGoal ? 'good' : nearGoal ? 'mid' : 'warn'}`;
+        } else {
+          const inVol = avgMl >= guideline.mlMin;
+          avgBadgeEl.textContent = inVol ? '✓ In Goal' : `${roll3.volCount}d avg`;
+          avgBadgeEl.className = `kpi-badge ${inVol ? 'good' : ''}`.trim();
+        }
+      }
+      if (avgMetaEl) {
+        const dayNote = roll3.isFullDaysOnly ? `${roll3.volCount} full days` : `${roll3.volCount}d`;
+        avgMetaEl.innerHTML = hasKcal
+          ? `<span>${avgMl} mL/day • ${feedsPerDay} feeds/day (${dayNote})</span>`
+          : `<span>${feedsPerDay} feeds/day (${dayNote})</span>`;
+      }
+      if (avgRollEl) {
+        const parts = [`<strong>Goal:</strong> ${guideline.kcalMin}–${guideline.kcalMax} kcal`];
+        if (roll7 && roll7.volCount >= 4) {
+          parts.push(
+            roll7.avgDigestedKcal !== null
+              ? `<strong>${roll7.volCount}d:</strong> ${Math.round(roll7.avgDigestedKcal)} kcal/d`
+              : `<strong>${roll7.volCount}d:</strong> ${Math.round(roll7.avgDigestedMl)} mL/d`
+          );
+        }
+        avgRollEl.innerHTML = parts.join(' • ');
+      }
+    } else {
+      if (avgBadgeEl) {
+        avgBadgeEl.textContent = '—';
+        avgBadgeEl.className = 'kpi-badge';
+      }
+      if (avgValEl) avgValEl.textContent = '—';
+      if (avgMetaEl) avgMetaEl.textContent = 'Not enough days yet';
+      if (avgRollEl) avgRollEl.innerHTML = '';
+    }
 
     // 3. Latest Day % Held Down
     document.getElementById('kpi-held-date').textContent = formatMonthDay(latest.dateInfo);
@@ -2207,6 +1996,131 @@
     } else {
       document.getElementById('kpi-held-rolling').innerHTML = '';
     }
+  }
+
+  function renderTodayFeeds() {
+    const card = document.getElementById('today-feeds-card');
+    const titleEl = document.getElementById('today-feeds-title');
+    const subEl = document.getElementById('today-feeds-sub');
+    const listEl = document.getElementById('today-feeds-list');
+    if (!card || !listEl || !state.daily.length) return;
+
+    const now = new Date();
+    const cycle = getCurrentCycleWindow(now);
+    const latest = state.daily[state.daily.length - 1];
+    const isCurrentCycle = latest.serial === cycle.cycleSerial;
+    const isFreshEmpty = latest.serial === cycle.cycleSerial - 1;
+    const activeDay = isFreshEmpty ? null : latest;
+
+    if (titleEl) {
+      titleEl.textContent = isCurrentCycle || isFreshEmpty
+        ? "Today's Feeds"
+        : `${formatMonthDay(latest.dateInfo)} Feeds`;
+    }
+
+    if (!activeDay || !activeDay.feeds.length) {
+      if (subEl) {
+        subEl.textContent = `${formatMonthDay(cycle.cycleDateInfo)} 7 AM cycle • No feeds logged yet`;
+      }
+      listEl.innerHTML = `
+        <div class="today-feeds-empty">
+          <span>Fresh 7:00 AM cycle started — no feeds logged yet.</span>
+          <a class="today-log-link" href="log.html">Log first feed →</a>
+        </div>
+      `;
+      return;
+    }
+
+    const totalDig = Math.round(activeDay.totalDigested);
+    const kcalStr = activeDay.hasKcal ? ` • ${Math.round(activeDay.totalDigestedKcal)} kcal` : '';
+    const emesisStr = activeDay.emesis > 0 ? ` • ${Math.round(activeDay.emesis)} mL emesis` : '';
+    if (subEl) {
+      subEl.textContent = `${activeDay.feedCount} feed${activeDay.feedCount === 1 ? '' : 's'} • ${totalDig} mL digested${kcalStr}${emesisStr}`;
+    }
+
+    const sorted = [...activeDay.feeds].sort((a, b) => {
+      const ma = typeof a.sortMinutes === 'number' ? a.sortMinutes : 9999;
+      const mb = typeof b.sortMinutes === 'number' ? b.sortMinutes : 9999;
+      if (ma !== mb) return ma - mb;
+      return a.timestamp - b.timestamp;
+    });
+
+    listEl.innerHTML = sorted
+      .map((f) => {
+        const { chips, notes } = parseAdditionsAndNote(f);
+        let timeLabel = f.slot;
+        if (f.timeSource === 'inferred' && f.hasStartTime && f.startTime) {
+          timeLabel = `~${formatTime(f.startTime)}`;
+        } else if (f.timeSource === 'clock' && f.hasStartTime && f.startTime) {
+          timeLabel = formatTime(f.startTime);
+        } else if (f.hasTimestampTime) {
+          timeLabel = formatTime(f.timestamp);
+        }
+
+        const inDreamWindow =
+          f.sortMinutes >= DREAM_FEED_START_CYCLE_MIN && f.sortMinutes < DREAM_FEED_END_CYCLE_MIN;
+        const dreamTag = inDreamWindow
+          ? '<span class="today-dream-dot" title="Counts toward 9 AM–Midnight 10 oz check">9A–12A</span>'
+          : '';
+        const digKcalTxt = f.digestedKcal !== null ? ` · ${Math.round(f.digestedKcal)} kcal` : '';
+        const carryHtml =
+          f.amountCarriedOver > 0
+            ? `<span class="feed-carry-tag">${Math.round(f.amountCarriedOver)} mL carried over</span>`
+            : '';
+        const discHtml =
+          f.amountDiscarded > 0
+            ? `<span class="feed-disc-tag">${Math.round(f.amountDiscarded)} mL left</span>`
+            : '';
+        const tubedHtml =
+          f.amountTubed > 0
+            ? `<span class="feed-disc-tag">${Math.round(f.amountTubed)} mL tubed</span>`
+            : '';
+        const emesisHtml =
+          f.emesis > 0 ? `<span class="feed-emesis-tag">${Math.round(f.emesis)} mL emesis</span>` : '';
+        const editHtml = f.editUrl
+          ? `<a class="feed-edit-link" href="${escapeHtml(f.editUrl)}" target="_blank" rel="noopener noreferrer" title="Edit this submission in Google Forms">Edit ↗</a>`
+          : '';
+
+        const additionsChips = chips.filter((c) => c.kind === 'addition');
+        const chipsHtml = additionsChips.length
+          ? `<div class="feed-tags">${additionsChips
+              .map((c) => `<span class="feed-chip">${escapeHtml(c.text)}</span>`)
+              .join('')}</div>`
+          : '';
+        const notesHtml = notes.length
+          ? notes.map((n) => `<p class="feed-note">${escapeHtml(n)}</p>`).join('')
+          : '';
+
+        const bottleSub = f.amountCarriedOver > 0
+          ? `${Math.round(f.amountPO)} mL taken of ${Math.round(f.amountBottle)}`
+          : `${Math.round(f.amountPO)}/${Math.round(f.amountBottle)} mL bottle`;
+
+        return `
+          <div class="today-feed-row">
+            <div class="today-feed-main">
+              <div class="today-feed-left">
+                <div class="today-feed-time-row">
+                  <span class="today-feed-time">${escapeHtml(timeLabel)}</span>
+                  ${dreamTag}
+                </div>
+                <span class="today-feed-bottle">${bottleSub}</span>
+              </div>
+              <div class="today-feed-right">
+                <div class="today-feed-vol-row">
+                  <span class="today-feed-dig">${Math.round(f.amountDigested)} mL${digKcalTxt}</span>
+                  ${editHtml}
+                </div>
+                <div class="today-feed-tags">
+                  ${carryHtml}${discHtml}${tubedHtml}${emesisHtml}
+                </div>
+              </div>
+            </div>
+            ${chipsHtml}
+            ${notesHtml}
+          </div>
+        `;
+      })
+      .join('');
   }
 
   function formatDeltaBadge(diff, unit = '%', positiveIsGood = true) {
@@ -2744,21 +2658,45 @@
     });
   }
 
-  // --- Chart 2 (2nd Highlighted Hero): Daily Volume Digested & % of Target ---
+  // --- Chart 1 (Hero): Daily Intake vs. Goal (kcal or mL against shaded pediatric target band) ---
   function renderDigestedChart(days, palette) {
     destroyChart('digested');
     const ctx = document.getElementById('chart-digested');
+    const subEl = document.getElementById('intake-sub');
+    if (!ctx || !days.length) return;
 
-    const poDigValues = days.map((d) => Math.round(d.totalDigestedPO));
-    const tubeDigValues = days.map((d) => Math.round(d.totalDigested) - Math.round(d.totalDigestedPO));
-    const discValues = days.map((d) => Math.round(d.totalDiscarded));
-    // Emesis portion of the offered bar so (PO + Tubed + Emesis + Discarded) === exact offered target mL
-    const emesisStackValues = days.map((d, i) =>
-      Math.max(0, Math.round(d.totalFed) - poDigValues[i] - tubeDigValues[i] - discValues[i])
-    );
-    const pctTargetValues = days.map((d) => +(d.pctTargetDigested * 100).toFixed(2));
+    const anyKcal = days.some((d) => d.hasKcal);
+    const useKcal = state.intakeUnit === 'kcal' && anyKcal;
+    const anyTubed = days.some((d) => Math.round(d.totalDigestedTubed) > 0);
+    const refSerial = days[days.length - 1].serial;
+    const guideline = computeIntakeGuideline(state.weightGrams, refSerial);
 
-    const stackArrays = [poDigValues, tubeDigValues, emesisStackValues, discValues];
+    if (subEl) {
+      subEl.textContent = useKcal
+        ? `Daily digested calories vs. ${guideline.kcalMin}–${guideline.kcalMax} kcal/day goal (${guideline.ageBand}, ${guideline.weightKg.toFixed(2)} kg)`
+        : `Daily digested volume vs. ${guideline.mlMin}–${guideline.mlMax} mL/day goal (${guideline.ageBand}, ${guideline.weightKg.toFixed(2)} kg)`;
+    }
+
+    let poDigValues;
+    let tubeDigValues;
+    let emesisValues;
+
+    if (useKcal) {
+      poDigValues = days.map((d) => (d.hasKcal ? Math.round(d.totalDigestedPOKcal) : 0));
+      tubeDigValues = days.map((d) =>
+        d.hasKcal ? Math.max(0, Math.round(d.totalDigestedKcal) - Math.round(d.totalDigestedPOKcal)) : 0
+      );
+      emesisValues = days.map((d) => (d.hasKcal ? Math.round(d.totalEmesisKcal) : 0));
+    } else {
+      poDigValues = days.map((d) => Math.round(d.totalDigestedPO));
+      tubeDigValues = days.map((d) => Math.max(0, Math.round(d.totalDigested) - Math.round(d.totalDigestedPO)));
+      emesisValues = days.map((d) => Math.round(d.emesis));
+    }
+
+    const stackArrays = anyTubed
+      ? [poDigValues, tubeDigValues, emesisValues]
+      : [poDigValues, emesisValues];
+
     const stackTopRadius = (context) => {
       const idx = context.dataIndex;
       const pos = context.dataset._stackPos;
@@ -2766,87 +2704,64 @@
       return isTop ? { topLeft: 5, topRight: 5, bottomLeft: 0, bottomRight: 0 } : 0;
     };
 
-    const maxMl = Math.max(...days.map((d) => d.totalFed), 200);
-    const yMlMax = Math.ceil((maxMl * 1.12) / 50) * 50;
+    const goalMin = useKcal ? guideline.kcalMin : guideline.mlMin;
+    const goalMax = useKcal ? guideline.kcalMax : guideline.mlMax;
+    const unitStr = useKcal ? 'kcal' : 'mL';
 
-    const minPct = Math.min(...pctTargetValues);
-    const yPctMin = minPct < 60 ? Math.max(0, Math.floor((minPct - 10) / 10) * 10) : 50;
+    const maxBar = Math.max(
+      ...days.map((_, i) => poDigValues[i] + (anyTubed ? tubeDigValues[i] : 0) + emesisValues[i]),
+      goalMax,
+      useKcal ? 400 : 500
+    );
+    const yMax = Math.ceil((maxBar * 1.15) / 50) * 50;
+
+    const datasets = [
+      {
+        type: 'bar',
+        label: anyTubed ? 'Digested (PO)' : 'Digested',
+        _stackPos: 0,
+        data: anyTubed ? poDigValues : poDigValues.map((v, i) => v + tubeDigValues[i]),
+        stack: 'intake',
+        backgroundColor: palette.digestedPoBar,
+        hoverBackgroundColor: palette.digestedPoHover,
+        borderRadius: stackTopRadius,
+        borderSkipped: false,
+        maxBarThickness: 46,
+      },
+    ];
+
+    if (anyTubed) {
+      datasets.push({
+        type: 'bar',
+        label: 'Digested (Tubed)',
+        _stackPos: 1,
+        data: tubeDigValues,
+        stack: 'intake',
+        backgroundColor: palette.digestedTubeBar,
+        hoverBackgroundColor: palette.digestedTubeHover,
+        borderRadius: stackTopRadius,
+        borderSkipped: false,
+        maxBarThickness: 46,
+      });
+    }
+
+    datasets.push({
+      type: 'bar',
+      label: 'Emesis',
+      _stackPos: anyTubed ? 2 : 1,
+      data: emesisValues,
+      stack: 'intake',
+      backgroundColor: palette.digestedEmesisBar,
+      hoverBackgroundColor: palette.digestedEmesisHover,
+      borderRadius: stackTopRadius,
+      borderSkipped: false,
+      maxBarThickness: 46,
+    });
 
     state.charts.digested = new Chart(ctx, {
       data: {
         labels: days.map((d) => d.dateInfo.shortLabel),
-        datasets: [
-          {
-            type: 'line',
-            label: '% of Target',
-            data: pctTargetValues,
-            yAxisID: 'yPct',
-            borderColor: palette.best,
-            backgroundColor: palette.best,
-            borderWidth: 2.75,
-            pointRadius: 4.5,
-            pointHoverRadius: 7,
-            tension: 0.25,
-            fill: false,
-            order: 1,
-          },
-          {
-            type: 'bar',
-            label: 'Digested (PO)',
-            _stackPos: 0,
-            data: poDigValues,
-            yAxisID: 'yMl',
-            stack: 'offered',
-            backgroundColor: palette.digestedPoBar,
-            hoverBackgroundColor: palette.digestedPoHover,
-            borderRadius: stackTopRadius,
-            borderSkipped: false,
-            maxBarThickness: 46,
-            order: 2,
-          },
-          {
-            type: 'bar',
-            label: 'Digested (Tubed)',
-            _stackPos: 1,
-            data: tubeDigValues,
-            yAxisID: 'yMl',
-            stack: 'offered',
-            backgroundColor: palette.digestedTubeBar,
-            hoverBackgroundColor: palette.digestedTubeHover,
-            borderRadius: stackTopRadius,
-            borderSkipped: false,
-            maxBarThickness: 46,
-            order: 3,
-          },
-          {
-            type: 'bar',
-            label: 'Emesis',
-            _stackPos: 2,
-            data: emesisStackValues,
-            yAxisID: 'yMl',
-            stack: 'offered',
-            backgroundColor: palette.digestedEmesisBar,
-            hoverBackgroundColor: palette.digestedEmesisHover,
-            borderRadius: stackTopRadius,
-            borderSkipped: false,
-            maxBarThickness: 46,
-            order: 4,
-          },
-          {
-            type: 'bar',
-            label: 'Discarded',
-            _stackPos: 3,
-            data: discValues,
-            yAxisID: 'yMl',
-            stack: 'offered',
-            backgroundColor: palette.discardedBar,
-            hoverBackgroundColor: palette.discardedHover,
-            borderRadius: stackTopRadius,
-            borderSkipped: false,
-            maxBarThickness: 46,
-            order: 5,
-          },
-        ],
+        datasets,
       },
       options: {
         responsive: true,
@@ -2855,6 +2770,12 @@
         interaction: { mode: 'index', intersect: false },
         plugins: {
           stockCrosshair: { enabled: true },
+          targetRangeBand: {
+            enabled: true,
+            min: goalMin,
+            max: goalMax,
+            label: `Goal: ${goalMin}–${goalMax} ${unitStr}`,
+          },
           legend: {
             position: 'top',
             align: 'start',
@@ -2878,23 +2799,25 @@
                 return `${formatMonthDayYear(d.dateInfo)}${partialTag}`;
               },
               label(context) {
-                if (context.dataset.yAxisID === 'yPct') {
-                  return ` % of Target: ${context.parsed.y.toFixed(1)}%`;
-                }
-                const d = days[context.dataIndex];
-                if (context.dataset.label === 'Emesis') {
-                  const em = Math.round(d.emesis);
-                  if (em === 0) return null;
-                  return ` Emesis: ${em} mL`;
-                }
                 const v = context.parsed.y;
-                if (v === 0 && context.dataset.label !== 'Digested (PO)') return null;
-                return ` ${context.dataset.label}: ${v} mL`;
+                if (v === 0 && context.dataset.label === 'Emesis') return null;
+                if (v === 0 && context.dataset.label === 'Digested (Tubed)') return null;
+                return ` ${context.dataset.label}: ${v} ${unitStr}`;
               },
               footer(items) {
                 if (!items.length) return '';
                 const d = days[items[0].dataIndex];
-                return `Digested: ${Math.round(d.totalDigested)} / ${Math.round(d.totalFed)} mL offered (${d.feedCount} feeds)`;
+                const lines = [];
+                if (useKcal) {
+                  lines.push(`Digested: ${Math.round(d.totalDigested)} mL (${d.feedCount} feeds)`);
+                } else if (d.hasKcal) {
+                  lines.push(`Calories: ${Math.round(d.totalDigestedKcal)} kcal (${d.feedCount} feeds)`);
+                } else {
+                  lines.push(`${d.feedCount} feeds`);
+                }
+                const dreamMark = d.dreamCleared ? ' ✓ 10 oz' : '';
+                lines.push(`9A–12A: ${d.dreamDigestedOz.toFixed(1)} oz (${Math.round(d.dreamDigestedMl)} mL)${dreamMark}`);
+                return lines;
               },
             },
           },
@@ -2905,31 +2828,18 @@
             grid: { display: false },
             ticks: { color: palette.muted, font: { family: 'Inter, sans-serif', size: 11 } },
           },
-          yMl: {
+          y: {
             type: 'linear',
             position: 'left',
             stacked: true,
             beginAtZero: true,
-            max: yMlMax,
+            max: yMax,
             grid: { color: palette.grid },
             border: { display: false },
             ticks: {
               color: palette.primary,
               font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
-              callback: (v) => `${v} mL`,
-            },
-          },
-          yPct: {
-            type: 'linear',
-            position: 'right',
-            min: yPctMin,
-            max: 100,
-            grid: { drawOnChartArea: false },
-            border: { display: false },
-            ticks: {
-              color: palette.best,
-              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
-              callback: (v) => `${v}%`,
+              callback: (v) => `${v} ${unitStr}`,
             },
           },
         },
@@ -3084,20 +2994,22 @@
   }
 
   function renderIntakeGoalBar(guideline) {
+    const heroWeightLabel = document.getElementById('hero-weight-label');
+    const heroWeightMeta = document.getElementById('hero-weight-meta');
     const ageEl = document.getElementById('fort-goal-age');
     const summaryEl = document.getElementById('fort-goal-summary');
     const metaEl = document.getElementById('fort-goal-meta');
     const equivEl = document.getElementById('weight-equiv');
+    const lbsOzText = `${guideline.lbs} lb ${guideline.oz.toFixed(1)} oz`;
+    const metaText = `DOB 10/1/2026 • ${guideline.weightKg.toFixed(2)} kg • AAP ${guideline.kcalPerKgMin}–${guideline.kcalPerKgMax} kcal/kg/d`;
+    if (heroWeightLabel) heroWeightLabel.textContent = `${guideline.grams} g · ${lbsOzText}`;
+    if (heroWeightMeta) heroWeightMeta.textContent = `${guideline.ageLabel} (${guideline.ageBand}) • ${metaText}`;
     if (ageEl) ageEl.textContent = `${guideline.ageLabel} (${guideline.ageBand})`;
     if (summaryEl) {
       summaryEl.textContent = `${guideline.kcalMin}–${guideline.kcalMax} kcal/day • ${guideline.mlMin}–${guideline.mlMax} mL/day`;
     }
-    if (metaEl) {
-      metaEl.textContent = `DOB 10/1/2026 • ${guideline.weightKg.toFixed(2)} kg • AAP ${guideline.kcalPerKgMin}–${guideline.kcalPerKgMax} kcal/kg/d`;
-    }
-    if (equivEl) {
-      equivEl.textContent = `${guideline.lbs} lb ${guideline.oz.toFixed(1)} oz`;
-    }
+    if (metaEl) metaEl.textContent = metaText;
+    if (equivEl) equivEl.textContent = lbsOzText;
   }
 
   function renderFortificationAnalysis(allFeeds, palette, daily = state.daily) {
@@ -3590,283 +3502,6 @@
     });
   }
 
-  // Helper to summarize feeds in a (day, slot) bucket
-  function summarizeBucket(bucket) {
-    if (!bucket || !bucket.length) return null;
-    const validPctFeeds = bucket.filter((f) => f.pctPO !== null);
-    const avgPct = validPctFeeds.length
-      ? validPctFeeds.reduce((s, f) => s + f.pctPO, 0) / validPctFeeds.length
-      : 0;
-    const totalPO = bucket.reduce((s, f) => s + f.amountPO, 0);
-    const totalBottle = bucket.reduce((s, f) => s + f.amountEffectiveBottle, 0);
-    const totalTubed = bucket.reduce((s, f) => s + f.amountTubed, 0);
-    const totalDiscarded = bucket.reduce((s, f) => s + f.amountDiscarded, 0);
-    const totalDigested = bucket.reduce((s, f) => s + f.amountDigested, 0);
-    const totalEmesis = bucket.reduce((s, f) => s + f.emesis, 0);
-    return {
-      pct: +(avgPct * 100).toFixed(2),
-      totalPO: Math.round(totalPO),
-      totalBottle: Math.round(totalBottle),
-      totalTubed: Math.round(totalTubed),
-      totalDiscarded: Math.round(totalDiscarded),
-      totalDigested: Math.round(totalDigested),
-      totalEmesis: Math.round(totalEmesis),
-      count: bucket.length,
-    };
-  }
-
-  // --- Chart 4: %PO by Date and Time Started ---
-  function renderByDateSlotChart(days, slots, palette) {
-    destroyChart('byDateSlot');
-    const ctx = document.getElementById('chart-by-date-slot');
-    const dayAverages = days.map((d) => +(d.pctPO * 100).toFixed(1));
-
-    const datasets = slots.map((slot, sIdx) => {
-      const color = palette.series[sIdx % palette.series.length];
-      const meta = days.map((d) => summarizeBucket(d.bySlot.get(slot)));
-      return {
-        label: slot,
-        data: meta.map((m) => (m ? m.pct : null)),
-        _meta: meta,
-        backgroundColor: color,
-        borderRadius: 4,
-        borderSkipped: false,
-        barPercentage: 0.9,
-        categoryPercentage: 0.82,
-      };
-    });
-
-    state.charts.byDateSlot = new Chart(ctx, {
-      type: 'bar',
-      data: {
-        labels: days.map((d) => d.dateInfo.shortLabel),
-        datasets,
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        layout: {
-          padding: { top: 8 },
-        },
-        events: baseEvents(),
-        interaction: { mode: 'nearest', axis: 'xy', intersect: false },
-        plugins: {
-          dayAvgLine: { enabled: true, averages: dayAverages },
-          legend: {
-            position: 'top',
-            align: 'start',
-            labels: {
-              color: palette.muted,
-              usePointStyle: true,
-              pointStyle: 'rectRounded',
-              boxWidth: 9,
-              boxHeight: 9,
-              padding: 10,
-              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
-            },
-          },
-          tooltip: {
-            ...baseTooltipConfig(palette),
-            callbacks: {
-              title(items) {
-                if (!items.length) return '';
-                const d = days[items[0].dataIndex];
-                const slot = items[0].dataset.label;
-                return `${formatMonthDay(d.dateInfo)} • ${slot}`;
-              },
-              label(context) {
-                const m = context.dataset._meta[context.dataIndex];
-                if (!m) return null;
-                return ` %PO: ${m.pct.toFixed(1)}%`;
-              },
-              afterLabel(context) {
-                const m = context.dataset._meta[context.dataIndex];
-                if (!m) return [];
-                const leftParts = [];
-                if (m.totalTubed > 0) leftParts.push(`${m.totalTubed} mL tubed`);
-                if (m.totalDiscarded > 0) leftParts.push(`${m.totalDiscarded} mL discarded`);
-                const leftStr = leftParts.length ? ` (${leftParts.join(', ')})` : '';
-                const lines = [` Bottle PO: ${m.totalPO} / ${m.totalBottle} mL${leftStr}`];
-                if (m.totalEmesis > 0) lines.push(` Emesis: ${m.totalEmesis} mL • Digested: ${m.totalDigested} mL`);
-                else if (m.totalDiscarded > 0) lines.push(` Digested: ${m.totalDigested} mL`);
-                if (m.count > 1) lines.push(` Avg of ${m.count} feeds in this slot`);
-                return lines;
-              },
-              footer(items) {
-                if (!items.length) return '';
-                const d = days[items[0].dataIndex];
-                if (!d) return '';
-                return `Daily avg %PO: ${(d.pctPO * 100).toFixed(1)}% (${d.feedCount} feed${d.feedCount === 1 ? '' : 's'})`;
-              },
-            },
-          },
-        },
-        scales: {
-          x: {
-            grid: { display: false },
-            ticks: { color: palette.muted, font: { family: 'Inter, sans-serif', size: 11 } },
-          },
-          y: {
-            min: 0,
-            max: 100,
-            grid: { color: palette.grid },
-            border: { display: false },
-            ticks: {
-              stepSize: 20,
-              color: palette.muted,
-              font: { family: 'Inter, sans-serif', size: 11 },
-              callback: (v) => `${v}%`,
-            },
-          },
-        },
-      },
-    });
-  }
-
-  // --- Per-feeding-window linear trend helper ---
-  function computeSlotTrends(days, slots) {
-    return slots.map((slot) => {
-      const pts = [];
-      for (const d of days) {
-        const m = summarizeBucket(d.bySlot.get(slot));
-        if (m) pts.push({ x: d.serial, y: m.pct });
-      }
-      if (pts.length < 2) {
-        return { count: pts.length, slope: 0, startVal: null, endVal: null };
-      }
-      const n = pts.length;
-      const xBar = pts.reduce((s, p) => s + p.x, 0) / n;
-      const yBar = pts.reduce((s, p) => s + p.y, 0) / n;
-      let num = 0;
-      let den = 0;
-      for (const p of pts) {
-        const dx = p.x - xBar;
-        num += dx * (p.y - yBar);
-        den += dx * dx;
-      }
-      const slope = den > 0 ? num / den : 0; // percentage points per day
-      const intercept = yBar - slope * xBar;
-      const startVal = slope * pts[0].x + intercept;
-      const endVal = slope * pts[n - 1].x + intercept;
-      return { count: n, slope, intercept, startVal, endVal };
-    });
-  }
-
-  // --- Chart 4: %PO by Time Started and Date (with per-window trends) ---
-  function renderBySlotDateChart(days, slots, palette) {
-    destroyChart('bySlotDate');
-    const ctx = document.getElementById('chart-by-slot-date');
-    const slotTrends = computeSlotTrends(days, slots);
-
-    const datasets = days.map((d, dIdx) => {
-      const color = palette.series[dIdx % palette.series.length];
-      const meta = slots.map((slot) => summarizeBucket(d.bySlot.get(slot)));
-      return {
-        label: d.dateInfo.shortLabel,
-        _dateInfo: d.dateInfo,
-        data: meta.map((m) => (m ? m.pct : null)),
-        _meta: meta,
-        backgroundColor: color,
-        borderRadius: 4,
-        borderSkipped: false,
-        barPercentage: 0.9,
-        categoryPercentage: 0.82,
-      };
-    });
-
-    state.charts.bySlotDate = new Chart(ctx, {
-      type: 'bar',
-      data: {
-        labels: slots,
-        datasets,
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        layout: {
-          padding: { top: 8 },
-        },
-        events: baseEvents(),
-        interaction: { mode: 'nearest', axis: 'xy', intersect: false },
-        plugins: {
-          slotTrend: { enabled: true, trends: slotTrends },
-          legend: {
-            position: 'top',
-            align: 'start',
-            labels: {
-              color: palette.muted,
-              usePointStyle: true,
-              pointStyle: 'rectRounded',
-              boxWidth: 9,
-              boxHeight: 9,
-              padding: 12,
-              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
-            },
-          },
-          tooltip: {
-            ...baseTooltipConfig(palette),
-            callbacks: {
-              title(items) {
-                if (!items.length) return '';
-                const slot = slots[items[0].dataIndex];
-                const dInfo = items[0].dataset._dateInfo;
-                return `${slot} • ${formatMonthDay(dInfo)}`;
-              },
-              label(context) {
-                const m = context.dataset._meta[context.dataIndex];
-                if (!m) return null;
-                return ` %PO: ${m.pct.toFixed(1)}%`;
-              },
-              afterLabel(context) {
-                const m = context.dataset._meta[context.dataIndex];
-                if (!m) return [];
-                const leftParts = [];
-                if (m.totalTubed > 0) leftParts.push(`${m.totalTubed} mL tubed`);
-                if (m.totalDiscarded > 0) leftParts.push(`${m.totalDiscarded} mL discarded`);
-                const leftStr = leftParts.length ? ` (${leftParts.join(', ')})` : '';
-                const lines = [` Bottle PO: ${m.totalPO} / ${m.totalBottle} mL${leftStr}`];
-                if (m.totalEmesis > 0) lines.push(` Emesis: ${m.totalEmesis} mL • Digested: ${m.totalDigested} mL`);
-                else if (m.totalDiscarded > 0) lines.push(` Digested: ${m.totalDigested} mL`);
-                if (m.count > 1) lines.push(` Avg of ${m.count} feeds in this slot`);
-                return lines;
-              },
-              footer(items) {
-                if (!items.length) return '';
-                const tr = slotTrends[items[0].dataIndex];
-                if (!tr || tr.count < 2) return '';
-                const sign = tr.slope > 0.05 ? '+' : '';
-                return `Window trend: ${sign}${tr.slope.toFixed(1)}%/day (${tr.count} days)`;
-              },
-            },
-          },
-        },
-        scales: {
-          x: {
-            grid: { display: false },
-            ticks: {
-              color: palette.muted,
-              font: { family: 'Inter, sans-serif', size: 10.5 },
-              maxRotation: 35,
-              minRotation: 0,
-            },
-          },
-          y: {
-            min: 0,
-            max: 100,
-            grid: { color: palette.grid },
-            border: { display: false },
-            ticks: {
-              stepSize: 20,
-              color: palette.muted,
-              font: { family: 'Inter, sans-serif', size: 11 },
-              callback: (v) => `${v}%`,
-            },
-          },
-        },
-      },
-    });
-  }
-
   // --- Insight Card 1: Emesis by Feed Window ---
   function renderEmesisBySlotChart(days, slots, palette) {
     destroyChart('emesisBySlot');
@@ -4197,7 +3832,7 @@
 
     return `
       <tr class="day-detail-row" data-detail-for="${day.dateKey}">
-        <td colspan="8" class="day-detail-cell">
+        <td colspan="6" class="day-detail-cell">
           <div class="day-detail-inner">${itemsHtml}</div>
         </td>
       </tr>
@@ -4209,16 +3844,20 @@
     const rows = state.tableDesc ? [...state.daily].reverse() : [...state.daily];
 
     if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="8" class="table-empty">No feeding records yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="table-empty">No feeding records yet.</td></tr>';
       return;
     }
 
     tbody.innerHTML = rows
       .map((d) => {
-        const digCls = d.pctTargetDigested >= 0.9 ? 'high' : d.pctTargetDigested >= 0.8 ? 'mid' : 'low';
-        const discCls = d.totalDiscarded > 0 ? 'num-disc' : 'num-muted';
         const isExpanded = state.expandedDays.has(d.dateKey);
         const hasNotes = d.feeds.some((f) => f.note || f.additions);
+        const kcalTxt = d.hasKcal ? `${Math.round(d.totalDigestedKcal)}` : '—';
+        const dreamOzStr = `${d.dreamDigestedOz.toFixed(1)} oz`;
+        const dreamHtml = d.dreamCleared
+          ? `<span class="held-pill high">✓ ${dreamOzStr}</span>`
+          : `<span class="num-muted">${dreamOzStr}</span>`;
+        const emesisCls = d.emesis > 0 ? '' : 'num-muted';
 
         const mainRow = `
           <tr class="day-row ${isExpanded ? 'is-expanded' : ''}" data-date-key="${d.dateKey}" aria-expanded="${isExpanded}">
@@ -4231,17 +3870,14 @@
                 </span>
                 <div>
                   ${d.dateInfo.shortLabel}${hasNotes ? '<span class="note-dot" title="Contains feed notes or additions"></span>' : ''}
-                  <span class="feed-count-sub">${d.feedCount} feed${d.feedCount === 1 ? '' : 's'}</span>
                 </div>
               </div>
             </td>
-            <td class="num">${Math.round(d.totalFed)} mL</td>
-            <td class="num">${Math.round(d.totalTubed)} mL</td>
-            <td class="num ${discCls}">${Math.round(d.totalDiscarded)} mL</td>
-            <td class="num"><span class="po-pill">${formatPct(d.pctPO)}</span></td>
-            <td class="num">${Math.round(d.emesis)} mL</td>
+            <td class="num">${d.feedCount}</td>
             <td class="num"><strong>${Math.round(d.totalDigested)} mL</strong></td>
-            <td class="num"><span class="held-pill ${digCls}">${formatPct(d.pctTargetDigested)}</span></td>
+            <td class="num">${kcalTxt}</td>
+            <td class="num">${dreamHtml}</td>
+            <td class="num ${emesisCls}">${Math.round(d.emesis)} mL</td>
           </tr>
         `;
 
@@ -4252,15 +3888,10 @@
     document.getElementById('sort-label').textContent = state.tableDesc ? 'Newest first' : 'Oldest first';
   }
 
-  // --- Missed Data Warnings (feed-count based for cue-based feeding + ≤5 min double-submits) ---
+  // --- Quiet Log Check (flags missing full days and accidental ≤5 min double-submits; no cue-based feed-count noise) ---
   function computeMissingDataWarnings(daily) {
     if (!daily.length) return [];
 
-    // Reference full-day volume from 8+ feed days so historical 7x108 mL full-volume days aren't false-flagged
-    const eightPlusDays = daily.filter((d) => d.feedCount >= TARGET_FEEDS_PER_DAY);
-    const refFullDayMl = eightPlusDays.length ? eightPlusDays[eightPlusDays.length - 1].totalFed : 0;
-
-    const todaySerial = getCurrentCycleWindow(new Date()).cycleSerial;
     const firstSerial = daily[0].serial;
     const latestSerial = daily[daily.length - 1].serial;
     const bySerial = new Map(daily.map((d) => [d.serial, d]));
@@ -4280,26 +3911,6 @@
           chips: [],
         });
         continue;
-      }
-
-      const isCompletedDay = serial < latestSerial || serial < todaySerial;
-      if (isCompletedDay && d.feedCount < TARGET_FEEDS_PER_DAY) {
-        const isLegacyFull7 =
-          d.feedCount === 7 &&
-          d.feeds.every((f) => f.timeSource === 'slot') &&
-          refFullDayMl > 0 &&
-          d.totalFed >= refFullDayMl * 0.95;
-
-        if (!isLegacyFull7) {
-          const shortBy = TARGET_FEEDS_PER_DAY - d.feedCount;
-          warnings.push({
-            serial,
-            dateLabel: formatMonthDay(dInfo),
-            type: 'low-feed-count',
-            message: `Only ${d.feedCount} of ${TARGET_FEEDS_PER_DAY} target feeds logged:`,
-            chips: [`${shortBy} short`, `${Math.round(d.totalFed)} mL offered`],
-          });
-        }
       }
 
       // Flag accidental double-submits (two submissions <= 5 min apart that aren't distinct explicit backfilled slots)
@@ -4345,18 +3956,19 @@
     const warnings = computeMissingDataWarnings(state.daily);
 
     if (!warnings.length) {
+      section.classList.add('hidden');
       section.classList.remove('has-warnings');
       section.classList.add('all-clear');
       icon.textContent = '✓';
-      sub.textContent = `All ${state.daily.length} days look complete (target ${TARGET_FEEDS_PER_DAY} feeds/day, no double-submits).`;
+      sub.textContent = 'No duplicate submits or missing days detected.';
       list.innerHTML = '';
       return;
     }
 
-    section.classList.remove('all-clear');
+    section.classList.remove('hidden', 'all-clear');
     section.classList.add('has-warnings');
     icon.textContent = '!';
-    sub.textContent = `${warnings.length} completeness ${warnings.length === 1 ? 'note' : 'notes'} detected`;
+    sub.textContent = `${warnings.length} log ${warnings.length === 1 ? 'note' : 'notes'} detected`;
 
     list.innerHTML = warnings
       .map((w) => {
@@ -4378,31 +3990,51 @@
         : visibleDays.length < Number(state.range)
           ? `All ${visibleDays.length} days`
           : `Last ${state.range} days`;
-    for (const id of ['tag-digested', 'tag-date-slot', 'tag-slot-date', 'tag-emesis-slot', 'tag-nipple']) {
+    for (const id of ['tag-digested', 'tag-emesis-slot', 'tag-nipple']) {
       const el = document.getElementById(id);
       if (el) el.textContent = label;
     }
   }
 
-  function renderAll() {
+  function isArchiveOpen() {
+    const drawer = document.getElementById('archive-drawer');
+    return Boolean(drawer && drawer.open);
+  }
+
+  function renderArchival() {
     if (!state.daily.length) return;
     const visibleDays = getVisibleDays();
     const activeSlots = getActiveSlots(visibleDays);
     const palette = getPalette();
 
-    renderKPIs();
     renderTrialDials();
-    updateRangeTags(visibleDays);
-    renderPoRangesChart(visibleDays, palette);
-    renderDigestedChart(visibleDays, palette);
     renderFortificationAnalysis(state.feeds, palette);
-    renderEmesisHeldChart(visibleDays, palette);
-    renderByDateSlotChart(visibleDays, activeSlots, palette);
-    renderBySlotDateChart(visibleDays, activeSlots, palette);
+    renderPoRangesChart(visibleDays, palette);
     renderEmesisBySlotChart(visibleDays, activeSlots, palette);
     renderBreakdown(visibleDays);
+    state.archiveDirty = false;
+  }
+
+  function renderAll() {
+    if (!state.daily.length) return;
+    const visibleDays = getVisibleDays();
+    const palette = getPalette();
+    const refSerial = state.daily[state.daily.length - 1].serial;
+
+    renderIntakeGoalBar(computeIntakeGuideline(state.weightGrams, refSerial));
+    renderKPIs();
+    renderTodayFeeds();
+    updateRangeTags(visibleDays);
+    renderDigestedChart(visibleDays, palette);
+    renderEmesisHeldChart(visibleDays, palette);
     renderTable();
     renderWarnings();
+
+    if (isArchiveOpen()) {
+      renderArchival();
+    } else {
+      state.archiveDirty = true;
+    }
   }
 
   // --- Data fetching (CSV fetch + CORS-free JSONP fallback for file:// and strict environments) ---
@@ -4551,6 +4183,45 @@
     document.getElementById('refresh-btn').addEventListener('click', () => loadData(true));
     document.getElementById('retry-btn').addEventListener('click', () => loadData(true));
 
+    // Daily Intake vs. Goal unit toggle (kcal / mL)
+    document.querySelectorAll('.mini-seg-btn[data-intake-unit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextUnit = btn.dataset.intakeUnit;
+        if (nextUnit === state.intakeUnit) return;
+        state.intakeUnit = nextUnit;
+        document.querySelectorAll('.mini-seg-btn[data-intake-unit]').forEach((b) => {
+          const active = b.dataset.intakeUnit === nextUnit;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+        if (state.daily.length) {
+          renderDigestedChart(getVisibleDays(), getPalette());
+        }
+      });
+    });
+
+    // Collapsible Archival & Care Team Analysis drawer (lazy-render charts when opened so canvases size cleanly)
+    const archiveDrawer = document.getElementById('archive-drawer');
+    if (archiveDrawer) {
+      archiveDrawer.addEventListener('toggle', () => {
+        if (archiveDrawer.open && state.daily.length) {
+          renderArchival();
+        }
+      });
+    }
+
+    // Hero Weight pill toggle (reveals inline grams adjuster right inside the Hero card)
+    const heroWeightBtn = document.getElementById('hero-weight-btn');
+    const heroWeightPanel = document.getElementById('hero-weight-panel');
+    if (heroWeightBtn && heroWeightPanel) {
+      heroWeightBtn.addEventListener('click', () => {
+        const willOpen = heroWeightPanel.classList.contains('hidden');
+        heroWeightPanel.classList.toggle('hidden', !willOpen);
+        heroWeightBtn.setAttribute('aria-expanded', String(willOpen));
+        heroWeightBtn.classList.toggle('is-open', willOpen);
+      });
+    }
+
     // Trial Decision Dials scope toggle (Current Trial / All Unfort.)
     document.querySelectorAll('.mini-seg-btn[data-trial-scope]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -4670,7 +4341,12 @@
       renderIntakeGoalBar(computeIntakeGuideline(state.weightGrams, refSerial));
       if (state.feeds.length) {
         renderKPIs();
-        renderFortificationAnalysis(state.feeds, getPalette());
+        renderDigestedChart(getVisibleDays(), getPalette());
+        if (isArchiveOpen()) {
+          renderFortificationAnalysis(state.feeds, getPalette());
+        } else {
+          state.archiveDirty = true;
+        }
       }
     };
 
