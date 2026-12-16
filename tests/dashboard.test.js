@@ -1006,7 +1006,7 @@ describe('Charts, table & theme rendering invariants', () => {
     app.state.daily = parsed.daily;
     app.state.regression = parsed.regression;
 
-    // 1. Mid-cycle at 7:00 PM Dec 12 (12h elapsed = 50% of 24h cycle -> expected ~231 kcal; actual ~252 kcal -> Ahead)
+    // 1. Mid-cycle at 7:00 PM Dec 12 (12h elapsed = 50% clock, 12/16 * 75% = 56.25% weighted pace -> expected ~260 kcal / ~364 mL)
     const midCycleNow = new Date(2026, 11, 12, 19, 0, 0);
     const paceMid = app.computeDailyCaloriePace(parsed.daily, app.state.weightGrams, midCycleNow);
     assert.equal(paceMid.hasKcal, true);
@@ -1014,18 +1014,23 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(paceMid.isComplete, false);
     assert.equal(paceMid.actualMl, 372);
     assert.ok(Math.abs(paceMid.elapsedFraction - 0.5) < 1e-6);
-    assert.equal(Math.round(paceMid.expectedByNowKcal), 231);
-    assert.ok(paceMid.paceDeltaKcal > 15, `Expected ahead of 7 PM pace, got ${paceMid.paceDeltaKcal}`);
+    assert.ok(Math.abs(paceMid.paceFraction - 0.5625) < 1e-6);
+    assert.equal(Math.round(paceMid.expectedByNowKcal), 260);
+    assert.equal(Math.round(paceMid.expectedByNowMl), 364);
+    assert.ok(paceMid.paceDeltaMl > 5, `Expected ahead of weighted 7 PM volume pace, got ${paceMid.paceDeltaMl}`);
+    assert.equal(paceMid.volStatus, 'good');
+    assert.equal(paceMid.volStatusLabel, 'On Track · Daily Goal');
     assert.equal(paceMid.status, 'good');
     assert.equal(paceMid.statusLabel, 'On Track · Caloric Range');
     assert.equal(Math.round(paceMid.remainingHours), 12);
     assert.ok(paceMid.kcalToMin > 200 && paceMid.mlNeededForMin > 300);
 
-    // 2. Overnight at 2:00 AM Dec 13 (still inside Dec 12 7 AM cycle! 19h elapsed, 5h left -> behind linear pace)
+    // 2. Overnight at 2:00 AM Dec 13 (still inside Dec 12 7 AM cycle! 19h elapsed -> sleep plateau 87.5%, 5h left -> behind pace)
     const overnightNow = new Date(2026, 11, 13, 2, 0, 0);
     const paceNight = app.computeDailyCaloriePace(parsed.daily, app.state.weightGrams, overnightNow);
     assert.equal(paceNight.isActiveCycle, true);
     assert.equal(paceNight.isFreshCycleEmpty, false);
+    assert.ok(Math.abs(paceNight.paceFraction - 0.875) < 1e-6);
     assert.equal(Math.round(paceNight.remainingHours), 5);
     assert.equal(paceNight.status, 'warn');
     assert.equal(paceNight.statusLabel, 'Behind · Caloric Range');
@@ -1060,7 +1065,10 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(getEl('kpi-dig-val').textContent.endsWith('kcal'));
     assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-need');
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('Needed Before 7 AM Reset'));
-    assert.ok(getEl('kpi-hero-need').innerHTML.includes('mL/hr'));
+    assert.ok(
+      getEl('kpi-hero-need').innerHTML.includes('mL/hr') ||
+        getEl('kpi-hero-need').innerHTML.includes('mL/feed')
+    );
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('kcal)'));
     assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-legend'));
     assert.ok(getEl('kpi-cal-bar').innerHTML.includes('Digested:'));
@@ -1183,8 +1191,94 @@ describe('Charts, table & theme rendering invariants', () => {
     app.state.feeds = liveCleared.feeds;
     app.state.daily = liveCleared.daily;
     app.renderKPIs();
+    // Default plan (2 night feeds): 10 oz check displays quietly as future reference without "No Dream Feed" badge
+    assert.equal(getEl('kpi-dream-status').className, 'kpi-badge ref');
+    assert.ok(getEl('kpi-dream-status').textContent.includes('10.5 oz ✓'));
+    assert.ok(getEl('kpi-dream-section').innerHTML.includes('Overnight Plan'));
+    assert.ok(getEl('kpi-dream-section').innerHTML.includes('11/12 AM + ~4 AM'));
+    assert.ok(getEl('kpi-dream-section').innerHTML.includes('Future ref'));
+    assert.ok(getEl('kpi-dream-section').innerHTML.includes('10.5 / 10.0 oz'));
+
+    // Switching to 0 night feeds (daytime only) promotes 10 oz check back to active "No Dream Feed" status
+    app.state.overnightFeeds = 0;
+    app.renderKPIs();
     assert.ok(getEl('kpi-dream-status').textContent.includes('10 oz Cleared'));
     assert.ok(getEl('kpi-dream-section').innerHTML.includes('10.5 / 10.0 oz'));
+  });
+
+  it('weights Today pace around planned overnight feeds (11/12 AM + ~4 AM) and tracks overnight slot completion', () => {
+    const { app, getEl } = createAppSandbox();
+    const rows = [
+      ['12/15/2026 8:00:00', 100, 0, '7:30 AM', '12/15/2026', 0, '', 'Narrow', '1', '', 'Discarded', 'None'],
+      ['12/15/2026 11:00:00', 100, 0, '10:30 AM', '12/15/2026', 0, '', '', '', '', '', ''],
+      ['12/15/2026 14:00:00', 100, 0, '1:30 PM', '12/15/2026', 0, '', '', '', '', '', ''],
+      ['12/15/2026 17:00:00', 100, 0, '4:30 PM', '12/15/2026', 0, '', '', '', '', '', ''],
+      ['12/15/2026 20:00:00', 100, 0, '7:30 PM', '12/15/2026', 0, '', '', '', '', '', ''],
+    ];
+    const parsed = app.processCSV(makeCSV(rows));
+
+    // 1. At 11:00 PM (16h into 7 AM cycle): 2-night plan expects 75% (not 66.7% linear), leaving 2 overnight feeds
+    const at11pm = app.computeDailyCaloriePace(parsed.daily, 4624, new Date(2026, 11, 15, 23, 0, 0), 2);
+    assert.ok(Math.abs(at11pm.paceFraction - 0.75) < 1e-6);
+    assert.equal(Math.round(at11pm.daytimeTargetMl), Math.round(at11pm.guideline.mlMin * 0.75));
+    assert.equal(at11pm.overnightPlan.remainingCount, 2);
+    assert.equal(at11pm.overnightPlan.slots[0].done, false);
+    assert.equal(at11pm.overnightPlan.slots[1].done, false);
+    // 500 mL actual vs 647 min -> 147 mL left -> ~73.5 mL per remaining overnight feed
+    assert.ok(Math.abs(at11pm.mlPerRemainingNightFeed - (at11pm.mlToMin / 2)) < 1e-6);
+
+    // 2. Sleep plateau between 1:00 AM and 3:30 AM stays steady at 87.5% (no false "behind" drift while sleeping)
+    const at1am = app.computeDailyCaloriePace(parsed.daily, 4624, new Date(2026, 11, 16, 1, 0, 0), 2);
+    const at3am = app.computeDailyCaloriePace(parsed.daily, 4624, new Date(2026, 11, 16, 3, 0, 0), 2);
+    assert.ok(Math.abs(at1am.paceFraction - 0.875) < 1e-6);
+    assert.ok(Math.abs(at3am.paceFraction - 0.875) < 1e-6);
+
+    // 3. Reaches 100% by 6:00 AM (after ~4 AM feed window)
+    const at6am = app.computeDailyCaloriePace(parsed.daily, 4624, new Date(2026, 11, 16, 6, 0, 0), 2);
+    assert.equal(at6am.paceFraction, 1);
+
+    // 4. Logging the 11/12 AM feed checks off slot 1 and leaves 1 overnight feed (~4 AM)
+    const withLateNight = app.processCSV(
+      makeCSV([
+        ...rows,
+        ['12/15/2026 23:55:00', 80, 0, '11:45 PM', '12/15/2026', 0, '', '', '', '', '', ''],
+      ])
+    );
+    const at1230am = app.computeDailyCaloriePace(withLateNight.daily, 4624, new Date(2026, 11, 16, 0, 30, 0), 2);
+    assert.equal(at1230am.overnightPlan.doneCount, 1);
+    assert.equal(at1230am.overnightPlan.remainingCount, 1);
+    assert.equal(at1230am.overnightPlan.slots[0].done, true);
+    assert.equal(at1230am.overnightPlan.slots[0].digestedMl, 80);
+    assert.equal(at1230am.overnightPlan.slots[1].done, false);
+
+    // 5. Logging the ~4 AM feed checks off slot 2 -> 0 remaining overnight feeds
+    const withBothNight = app.processCSV(
+      makeCSV([
+        ...rows,
+        ['12/15/2026 23:55:00', 80, 0, '11:45 PM', '12/15/2026', 0, '', '', '', '', '', ''],
+        ['12/16/2026 4:25:00', 80, 0, '4:00 AM', '12/16/2026', 0, '', '', '', '', '', ''],
+      ])
+    );
+    const at430am = app.computeDailyCaloriePace(withBothNight.daily, 4624, new Date(2026, 11, 16, 4, 30, 0), 2);
+    assert.equal(at430am.overnightPlan.doneCount, 2);
+    assert.equal(at430am.overnightPlan.remainingCount, 0);
+    assert.equal(at430am.overnightPlan.slots[0].done, true);
+    assert.equal(at430am.overnightPlan.slots[1].done, true);
+
+    // 6. Changing overnight plan to 1 feed (87.5% by 11 PM) or 0 feeds (100% by 11 PM) updates weighted pace cleanly
+    const oneNight11pm = app.computeDailyCaloriePace(parsed.daily, 4624, new Date(2026, 11, 15, 23, 0, 0), 1);
+    const zeroNight11pm = app.computeDailyCaloriePace(parsed.daily, 4624, new Date(2026, 11, 15, 23, 0, 0), 0);
+    assert.ok(Math.abs(oneNight11pm.paceFraction - 0.875) < 1e-6);
+    assert.equal(zeroNight11pm.paceFraction, 1);
+
+    // 7. Hero card renders the Overnight Plan pills cleanly and updates header label
+    app.state.feeds = withBothNight.feeds;
+    app.state.daily = withBothNight.daily;
+    app.state.overnightFeeds = 2;
+    app.renderKPIs();
+    assert.equal(getEl('hero-plan-label').textContent, '2 night feeds');
+    assert.ok(getEl('kpi-dream-section').innerHTML.includes('✓ 11/12 AM'));
+    assert.ok(getEl('kpi-dream-section').innerHTML.includes('✓ ~4 AM'));
   });
 
   it('parses Google Form Edit URLs safely (non-carry-forward) and renders 1-tap Edit links in dashboard and log form', () => {

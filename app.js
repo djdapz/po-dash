@@ -206,6 +206,8 @@
   }
 
   const VOL_UNIT_STORAGE_KEY = 'po-vol-unit';
+  const OVERNIGHT_PLAN_STORAGE_KEY = 'po-overnight-plan';
+  const DEFAULT_OVERNIGHT_FEEDS = 2; // 11/12 AM + ~4 AM
 
   function loadSavedVolUnit() {
     try {
@@ -225,12 +227,37 @@
     }
   }
 
+  function sanitizeOvernightFeeds(val) {
+    const n = Number(val);
+    if (n === 0 || n === 1 || n === 2) return n;
+    return DEFAULT_OVERNIGHT_FEEDS;
+  }
+
+  function loadSavedOvernightFeeds() {
+    try {
+      const raw = localStorage.getItem(OVERNIGHT_PLAN_STORAGE_KEY);
+      if (raw !== null) return sanitizeOvernightFeeds(raw);
+    } catch (_) {
+      // Ignore storage errors
+    }
+    return DEFAULT_OVERNIGHT_FEEDS;
+  }
+
+  function saveOvernightFeeds(count) {
+    try {
+      localStorage.setItem(OVERNIGHT_PLAN_STORAGE_KEY, String(sanitizeOvernightFeeds(count)));
+    } catch (_) {
+      // Ignore storage errors
+    }
+  }
+
   const state = {
     feeds: [],
     daily: [],
     regression: null,
     range: '7', // '7' | '14' | 'all'
     volUnit: loadSavedVolUnit(), // 'ml' | 'oz' (clinical 30 mL/oz)
+    overnightFeeds: loadSavedOvernightFeeds(), // 2 (11/12 AM + ~4 AM) | 1 | 0 (daytime only)
     intakeUnit: 'vol', // 'vol' | 'kcal'
     fortUnit: 'kcal', // 'kcal' | 'pct'
     trialScope: 'trial', // 'trial' | 'unfort'
@@ -1478,7 +1505,163 @@
     };
   }
 
-  function computeDailyCaloriePace(daily, weightGrams = state.weightGrams, now = new Date()) {
+  // Schedule-weighted 7:00 AM -> 7:00 AM pace constants (cycle minutes from 7:00 AM)
+  const DAYTIME_END_CYCLE_MIN = 16 * 60; // 11:00 PM (960 min)
+  const LATE_NIGHT_WINDOW_START_MIN = 15.5 * 60; // 10:30 PM (930 min) — detects 11/12 AM feed
+  const LATE_NIGHT_PACE_END_MIN = 18 * 60; // 1:00 AM (1080 min)
+  const LATE_NIGHT_WINDOW_END_MIN = 19 * 60; // 2:00 AM (1140 min) — boundary between 11/12 AM & ~4 AM feeds
+  const EARLY_AM_PACE_START_MIN = 20.5 * 60; // 3:30 AM (1230 min)
+  const EARLY_AM_PACE_END_MIN = 23 * 60; // 6:00 AM (1380 min)
+  const NIGHT_FEED_SHARE = 0.125; // 1/8 of daily goal per planned overnight feed (2 feeds = 25% overnight, 75% by 11 PM)
+
+  /**
+   * Computes a schedule-weighted cumulative pace fraction [0, 1] across the 7 AM -> 7 AM cycle.
+   * - 2 overnight feeds (default: 11/12 AM + ~4 AM): 75% daytime (7 AM–11 PM), +12.5% (11 PM–1 AM),
+   *   sleep plateau (1 AM–3:30 AM), +12.5% (3:30 AM–6 AM).
+   * - 1 overnight feed: 87.5% daytime (7 AM–11 PM), +12.5% overnight (11 PM–6 AM).
+   * - 0 overnight feeds (daytime only): 100% daytime (7 AM–11 PM).
+   */
+  function computeWeightedCycleFraction(elapsedMinutes, overnightFeeds = state.overnightFeeds) {
+    const plan = sanitizeOvernightFeeds(overnightFeeds);
+    const m = Math.max(0, Math.min(24 * 60, Number(elapsedMinutes) || 0));
+    const nightShare = plan * NIGHT_FEED_SHARE;
+    const daytimeShare = 1 - nightShare;
+
+    let fraction = 0;
+    let phase = 'daytime';
+    if (plan === 2) {
+      if (m <= DAYTIME_END_CYCLE_MIN) {
+        fraction = (m / DAYTIME_END_CYCLE_MIN) * daytimeShare;
+        phase = 'daytime';
+      } else if (m <= LATE_NIGHT_PACE_END_MIN) {
+        const t = (m - DAYTIME_END_CYCLE_MIN) / (LATE_NIGHT_PACE_END_MIN - DAYTIME_END_CYCLE_MIN);
+        fraction = daytimeShare + t * NIGHT_FEED_SHARE;
+        phase = 'late_night';
+      } else if (m <= EARLY_AM_PACE_START_MIN) {
+        fraction = daytimeShare + NIGHT_FEED_SHARE;
+        phase = 'sleep';
+      } else if (m <= EARLY_AM_PACE_END_MIN) {
+        const t = (m - EARLY_AM_PACE_START_MIN) / (EARLY_AM_PACE_END_MIN - EARLY_AM_PACE_START_MIN);
+        fraction = daytimeShare + NIGHT_FEED_SHARE + t * NIGHT_FEED_SHARE;
+        phase = 'early_am';
+      } else {
+        fraction = 1;
+        phase = 'pre_reset';
+      }
+    } else if (plan === 1) {
+      if (m <= DAYTIME_END_CYCLE_MIN) {
+        fraction = (m / DAYTIME_END_CYCLE_MIN) * daytimeShare;
+        phase = 'daytime';
+      } else if (m <= EARLY_AM_PACE_END_MIN) {
+        const t = (m - DAYTIME_END_CYCLE_MIN) / (EARLY_AM_PACE_END_MIN - DAYTIME_END_CYCLE_MIN);
+        fraction = daytimeShare + t * nightShare;
+        phase = 'overnight';
+      } else {
+        fraction = 1;
+        phase = 'pre_reset';
+      }
+    } else {
+      if (m <= DAYTIME_END_CYCLE_MIN) {
+        fraction = m / DAYTIME_END_CYCLE_MIN;
+        phase = 'daytime';
+      } else {
+        fraction = 1;
+        phase = 'overnight';
+      }
+    }
+
+    return {
+      overnightFeeds: plan,
+      fraction: Math.max(0, Math.min(1, fraction)),
+      daytimeShare,
+      nightShare,
+      phase,
+    };
+  }
+
+  function formatFeedShortTime(f) {
+    if (!f) return '';
+    if (f.timeSource === 'inferred' && f.hasStartTime && f.startTime) {
+      return `~${formatTime(f.startTime)}`;
+    }
+    if (f.timeSource === 'clock' && f.hasStartTime && f.startTime) {
+      return formatTime(f.startTime);
+    }
+    if (f.hasTimestampTime) return formatTime(f.timestamp);
+    return f.slot || '';
+  }
+
+  function computeOvernightPlanStatus(
+    activeFeeds,
+    elapsedMinutes,
+    overnightFeeds = state.overnightFeeds,
+    isActiveCycle = true
+  ) {
+    const plan = sanitizeOvernightFeeds(overnightFeeds);
+    const feeds = activeFeeds || [];
+    const m = Math.max(0, Number(elapsedMinutes) || 0);
+
+    const buildSlot = (id, label, matchingFeeds, windowEndMin) => {
+      const digestedMl = matchingFeeds.reduce((s, f) => s + f.amountDigested, 0);
+      const done = matchingFeeds.length > 0;
+      const missed = !done && (!isActiveCycle || m >= windowEndMin);
+      const firstFeed = matchingFeeds[0] || null;
+      return {
+        id,
+        label,
+        done,
+        missed,
+        digestedMl,
+        timeLabel: firstFeed ? formatFeedShortTime(firstFeed) : '',
+      };
+    };
+
+    let slots = [];
+    let summaryLabel = 'Daytime only';
+    let pillText = '0 night feeds';
+    let daytimePctLabel = '100%';
+
+    if (plan === 2) {
+      const lateNight = feeds.filter(
+        (f) => f.sortMinutes >= LATE_NIGHT_WINDOW_START_MIN && f.sortMinutes < LATE_NIGHT_WINDOW_END_MIN
+      );
+      const earlyAm = feeds.filter((f) => f.sortMinutes >= LATE_NIGHT_WINDOW_END_MIN);
+      slots = [
+        buildSlot('late_night', '11/12 AM', lateNight, LATE_NIGHT_WINDOW_END_MIN),
+        buildSlot('early_am', '~4 AM', earlyAm, EARLY_AM_PACE_END_MIN),
+      ];
+      summaryLabel = '11/12 AM + ~4 AM';
+      pillText = '2 night feeds';
+      daytimePctLabel = '75%';
+    } else if (plan === 1) {
+      const nightFeeds = feeds.filter((f) => f.sortMinutes >= LATE_NIGHT_WINDOW_START_MIN);
+      slots = [buildSlot('overnight', '1 overnight', nightFeeds, EARLY_AM_PACE_END_MIN)];
+      summaryLabel = '1 overnight feed';
+      pillText = '1 night feed';
+      daytimePctLabel = '87.5%';
+    }
+
+    const doneCount = slots.filter((s) => s.done).length;
+    const remainingSlots = isActiveCycle ? slots.filter((s) => !s.done && !s.missed) : [];
+
+    return {
+      overnightFeeds: plan,
+      slots,
+      doneCount,
+      remainingCount: remainingSlots.length,
+      remainingSlots,
+      summaryLabel,
+      pillText,
+      daytimePctLabel,
+    };
+  }
+
+  function computeDailyCaloriePace(
+    daily,
+    weightGrams = state.weightGrams,
+    now = new Date(),
+    overnightFeeds = state.overnightFeeds
+  ) {
     if (!daily || !daily.length) return null;
     const latest = daily[daily.length - 1];
     const cycle = getCurrentCycleWindow(now);
@@ -1499,14 +1682,31 @@
     const elapsedMs = isActiveCycle ? cycle.elapsedMs : cycle.totalMs;
     const remainingMs = isActiveCycle ? cycle.remainingMs : 0;
     const elapsedFraction = isActiveCycle ? cycle.elapsedFraction : 1;
+    const elapsedMinutes = elapsedMs / 60000;
     const remainingHours = remainingMs / 3600000;
 
-    // Linear 24-hour volume pace across the 7:00 AM -> 7:00 AM cycle (always available even without fortification)
-    const expectedByNowMl = guideline.mlMin * elapsedFraction;
+    // Schedule-weighted pace across 7:00 AM -> 7:00 AM based on planned overnight feeds (default: 11/12 AM + ~4 AM)
+    const weightedPace = computeWeightedCycleFraction(elapsedMinutes, overnightFeeds);
+    const paceFraction = isActiveCycle ? weightedPace.fraction : 1;
+    const overnightPlan = computeOvernightPlanStatus(
+      activeFeeds,
+      elapsedMinutes,
+      weightedPace.overnightFeeds,
+      isActiveCycle
+    );
+    const daytimeTargetMl = guideline.mlMin * weightedPace.daytimeShare;
+    const perNightFeedMl =
+      weightedPace.overnightFeeds > 0
+        ? (guideline.mlMin * weightedPace.nightShare) / weightedPace.overnightFeeds
+        : 0;
+
+    const expectedByNowMl = guideline.mlMin * paceFraction;
     const paceDeltaMl = actualMl - expectedByNowMl;
     const mlToMin = Math.max(0, guideline.mlMin - actualMl);
     const mlToMax = Math.max(0, guideline.mlMax - actualMl);
     const mlPerHourForVolMin = remainingHours > 0 && mlToMin > 0 ? mlToMin / remainingHours : 0;
+    const mlPerRemainingNightFeed =
+      overnightPlan.remainingCount > 0 && mlToMin > 0 ? mlToMin / overnightPlan.remainingCount : 0;
 
     let volStatus;
     let volStatusLabel;
@@ -1566,6 +1766,13 @@
         elapsedMs,
         remainingMs,
         elapsedFraction,
+        elapsedMinutes,
+        paceFraction,
+        weightedPace,
+        overnightPlan,
+        daytimeTargetMl,
+        perNightFeedMl,
+        mlPerRemainingNightFeed,
         remainingHours,
         expectedByNowMl,
         paceDeltaMl,
@@ -1583,8 +1790,8 @@
     const currentKcalPerOz = refKcalFeed.fortInfo.kcalPerOz;
     const kcalPerMl = currentKcalPerOz / ML_PER_OZ;
 
-    // Linear 24-hour time-based caloric target for the current hour of the 7 AM -> 7 AM cycle
-    const expectedByNowKcal = guideline.kcalMin * elapsedFraction;
+    // Schedule-weighted caloric target matching the weighted volume pace across the 7 AM -> 7 AM cycle
+    const expectedByNowKcal = guideline.kcalMin * paceFraction;
     const paceDeltaKcal = actualKcal - expectedByNowKcal;
 
     const kcalToMin = Math.max(0, guideline.kcalMin - actualKcal);
@@ -1651,6 +1858,13 @@
       elapsedMs,
       remainingMs,
       elapsedFraction,
+      elapsedMinutes,
+      paceFraction,
+      weightedPace,
+      overnightPlan,
+      daytimeTargetMl,
+      perNightFeedMl,
+      mlPerRemainingNightFeed,
       remainingHours,
       currentKcalPerOz,
       kcalPerMl,
@@ -1818,6 +2032,8 @@
     const heroNeedEl = document.getElementById('kpi-hero-need');
     const calBarEl = document.getElementById('kpi-cal-bar');
     const calSubEl = document.getElementById('kpi-cal-sub');
+    const heroPlanLabelEl = document.getElementById('hero-plan-label');
+    const heroPlanMetaEl = document.getElementById('hero-plan-meta');
 
     if (calPace) {
       const {
@@ -1832,6 +2048,12 @@
         mlToMin,
         mlToMax,
         mlPerHourForVolMin,
+        mlPerRemainingNightFeed,
+        daytimeTargetMl,
+        perNightFeedMl,
+        weightedPace,
+        overnightPlan,
+        elapsedMinutes,
         volStatus,
         volStatusLabel,
         actualKcal,
@@ -1844,6 +2066,18 @@
 
       const timeLeftStr = formatDurationHoursMins(remainingMs);
       const nowTimeLabel = formatTime(calPace.now);
+      const nightPct = Math.round(weightedPace.nightShare * 100);
+      const dayPct = 100 - nightPct;
+
+      if (heroPlanLabelEl) {
+        heroPlanLabelEl.textContent = overnightPlan.pillText;
+      }
+      if (heroPlanMetaEl) {
+        heroPlanMetaEl.textContent =
+          overnightPlan.overnightFeeds > 0
+            ? `Weighted pace: ${overnightPlan.daytimePctLabel} daytime (7 AM–11 PM) + ${nightPct}% overnight (${overnightPlan.summaryLabel})`
+            : 'Weighted pace: 100% daytime (7 AM–11 PM) • No planned overnight feeds';
+      }
 
       if (calLabelEl) {
         calLabelEl.textContent = isActiveCycle
@@ -1895,13 +2129,25 @@
           const kcalNeedSpan = hasKcal
             ? ` <span class="kpi-need-ml">(~${Math.round(mlToMin * kcalPerMl)} kcal)</span>`
             : '';
-          const rateTxt = mlPerHourForVolMin > 0
-            ? ` • ~${formatVol(mlPerHourForVolMin, { ceilMl: true, suffix: '/hr' })}`
-            : '';
+          const isEveningOrOvernight = elapsedMinutes >= 14 * 60 || actualMl >= daytimeTargetMl; // >= 9 PM or daytime target hit
+          let needSub = '';
+          if (overnightPlan.remainingCount > 0 && isEveningOrOvernight) {
+            const perFeedTxt = formatVol(mlPerRemainingNightFeed, { ceilMl: true });
+            const remWord =
+              overnightPlan.remainingCount === 1
+                ? `1 night feed left (${overnightPlan.remainingSlots[0].label})`
+                : `${overnightPlan.remainingCount} night feeds left`;
+            needSub = `~${perFeedTxt}/feed • ${remWord}`;
+          } else {
+            const rateTxt = mlPerHourForVolMin > 0
+              ? ` • ~${formatVol(mlPerHourForVolMin, { ceilMl: true, suffix: '/hr' })}`
+              : '';
+            needSub = `${timeLeftStr} left${rateTxt}`;
+          }
           heroNeedEl.innerHTML = `
             <span class="kpi-need-kicker">Needed Before 7 AM Reset</span>
             <span class="kpi-need-val">${formatVol(mlToMin, { ceilMl: true })}${kcalNeedSpan}</span>
-            <span class="kpi-need-sub">${timeLeftStr} left${rateTxt}</span>
+            <span class="kpi-need-sub">${needSub}</span>
           `;
         } else {
           heroNeedEl.className = 'kpi-hero-need is-short';
@@ -1919,8 +2165,9 @@
         const actualPct = Math.max(0, Math.min(100, (actualMl / scaleMax) * 100));
         const expectedPct = Math.max(1.5, Math.min(98.5, (expectedByNowMl / scaleMax) * 100));
         const actualMet = mlToMin <= 0;
+        const paceTitle = `Weighted ${nowTimeLabel} pace (${dayPct}% daytime + ${overnightPlan.summaryLabel}): ~${formatVol(expectedByNowMl)}`;
         const markerHtml = isActiveCycle
-          ? `<div class="kpi-cal-marker is-clock" style="left:${expectedPct.toFixed(1)}%" title="Expected by ${nowTimeLabel}: ~${formatVol(expectedByNowMl)}"></div>`
+          ? `<div class="kpi-cal-marker is-clock" style="left:${expectedPct.toFixed(1)}%" title="${paceTitle}"></div>`
           : '';
         const clockTickPct = Math.max(10, Math.min(88, expectedPct));
         const clockTickHtml = isActiveCycle && Math.abs(expectedPct - winLeft) > 12
@@ -1953,87 +2200,163 @@
         const rightHtml = digRollHtml || (isComplete ? `<span>${Math.round(actualMl / guideline.weightKg)} mL/kg</span>` : '');
         calSubEl.innerHTML = `${goalHtml}${rightHtml}`;
       }
-    }
 
-    // 1b. 9 AM -> Midnight 10 oz (300 mL) Dream Feed Threshold marker & bar
-    if (dreamStatusEl && dream) {
-      dreamStatusEl.textContent = dream.pillLabel;
-      dreamStatusEl.className = `kpi-badge ${dream.status}${dream.cleared ? ' is-cleared' : ''}`.trim();
-    }
-    if (dreamSectionEl && dream) {
-      const ozMode = isOzMode();
-      const fillPct = Math.max(0, Math.min(100, (dream.digestedMl / dream.targetMl) * 100));
-      const clockPct = Math.max(1.5, Math.min(98.5, dream.elapsedFraction * 100));
-      const ozStr = dream.digestedOz.toFixed(1);
-      const nowTimeLabel = formatTime(dream.now);
-
-      let rightHeadline = '';
-      let rightSub = '';
-      if (dream.cleared) {
-        const extraTxt = dream.excessMl >= 3
-          ? (ozMode
-              ? `+${dream.excessOz.toFixed(1)} oz over 10 oz`
-              : `+${dream.excessOz.toFixed(1)} oz (${Math.round(dream.excessMl)} mL) over 10 oz`)
-          : 'Hit 10.0 oz threshold';
-        rightHeadline = '✓ Cleared — she can sleep & wake you';
-        rightSub = dream.phase === 'active'
-          ? `${extraTxt} • ${formatDurationHoursMins(dream.remainingMs)} to midnight`
-          : extraTxt;
-      } else if (dream.phase === 'pre_window') {
-        rightHeadline = `Starts at 9:00 AM (in ${formatDurationHoursMins(dream.msUntilStart)})`;
-        rightSub = ozMode
-          ? `Target: ${dream.targetOz} oz digested 9 AM–12 AM`
-          : `Target: ${dream.targetOz} oz (${dream.targetMl} mL) digested 9 AM–12 AM`;
-      } else if (dream.phase === 'active') {
-        const sign = dream.paceDeltaOz >= 0 ? '+' : '';
-        const word = dream.paceDeltaOz >= 0 ? 'ahead' : 'behind';
-        rightHeadline = ozMode
-          ? `${dream.ozRemaining.toFixed(1)} oz to go`
-          : `${dream.ozRemaining.toFixed(1)} oz (${Math.round(dream.mlRemaining)} mL) to go`;
-        rightSub = `${formatDurationHoursMins(dream.remainingMs)} to midnight • ${sign}${dream.paceDeltaOz.toFixed(1)} oz ${word} of ${nowTimeLabel} pace`;
-      } else {
-        rightHeadline = ozMode
-          ? `${dream.ozRemaining.toFixed(1)} oz under 10 oz`
-          : `${dream.ozRemaining.toFixed(1)} oz (${Math.round(dream.mlRemaining)} mL) under 10 oz`;
-        rightSub = dream.phase === 'after_midnight'
-          ? '9 AM–12 AM window closed • below 10 oz threshold'
-          : `${formatMonthDay(dream.latest.dateInfo)} 9 AM–12 AM total`;
+      // 1b. Overnight Plan (active) + 9 AM–Midnight 10 oz Check (quiet reference while night feeds active; full active when 0 night feeds)
+      const activeNightPlan = overnightPlan.overnightFeeds > 0;
+      if (dreamStatusEl && dream) {
+        if (activeNightPlan) {
+          dreamStatusEl.textContent = `9A–12A: ${dream.digestedOz.toFixed(1)} oz${dream.cleared ? ' ✓' : ''}`;
+          dreamStatusEl.className = 'kpi-badge ref';
+        } else {
+          dreamStatusEl.textContent = dream.pillLabel;
+          dreamStatusEl.className = `kpi-badge ${dream.status}${dream.cleared ? ' is-cleared' : ''}`.trim();
+        }
       }
 
-      const showPacePin = dream.phase === 'active' && !dream.cleared;
-      const pacePinHtml = showPacePin
-        ? `<div class="kpi-dream-pace-pin" style="left:${clockPct.toFixed(1)}%" title="Expected by ${nowTimeLabel}: ${dream.expectedByNowOz.toFixed(1)} oz${ozMode ? '' : ` (${Math.round(dream.expectedByNowMl)} mL)`}"></div>`
-        : '';
-      const paceLabelPct = Math.max(22, Math.min(78, clockPct));
-      const dreamTicksHtml = showPacePin
-        ? `<div class="kpi-dream-ticks">
-            <span class="kpi-dream-tick is-start">0 oz</span>
-            <span class="kpi-dream-tick is-pace" style="left:${paceLabelPct.toFixed(1)}%">${nowTimeLabel} pace (~${dream.expectedByNowOz.toFixed(1)} oz)</span>
-            <span class="kpi-dream-tick is-end">${dream.targetOz} oz</span>
-          </div>`
-        : '';
-      const dreamMlSpan = ozMode
-        ? ''
-        : ` <span class="kpi-dream-ml">(${Math.round(dream.digestedMl)} / ${dream.targetMl} mL)</span>`;
+      if (dreamSectionEl && dream) {
+        const ozMode = isOzMode();
+        const fillPct = Math.max(0, Math.min(100, (dream.digestedMl / dream.targetMl) * 100));
+        const ozStr = dream.digestedOz.toFixed(1);
 
-      dreamSectionEl.className = `kpi-dream-box${dream.cleared ? ' is-cleared' : dream.status === 'warn' ? ' is-warn' : ''}`;
-      dreamSectionEl.innerHTML = `
-        <div class="kpi-dream-top">
-          <div class="kpi-dream-left">
-            <span class="kpi-dream-title">9 AM – Midnight 10 oz Check</span>
-            <span class="kpi-dream-val"><strong>${ozStr} / ${dream.targetOz.toFixed(1)} oz</strong>${dreamMlSpan}</span>
-          </div>
-          <div class="kpi-dream-right">
-            <span class="kpi-dream-status-line">${rightHeadline}</span>
-            <span class="kpi-dream-sub">${rightSub}</span>
-          </div>
-        </div>
-        <div class="kpi-dream-track">
-          <div class="kpi-dream-fill${dream.cleared ? ' is-cleared' : ''}" style="width:${fillPct.toFixed(1)}%"></div>
-          ${pacePinHtml}
-        </div>
-        ${dreamTicksHtml}
-      `;
+        if (activeNightPlan) {
+          const slotsHtml = overnightPlan.slots
+            .map((s) => {
+              if (s.done) {
+                return `<span class="hero-plan-slot is-done">✓ ${escapeHtml(s.label)} <span class="hero-plan-slot-meta">${escapeHtml(s.timeLabel)} · ${formatVol(s.digestedMl)}</span></span>`;
+              }
+              if (s.missed) {
+                return `<span class="hero-plan-slot is-missed">— ${escapeHtml(s.label)}</span>`;
+              }
+              return `<span class="hero-plan-slot">○ ${escapeHtml(s.label)}</span>`;
+            })
+            .join('');
+
+          let planRightHead = '';
+          let planRightSub = '';
+          if (!isActiveCycle) {
+            planRightHead = `${overnightPlan.doneCount}/${overnightPlan.overnightFeeds} night feeds logged`;
+            planRightSub = `${overnightPlan.daytimePctLabel} daytime • ${nightPct}% overnight`;
+          } else if (mlToMin <= 0) {
+            planRightHead = '✓ Daily min reached';
+            planRightSub =
+              overnightPlan.remainingCount > 0
+                ? `${overnightPlan.remainingCount} planned night feed${overnightPlan.remainingCount === 1 ? '' : 's'} ahead`
+                : 'Overnight feeds complete';
+          } else if (overnightPlan.remainingCount > 0 && (elapsedMinutes >= 14 * 60 || actualMl >= daytimeTargetMl)) {
+            planRightHead = `~${formatVol(mlPerRemainingNightFeed, { ceilMl: true })}/feed needed`;
+            planRightSub = `${overnightPlan.remainingCount} planned night feed${overnightPlan.remainingCount === 1 ? '' : 's'} left`;
+          } else {
+            planRightHead = `${overnightPlan.daytimePctLabel} by 11 PM (~${formatVol(daytimeTargetMl)})`;
+            planRightSub = `Leaves ~${formatVol(perNightFeedMl)} × ${overnightPlan.overnightFeeds} overnight`;
+          }
+
+          let refRightTxt = '';
+          if (dream.cleared) {
+            refRightTxt = `✓ ${ozStr} / ${dream.targetOz.toFixed(1)} oz`;
+          } else if (dream.phase === 'pre_window') {
+            refRightTxt = `0.0 / ${dream.targetOz.toFixed(1)} oz • starts 9 AM`;
+          } else if (dream.phase === 'active') {
+            refRightTxt = `${ozStr} / ${dream.targetOz.toFixed(1)} oz (${dream.ozRemaining.toFixed(1)} oz left)`;
+          } else {
+            refRightTxt = `${ozStr} / ${dream.targetOz.toFixed(1)} oz`;
+          }
+
+          dreamSectionEl.className = 'kpi-dream-box is-plan';
+          dreamSectionEl.innerHTML = `
+            <div class="hero-plan-top">
+              <div class="hero-plan-left">
+                <span class="hero-plan-title">Overnight Plan · <strong>${escapeHtml(overnightPlan.summaryLabel)}</strong></span>
+                <div class="hero-plan-slots">${slotsHtml}</div>
+              </div>
+              <div class="hero-plan-right">
+                <span class="hero-plan-status">${planRightHead}</span>
+                <span class="hero-plan-sub">${planRightSub}</span>
+              </div>
+            </div>
+            <div class="hero-dream-ref" title="Reference for when she's older: 10 oz digested between 9 AM and midnight">
+              <div class="hero-dream-ref-row">
+                <span class="hero-dream-ref-label">Future ref · 9 AM–12 AM 10 oz check</span>
+                <span class="hero-dream-ref-val${dream.cleared ? ' is-cleared' : ''}">${refRightTxt}</span>
+              </div>
+              <div class="hero-dream-ref-track">
+                <div class="hero-dream-ref-fill${dream.cleared ? ' is-cleared' : ''}" style="width:${fillPct.toFixed(1)}%"></div>
+              </div>
+            </div>
+          `;
+        } else {
+          // 0 overnight feeds mode: promote 9 AM–Midnight 10 oz Check to active primary tracker
+          const clockPct = Math.max(1.5, Math.min(98.5, dream.elapsedFraction * 100));
+          const dreamNowLabel = formatTime(dream.now);
+
+          let rightHeadline = '';
+          let rightSub = '';
+          if (dream.cleared) {
+            const extraTxt = dream.excessMl >= 3
+              ? (ozMode
+                  ? `+${dream.excessOz.toFixed(1)} oz over 10 oz`
+                  : `+${dream.excessOz.toFixed(1)} oz (${Math.round(dream.excessMl)} mL) over 10 oz`)
+              : 'Hit 10.0 oz threshold';
+            rightHeadline = '✓ Cleared — she can sleep & wake you';
+            rightSub = dream.phase === 'active'
+              ? `${extraTxt} • ${formatDurationHoursMins(dream.remainingMs)} to midnight`
+              : extraTxt;
+          } else if (dream.phase === 'pre_window') {
+            rightHeadline = `Starts at 9:00 AM (in ${formatDurationHoursMins(dream.msUntilStart)})`;
+            rightSub = ozMode
+              ? `Target: ${dream.targetOz} oz digested 9 AM–12 AM`
+              : `Target: ${dream.targetOz} oz (${dream.targetMl} mL) digested 9 AM–12 AM`;
+          } else if (dream.phase === 'active') {
+            const sign = dream.paceDeltaOz >= 0 ? '+' : '';
+            const word = dream.paceDeltaOz >= 0 ? 'ahead' : 'behind';
+            rightHeadline = ozMode
+              ? `${dream.ozRemaining.toFixed(1)} oz to go`
+              : `${dream.ozRemaining.toFixed(1)} oz (${Math.round(dream.mlRemaining)} mL) to go`;
+            rightSub = `${formatDurationHoursMins(dream.remainingMs)} to midnight • ${sign}${dream.paceDeltaOz.toFixed(1)} oz ${word} of ${dreamNowLabel} pace`;
+          } else {
+            rightHeadline = ozMode
+              ? `${dream.ozRemaining.toFixed(1)} oz under 10 oz`
+              : `${dream.ozRemaining.toFixed(1)} oz (${Math.round(dream.mlRemaining)} mL) under 10 oz`;
+            rightSub = dream.phase === 'after_midnight'
+              ? '9 AM–12 AM window closed • below 10 oz threshold'
+              : `${formatMonthDay(dream.latest.dateInfo)} 9 AM–12 AM total`;
+          }
+
+          const showPacePin = dream.phase === 'active' && !dream.cleared;
+          const pacePinHtml = showPacePin
+            ? `<div class="kpi-dream-pace-pin" style="left:${clockPct.toFixed(1)}%" title="Expected by ${dreamNowLabel}: ${dream.expectedByNowOz.toFixed(1)} oz${ozMode ? '' : ` (${Math.round(dream.expectedByNowMl)} mL)`}"></div>`
+            : '';
+          const paceLabelPct = Math.max(22, Math.min(78, clockPct));
+          const dreamTicksHtml = showPacePin
+            ? `<div class="kpi-dream-ticks">
+                <span class="kpi-dream-tick is-start">0 oz</span>
+                <span class="kpi-dream-tick is-pace" style="left:${paceLabelPct.toFixed(1)}%">${dreamNowLabel} pace (~${dream.expectedByNowOz.toFixed(1)} oz)</span>
+                <span class="kpi-dream-tick is-end">${dream.targetOz} oz</span>
+              </div>`
+            : '';
+          const dreamMlSpan = ozMode
+            ? ''
+            : ` <span class="kpi-dream-ml">(${Math.round(dream.digestedMl)} / ${dream.targetMl} mL)</span>`;
+
+          dreamSectionEl.className = `kpi-dream-box${dream.cleared ? ' is-cleared' : dream.status === 'warn' ? ' is-warn' : ''}`;
+          dreamSectionEl.innerHTML = `
+            <div class="kpi-dream-top">
+              <div class="kpi-dream-left">
+                <span class="kpi-dream-title">9 AM – Midnight 10 oz Check</span>
+                <span class="kpi-dream-val"><strong>${ozStr} / ${dream.targetOz.toFixed(1)} oz</strong>${dreamMlSpan}</span>
+              </div>
+              <div class="kpi-dream-right">
+                <span class="kpi-dream-status-line">${rightHeadline}</span>
+                <span class="kpi-dream-sub">${rightSub}</span>
+              </div>
+            </div>
+            <div class="kpi-dream-track">
+              <div class="kpi-dream-fill${dream.cleared ? ' is-cleared' : ''}" style="width:${fillPct.toFixed(1)}%"></div>
+              ${pacePinHtml}
+            </div>
+            ${dreamTicksHtml}
+          `;
+        }
+      }
     }
 
     // 2. 3-Day Avg Intake (volume primary, calories secondary + in goal range)
@@ -4463,17 +4786,66 @@
       });
     }
 
-    // Hero Weight pill toggle (reveals inline grams adjuster right inside the Hero card)
+    // Hero Weight & Overnight Plan pill toggles (mutually exclusive inline drawers inside the Hero card)
     const heroWeightBtn = document.getElementById('hero-weight-btn');
     const heroWeightPanel = document.getElementById('hero-weight-panel');
+    const heroPlanBtn = document.getElementById('hero-plan-btn');
+    const heroPlanPanel = document.getElementById('hero-plan-panel');
+
+    const closeHeroPanel = (panel, btn) => {
+      if (panel) panel.classList.add('hidden');
+      if (btn) {
+        btn.setAttribute('aria-expanded', 'false');
+        btn.classList.remove('is-open');
+      }
+    };
+
     if (heroWeightBtn && heroWeightPanel) {
       heroWeightBtn.addEventListener('click', () => {
         const willOpen = heroWeightPanel.classList.contains('hidden');
+        if (willOpen) closeHeroPanel(heroPlanPanel, heroPlanBtn);
         heroWeightPanel.classList.toggle('hidden', !willOpen);
         heroWeightBtn.setAttribute('aria-expanded', String(willOpen));
         heroWeightBtn.classList.toggle('is-open', willOpen);
       });
     }
+
+    const syncOvernightPlanControls = () => {
+      const plan = sanitizeOvernightFeeds(state.overnightFeeds);
+      document.querySelectorAll('.seg-btn[data-overnight-plan]').forEach((b) => {
+        const active = Number(b.dataset.overnightPlan) === plan;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      const labelEl = document.getElementById('hero-plan-label');
+      if (labelEl) {
+        labelEl.textContent = plan === 2 ? '2 night feeds' : plan === 1 ? '1 night feed' : '0 night feeds';
+      }
+    };
+
+    if (heroPlanBtn && heroPlanPanel) {
+      heroPlanBtn.addEventListener('click', () => {
+        const willOpen = heroPlanPanel.classList.contains('hidden');
+        if (willOpen) closeHeroPanel(heroWeightPanel, heroWeightBtn);
+        heroPlanPanel.classList.toggle('hidden', !willOpen);
+        heroPlanBtn.setAttribute('aria-expanded', String(willOpen));
+        heroPlanBtn.classList.toggle('is-open', willOpen);
+      });
+    }
+
+    document.querySelectorAll('.seg-btn[data-overnight-plan]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextPlan = sanitizeOvernightFeeds(btn.dataset.overnightPlan);
+        if (nextPlan === state.overnightFeeds) return;
+        state.overnightFeeds = nextPlan;
+        saveOvernightFeeds(nextPlan);
+        syncOvernightPlanControls();
+        if (state.daily.length) {
+          renderKPIs();
+        }
+      });
+    });
+    syncOvernightPlanControls();
 
     // Trial Decision Dials scope toggle (Current Trial / All Unfort.)
     document.querySelectorAll('.mini-seg-btn[data-trial-scope]').forEach((btn) => {

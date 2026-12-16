@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261215-3" />
+  <link rel="stylesheet" href="styles.css?v=20261215-4" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -101,6 +101,19 @@
                   <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.2 13l-3 .8.8-3 8.3-8.1z" />
                 </svg>
               </button>
+              <button
+                type="button"
+                class="hero-weight-pill hero-plan-pill"
+                id="hero-plan-btn"
+                aria-expanded="false"
+                aria-controls="hero-plan-panel"
+                title="Tap to change planned overnight feeds (updates weighted daytime/overnight pace)"
+              >
+                <span id="hero-plan-label">2 night feeds</span>
+                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.2 13l-3 .8.8-3 8.3-8.1z" />
+                </svg>
+              </button>
             </div>
             <div class="kpi-hero-markers">
               <span class="kpi-badge" id="kpi-cal-status">—</span>
@@ -136,6 +149,19 @@
                 </div>
                 <div class="weight-equiv" id="weight-equiv">10 lb 3.1 oz</div>
               </div>
+            </div>
+          </div>
+
+          <!-- Collapsible Overnight Plan Adjuster (live-updates weighted pace & overnight slots) -->
+          <div class="hero-weight-panel hidden" id="hero-plan-panel" aria-label="Overnight feeding plan">
+            <div class="hero-weight-info">
+              <span class="hero-weight-title">Overnight Feeding Plan</span>
+              <span class="hero-weight-meta" id="hero-plan-meta">Weights daytime (7 AM–11 PM) vs. planned overnight feeds</span>
+            </div>
+            <div class="segmented" role="group" aria-label="Planned overnight feeds">
+              <button type="button" class="seg-btn active" data-overnight-plan="2" aria-pressed="true">2 (11/12 + 4a)</button>
+              <button type="button" class="seg-btn" data-overnight-plan="1" aria-pressed="false">1 night</button>
+              <button type="button" class="seg-btn" data-overnight-plan="0" aria-pressed="false">0 (day only)</button>
             </div>
           </div>
 
@@ -438,6 +464,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <script src="app.js?v=20261215-3"></script>
+  <script src="app.js?v=20261215-4"></script>
 </body>
 </html>

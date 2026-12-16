@@ -3023,7 +3023,14 @@ h2 {
   font-weight: 700;
 }
 
-/* 9 AM -> Midnight 10 oz Dream Feed Tracker inside Hero card */
+.kpi-badge.ref {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  font-weight: 600;
+}
+
+/* 9 AM -> Midnight 10 oz Dream Feed Tracker & Overnight Plan inside Hero card */
 .kpi-dream-box {
   margin-top: 12px;
   padding: 10px 12px;
@@ -3035,6 +3042,10 @@ h2 {
   gap: 8px;
 }
 
+.kpi-dream-box.is-plan {
+  gap: 9px;
+}
+
 .kpi-dream-box.is-cleared {
   background: var(--good-soft);
   border-color: color-mix(in srgb, var(--good) 38%, var(--border));
@@ -3042,6 +3053,150 @@ h2 {
 
 .kpi-dream-box.is-warn {
   border-color: color-mix(in srgb, var(--warn) 35%, var(--border));
+}
+
+.hero-plan-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.hero-plan-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hero-plan-title {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.hero-plan-title strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.hero-plan-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hero-plan-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hero-plan-slot.is-done {
+  background: var(--good-soft);
+  border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+  color: var(--good);
+}
+
+.hero-plan-slot.is-missed {
+  color: var(--text-faint);
+  border-style: dashed;
+}
+
+.hero-plan-slot-meta {
+  font-weight: 500;
+  opacity: 0.9;
+}
+
+.hero-plan-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.hero-plan-status {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-plan-sub {
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-dream-ref {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hero-dream-ref-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.hero-dream-ref-label {
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.hero-dream-ref-val {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-dream-ref-val.is-cleared {
+  color: var(--good);
+}
+
+.hero-dream-ref-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.hero-dream-ref-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 65%, var(--border));
+}
+
+.hero-dream-ref-fill.is-cleared {
+  background: var(--good);
+}
+
+@media (max-width: 480px) {
+  .hero-plan-right {
+    align-items: flex-start;
+    text-align: left;
+    margin-left: 0;
+  }
 }
 
 .kpi-dream-top {
