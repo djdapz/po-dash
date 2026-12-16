@@ -482,19 +482,19 @@ describe('Clinical & metric formulas', () => {
     assert.equal(d.totalDigested, 275);
     assert.ok(Math.abs(d.pctPO - 275 / 285) < 1e-9);
 
-    // Daily Intake chart renders exact digested kcal (default) and exact net digested mL (mL toggle), and expanded row tags Carry Over
+    // Daily Intake chart renders exact net digested mL (default) and exact digested kcal (kcal toggle), and expanded row tags Carry Over
     app.state.feeds = feeds;
     app.state.daily = daily;
     app.state.expandedDays.add('2026-12-13');
     app.renderAll();
-    const kcalBarDatasets = charts['chart-digested'].data.datasets.filter((ds) => ds.type === 'bar');
-    const kcalSum = kcalBarDatasets.reduce((acc, ds) => acc + ds.data[0], 0);
-    assert.equal(kcalSum, Math.round(d.totalDigestedKcal));
-    app.state.intakeUnit = 'ml';
-    app.renderDigestedChart(daily, app.getPalette());
     const mlBarDatasets = charts['chart-digested'].data.datasets.filter((ds) => ds.type === 'bar');
     const mlSum = mlBarDatasets.reduce((acc, ds) => acc + ds.data[0], 0);
     assert.equal(mlSum, 275);
+    app.state.intakeUnit = 'kcal';
+    app.renderDigestedChart(daily, app.getPalette());
+    const kcalBarDatasets = charts['chart-digested'].data.datasets.filter((ds) => ds.type === 'bar');
+    const kcalSum = kcalBarDatasets.reduce((acc, ds) => acc + ds.data[0], 0);
+    assert.equal(kcalSum, Math.round(d.totalDigestedKcal));
     assert.ok(getEl('summary-tbody').innerHTML.includes('40 mL carried over'));
   });
 
@@ -645,39 +645,52 @@ describe('Charts, table & theme rendering invariants', () => {
     }
   });
 
-  it('renders Daily Intake vs. Goal in kcal and mL modes with shaded pediatric target band and conditional tubed segment', () => {
-    const { app, charts } = createAppSandbox();
+  it('renders Daily Intake vs. Goal in mL (default), oz, and kcal modes with shaded pediatric target band showing both volume and calories', () => {
+    const { app, charts, getEl } = createAppSandbox();
     const parsed = app.processCSV(sampleCSV());
     app.state.feeds = parsed.feeds;
     app.state.daily = parsed.daily;
     app.state.regression = parsed.regression;
     app.renderAll();
 
-    // Default unit: kcal with shaded AAP kcal goal band and Digested (PO) + Digested (Tubed) + Emesis bars
+    // Default unit: volume (mL) with shaded AAP mL goal band (that also displays kcal range) and exact mL totals
     let ch = charts['chart-digested'];
     assert.deepEqual(Object.keys(ch.options.scales), ['x', 'y']);
-    const kcalBand = ch.options.plugins.targetRangeBand;
-    assert.equal(kcalBand.enabled, true);
-    assert.ok(kcalBand.min > 400 && kcalBand.max > kcalBand.min);
+    const mlBand = ch.options.plugins.targetRangeBand;
+    assert.equal(mlBand.enabled, true);
+    assert.ok(mlBand.min > 600 && mlBand.max > mlBand.min);
+    assert.ok(mlBand.label.includes('mL') && mlBand.label.includes('kcal'), `Expected mL + kcal in band label, got: ${mlBand.label}`);
     assert.deepEqual(
       Array.from(ch.data.datasets, (d) => d.label),
       ['Digested (PO)', 'Digested (Tubed)', 'Emesis']
     );
-
-    // Switch to mL mode: shaded AAP mL goal band and exact mL totals
-    app.state.intakeUnit = 'ml';
-    app.renderDigestedChart(parsed.daily, app.getPalette());
-    ch = charts['chart-digested'];
-    const mlBand = ch.options.plugins.targetRangeBand;
-    assert.equal(mlBand.enabled, true);
-    assert.ok(mlBand.min > 600 && mlBand.max > mlBand.min);
     parsed.daily.forEach((day, i) => {
       const digestedSum = ch.data.datasets[0].data[i] + ch.data.datasets[1].data[i];
       assert.equal(digestedSum, Math.round(day.totalDigested), `Digested mL mismatch on ${day.dateKey}`);
       assert.equal(ch.data.datasets[2].data[i], Math.round(day.emesis), `Emesis mL mismatch on ${day.dateKey}`);
     });
 
+    // Switch global unit to oz: shaded band switches to oz (30 mL/oz) while preserving kcal range, and #intake-vol-btn shows "oz"
+    app.state.volUnit = 'oz';
+    app.renderDigestedChart(parsed.daily, app.getPalette());
+    ch = charts['chart-digested'];
+    assert.equal(getEl('intake-vol-btn').textContent, 'oz');
+    const ozBand = ch.options.plugins.targetRangeBand;
+    assert.ok(ozBand.min > 20 && ozBand.max < 30);
+    assert.ok(ozBand.label.includes('oz') && ozBand.label.includes('kcal'), `Expected oz + kcal in band label, got: ${ozBand.label}`);
+    app.state.volUnit = 'ml';
+
+    // Switch chart toggle to kcal mode: shaded AAP kcal goal band (also noting volume range)
+    app.state.intakeUnit = 'kcal';
+    app.renderDigestedChart(parsed.daily, app.getPalette());
+    ch = charts['chart-digested'];
+    const kcalBand = ch.options.plugins.targetRangeBand;
+    assert.equal(kcalBand.enabled, true);
+    assert.ok(kcalBand.min > 400 && kcalBand.max > kcalBand.min);
+    assert.ok(kcalBand.label.includes('kcal') && kcalBand.label.includes('mL'));
+
     // Tube-free days omit the Digested (Tubed) dataset cleanly
+    app.state.intakeUnit = 'vol';
     const tubeFreeOnly = parsed.daily.filter((d) => d.totalDigestedTubed === 0);
     app.renderDigestedChart(tubeFreeOnly, app.getPalette());
     ch = charts['chart-digested'];
@@ -1042,18 +1055,21 @@ describe('Charts, table & theme rendering invariants', () => {
     app.renderKPIs();
 
     assert.equal(getEl('kpi-cal-label').textContent, "Today's Intake (7 AM Cycle)");
-    assert.equal(getEl('kpi-cal-val-label').textContent, 'Taken In Today');
-    assert.ok(getEl('kpi-cal-val').textContent.endsWith('kcal'));
-    assert.equal(getEl('kpi-dig-val').textContent, '185 mL');
+    assert.equal(getEl('kpi-cal-val-label').textContent, 'Digested Today');
+    assert.equal(getEl('kpi-cal-val').textContent, '185 mL');
+    assert.ok(getEl('kpi-dig-val').textContent.endsWith('kcal'));
     assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-need');
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('Needed Before 7 AM Reset'));
-    assert.ok(getEl('kpi-hero-need').innerHTML.includes('kcal/hr'));
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('mL/hr'));
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('kcal)'));
     assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-legend'));
-    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('Taken in:'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('Digested:'));
     assert.ok(getEl('kpi-cal-bar').innerHTML.includes('24h goal:'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kcal)'));
     assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kpi-cal-window'));
     assert.ok(getEl('kpi-cal-bar').innerHTML.includes('class="kpi-cal-marker is-clock"'));
-    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('kcal/24h'));
+    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('mL/24h'));
+    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('kcal'));
 
     // Adjusting weight via up arrow (+10 g) live-updates KPI goal
     const beforeSub = getEl('kpi-cal-sub').innerHTML;
@@ -1061,7 +1077,7 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.equal(app.state.weightGrams, 4634);
     assert.notEqual(getEl('kpi-cal-sub').innerHTML, beforeSub);
 
-    // 5. Completed historical day hitting goal: shows Final Calories & green "Daily Min Reached"
+    // 5. Completed historical day hitting goal: shows Final Digested & green "Daily Min Reached"
     const completedRows = [
       ...rows,
       ['12/12/2026 20:15:00', 95, 0, '8:00 PM', '12/12/2026', 0, '', '', '', '', 'Discarded', 'None'],
@@ -1073,8 +1089,8 @@ describe('Charts, table & theme rendering invariants', () => {
     app.state.feeds = parsedFull.feeds;
     app.state.daily = parsedFull.daily;
     app.renderKPIs();
-    assert.equal(getEl('kpi-cal-val-label').textContent, 'Final Calories');
-    assert.equal(getEl('kpi-cal-status').textContent, '✓ In Caloric Range');
+    assert.equal(getEl('kpi-cal-val-label').textContent, 'Final Digested');
+    assert.equal(getEl('kpi-cal-status').textContent, '✓ Above Daily Goal');
     assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-met');
     assert.ok(getEl('kpi-hero-need').innerHTML.includes('Daily Min Reached'));
 
@@ -1083,7 +1099,8 @@ describe('Charts, table & theme rendering invariants', () => {
     app.state.daily = parsed.daily;
     app.renderKPIs();
     assert.equal(getEl('kpi-hero-need').className, 'kpi-hero-need is-short');
-    assert.ok(getEl('kpi-hero-need').innerHTML.includes('kcal short'));
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('mL short'));
+    assert.ok(getEl('kpi-hero-need').innerHTML.includes('kcal goal'));
   });
 
   it('tracks the 9 AM–Midnight 10 oz (300 mL) Dream Feed threshold across pre-window, pace, cleared, and after-midnight phases', () => {
@@ -1263,9 +1280,11 @@ describe('Charts, table & theme rendering invariants', () => {
     app.initControls();
     app.renderAll();
 
-    // 1. 3-Day Avg Intake KPI replaces Latest Day %PO
-    assert.ok(getEl('kpi-avg-val').textContent.endsWith('kcal/d'));
+    // 1. 3-Day Avg Intake KPI leads with volume (mL/d) and shows calories secondarily & in goal range
+    assert.ok(getEl('kpi-avg-val').textContent.endsWith('mL/d'));
+    assert.ok(getEl('kpi-avg-meta').innerHTML.includes('kcal/day'));
     assert.ok(getEl('kpi-avg-meta').innerHTML.includes('feeds/day'));
+    assert.ok(getEl('kpi-avg-rolling').innerHTML.includes('kcal)'));
 
     // 2. Hero Weight pill opens/closes inline #hero-weight-panel
     const weightBtn = getEl('hero-weight-btn');
@@ -1296,6 +1315,79 @@ describe('Charts, table & theme rendering invariants', () => {
     const { logApp } = createLogSandbox();
     const logRes = logApp.extractLatestDefaults(rows, new Date());
     assert.equal(logRes.defaults.nipple, '1');
+  });
+
+  it('switches the entire dashboard cleanly between mL and oz (at clinical 30 mL/oz) while keeping calories visible in ranges', () => {
+    const { app, charts, getEl } = createAppSandbox();
+    const liveCycle = app.getCurrentCycleWindow(new Date());
+    const dToday = liveCycle.cycleDateInfo;
+    const todayStr = `${dToday.month}/${dToday.day}/${dToday.year}`;
+    const prevDt = new Date(dToday.year, dToday.month - 1, dToday.day - 1);
+    const prevStr = `${prevDt.getMonth() + 1}/${prevDt.getDate()}/${prevDt.getFullYear()}`;
+
+    const csv = makeCSV([
+      // Completed prior day: 6 x 90 mL = 540 mL (18.0 oz), 15 mL (0.5 oz) emesis -> 525 mL (17.5 oz) digested
+      [`${prevStr} 8:15:00`, 90, 0, '8:00 AM', prevStr, 0, '', 'Narrow', 'T', '', 'Discarded', 'None'],
+      [`${prevStr} 11:15:00`, 90, 0, '11:00 AM', prevStr, 15, '', '', '', '', '', ''],
+      [`${prevStr} 14:15:00`, 90, 0, '2:00 PM', prevStr, 0, '', '', '', '', '', ''],
+      [`${prevStr} 17:15:00`, 90, 0, '5:00 PM', prevStr, 0, '', '', '', '', '', ''],
+      [`${prevStr} 20:15:00`, 90, 0, '8:00 PM', prevStr, 0, '', '', '', '', '', ''],
+      [`${prevStr} 23:15:00`, 90, 0, '11:00 PM', prevStr, 0, '', '', '', '', '', ''],
+      // Active today: 2 x 90 mL = 180 mL (6.0 oz) digested
+      [`${todayStr} 8:15:00`, 90, 0, '8:00 AM', todayStr, 0, '', '', '', '', 'Discarded', 'None'],
+      [`${todayStr} 11:15:00`, 90, 0, '11:00 AM', todayStr, 0, '', '', '', '', 'Discarded', 'None'],
+    ]);
+
+    const parsed = app.processCSV(csv);
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.regression = parsed.regression;
+    app.state.expandedDays.add(parsed.daily[0].dateKey);
+    const drawer = getEl('archive-drawer');
+    drawer.open = true;
+
+    // Switch globally to oz
+    app.state.volUnit = 'oz';
+    app.renderAll();
+
+    // 1. Hero card leads with oz (180 mL = 6.0 oz), keeps kcal secondary and inside goal bar + footer
+    assert.equal(getEl('kpi-cal-val').textContent, '6.0 oz');
+    assert.ok(getEl('kpi-dig-val').textContent.endsWith('kcal'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('oz'));
+    assert.ok(getEl('kpi-cal-bar').innerHTML.includes('kcal)'));
+    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('oz/24h'));
+    assert.ok(getEl('kpi-cal-sub').innerHTML.includes('kcal'));
+
+    // 2. 3-Day Avg Intake KPI & Held Down KPI switch to oz
+    assert.equal(getEl('kpi-avg-val').textContent, '17.5 oz/d');
+    assert.ok(getEl('kpi-avg-rolling').innerHTML.includes('oz'));
+    assert.ok(getEl('kpi-avg-rolling').innerHTML.includes('kcal)'));
+    assert.ok(getEl('kpi-held-meta').innerHTML.includes('0.0 oz emesis'));
+
+    // 3. Today's Feeds card shows 3.0 oz per feed and 6.0 oz total
+    assert.ok(getEl('today-feeds-sub').textContent.includes('6.0 oz digested'));
+    assert.ok(getEl('today-feeds-list').innerHTML.includes('3.0 oz'));
+
+    // 4. Daily Intake vs. Goal chart & Emesis chart use oz (17.5 oz & 6.0 oz; 0.5 oz emesis)
+    const intakeChart = charts['chart-digested'];
+    assert.equal(getEl('intake-vol-btn').textContent, 'oz');
+    assert.equal(intakeChart.data.datasets[0].data[0], 17.5);
+    assert.equal(intakeChart.data.datasets[0].data[1], 6);
+    assert.ok(intakeChart.options.plugins.targetRangeBand.label.includes('oz'));
+    assert.ok(intakeChart.options.plugins.targetRangeBand.label.includes('kcal'));
+
+    const emesisChart = charts['chart-emesis-held'];
+    assert.equal(emesisChart.data.datasets[1].label, 'Emesis (oz)');
+    assert.equal(emesisChart.data.datasets[1].data[0], 0.5);
+
+    // 5. Daily Summary Table + Expanded feeds + Archival tools all reflect oz
+    const tbodyHtml = getEl('summary-tbody').innerHTML;
+    assert.ok(tbodyHtml.includes('17.5 oz'));
+    assert.ok(tbodyHtml.includes('0.5 oz'));
+    assert.ok(tbodyHtml.includes('3.0/3.0 oz'));
+    assert.ok(getEl('trial-dials').innerHTML.includes('oz/d'));
+    assert.ok(getEl('breakdown-list').innerHTML.includes('oz PO'));
+    assert.equal(charts['chart-emesis-by-slot'].data.datasets[0].label, 'Total Emesis (oz)');
   });
 });
 
@@ -1711,12 +1803,10 @@ if (process.env.LIVE_SHEET === '1') {
       app.state.regression = parsed.regression;
       app.renderAll();
 
-      // Core charts rendered in kcal mode + switch to mL to verify exact digested + emesis totals
+      // Core charts rendered in default mL mode — verify exact digested + emesis totals
       assert.ok(charts['chart-digested']);
       assert.ok(charts['chart-emesis-held']);
       const visible = parsed.daily.slice(-7);
-      app.state.intakeUnit = 'ml';
-      app.renderDigestedChart(visible, app.getPalette());
       const ch = charts['chart-digested'];
       const barDatasets = ch.data.datasets.filter((d) => d.type === 'bar');
       visible.forEach((day, i) => {
@@ -1727,6 +1817,14 @@ if (process.env.LIVE_SHEET === '1') {
           `Live digested+emesis total mismatch on ${day.dateKey}: ${sum} vs ${expected}`
         );
       });
+
+      // Global oz mode renders cleanly against live data
+      app.state.volUnit = 'oz';
+      app.renderAll();
+      assert.equal(getEl('intake-vol-btn').textContent, 'oz');
+      assert.equal(charts['chart-emesis-held'].data.datasets[1].label, 'Emesis (oz)');
+      app.state.volUnit = 'ml';
+      app.renderAll();
 
       // Archival drawer opens and renders cleanly against live data
       const drawer = getEl('archive-drawer');

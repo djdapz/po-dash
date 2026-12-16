@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261215-1" />
+  <link rel="stylesheet" href="styles.css?v=20261215-2" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -42,6 +42,11 @@
           </svg>
           <span>Log Feed</span>
         </a>
+
+        <div class="segmented" role="group" aria-label="Volume display unit">
+          <button type="button" class="seg-btn active" data-vol-unit="ml" aria-pressed="true">mL</button>
+          <button type="button" class="seg-btn" data-vol-unit="oz" aria-pressed="false">oz</button>
+        </div>
 
         <div class="segmented" role="group" aria-label="Chart date range">
           <button type="button" class="seg-btn active" data-range="7" aria-pressed="true">7D</button>
@@ -89,7 +94,7 @@
                 id="hero-weight-btn"
                 aria-expanded="false"
                 aria-controls="hero-weight-panel"
-                title="Tap to update Siena's weight (updates daily calorie goal)"
+                title="Tap to update Siena's weight (updates daily intake goal)"
               >
                 <span id="hero-weight-label">4624 g</span>
                 <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -107,7 +112,7 @@
           <div class="hero-weight-panel hidden" id="hero-weight-panel" aria-label="Siena weight setting">
             <div class="hero-weight-info">
               <span class="hero-weight-title">Siena's Weight</span>
-              <span class="hero-weight-meta" id="hero-weight-meta">DOB 10/1/2026 • 4.62 kg • AAP 100–120 kcal/kg/d</span>
+              <span class="hero-weight-meta" id="hero-weight-meta">DOB 10/1/2026 • 4.62 kg • AAP 140–160 mL/kg/d (100–120 kcal/kg/d)</span>
             </div>
             <div class="weight-control" aria-label="Siena current weight">
               <div class="weight-input-stack">
@@ -138,12 +143,12 @@
             <div class="kpi-hero-main">
               <div class="kpi-hero-numbers">
                 <div class="kpi-hero-stat">
-                  <span class="kpi-hero-stat-label" id="kpi-cal-val-label">Taken In Today</span>
+                  <span class="kpi-hero-stat-label" id="kpi-cal-val-label">Digested Today</span>
                   <span class="kpi-value kpi-hero-value" id="kpi-cal-val">—</span>
                 </div>
                 <div class="kpi-hero-divider" aria-hidden="true"></div>
                 <div class="kpi-hero-stat">
-                  <span class="kpi-hero-stat-label">Digested So Far</span>
+                  <span class="kpi-hero-stat-label">Calories</span>
                   <span class="kpi-value kpi-hero-value-sec" id="kpi-dig-val">—</span>
                 </div>
               </div>
@@ -200,12 +205,12 @@
           <div class="card-header">
             <div>
               <h2>Daily Intake vs. Goal</h2>
-              <p class="card-sub" id="intake-sub">Daily digested intake vs. shaded pediatric goal range (with emesis lost)</p>
+              <p class="card-sub" id="intake-sub">Daily digested volume vs. shaded pediatric goal range (with emesis lost)</p>
             </div>
             <div class="chart-header-controls">
               <div class="mini-segmented" role="group" aria-label="Daily intake chart unit">
-                <button type="button" class="mini-seg-btn active" data-intake-unit="kcal" aria-pressed="true">kcal</button>
-                <button type="button" class="mini-seg-btn" data-intake-unit="ml" aria-pressed="false">mL</button>
+                <button type="button" class="mini-seg-btn active" id="intake-vol-btn" data-intake-unit="vol" aria-pressed="true">mL</button>
+                <button type="button" class="mini-seg-btn" data-intake-unit="kcal" aria-pressed="false">kcal</button>
               </div>
               <span class="range-tag" id="tag-digested">Last 7 days</span>
             </div>
@@ -251,9 +256,9 @@
                 <th class="sticky-col">Date</th>
                 <th class="num">Feeds</th>
                 <th class="num">Digested</th>
-                <th class="num">kcal</th>
                 <th class="num">9A–12A</th>
                 <th class="num">Emesis</th>
+                <th class="num">kcal</th>
               </tr>
             </thead>
             <tbody id="summary-tbody">
@@ -433,6 +438,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <script src="app.js?v=20261215-1"></script>
+  <script src="app.js?v=20261215-2"></script>
 </body>
 </html>
