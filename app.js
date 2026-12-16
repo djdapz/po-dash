@@ -987,11 +987,22 @@
         digestedKcal,
         note: f.note,
         editUrl: f.editUrl,
+        carriedInAmount: 0,
+        carriedInFromPriorDay: false,
       });
     }
 
     if (feeds.length === 0) {
       throw new Error('No valid feeding records found in the sheet.');
+    }
+
+    // Link consecutive feeds where milk was carried over from one feed into the next
+    for (let i = 1; i < feeds.length; i++) {
+      const prev = feeds[i - 1];
+      if (prev.amountCarriedOver > 0) {
+        feeds[i].carriedInAmount = prev.amountCarriedOver;
+        feeds[i].carriedInFromPriorDay = prev.dateKey !== feeds[i].dateKey;
+      }
     }
 
     // Group by feed date
@@ -2089,6 +2100,49 @@
     }
   }
 
+  function buildDayFeedChainMeta(sortedFeeds) {
+    let chainDigested = 0;
+    let chainCount = 0;
+    return sortedFeeds.map((f, idx) => {
+      const prev = idx > 0 ? sortedFeeds[idx - 1] : null;
+      const next = idx < sortedFeeds.length - 1 ? sortedFeeds[idx + 1] : null;
+      const isSameDayChild = Boolean(prev && prev.amountCarriedOver > 0);
+      const carriedInFromPriorDay =
+        !isSameDayChild && Boolean(f.carriedInFromPriorDay && f.carriedInAmount > 0);
+      const carriedInAmount = isSameDayChild
+        ? prev.amountCarriedOver
+        : carriedInFromPriorDay
+          ? f.carriedInAmount
+          : 0;
+      const isCarryParent = f.amountCarriedOver > 0;
+      const hasSameDayNext = Boolean(isCarryParent && next);
+
+      if (isSameDayChild) {
+        chainDigested += f.amountDigested;
+        chainCount += 1;
+      } else {
+        chainDigested = f.amountDigested;
+        chainCount = 1;
+      }
+
+      const isChainEnd = isSameDayChild && !hasSameDayNext && chainCount >= 2;
+      const isExactCarryover =
+        carriedInAmount > 0 && Math.abs(f.amountBottle - carriedInAmount) < 0.01;
+
+      return {
+        isSameDayChild,
+        carriedInFromPriorDay,
+        carriedInAmount,
+        isCarryParent,
+        hasSameDayNext,
+        chainDigested,
+        chainCount,
+        isChainEnd,
+        isExactCarryover,
+      };
+    });
+  }
+
   function renderTodayFeeds() {
     const card = document.getElementById('today-feeds-card');
     const titleEl = document.getElementById('today-feeds-title');
@@ -2135,8 +2189,11 @@
       return a.timestamp - b.timestamp;
     });
 
+    const chainMeta = buildDayFeedChainMeta(sorted);
+
     listEl.innerHTML = sorted
-      .map((f) => {
+      .map((f, idx) => {
+        const meta = chainMeta[idx];
         const { chips, notes } = parseAdditionsAndNote(f);
         let timeLabel = f.slot;
         if (f.timeSource === 'inferred' && f.hasStartTime && f.startTime) {
@@ -2154,8 +2211,11 @@
           : '';
         const carryHtml =
           f.amountCarriedOver > 0
-            ? `<span class="feed-carry-tag">${formatVol(f.amountCarriedOver)} carried over</span>`
+            ? `<span class="feed-carry-tag">${formatVol(f.amountCarriedOver)} carried over${meta.hasSameDayNext ? ' ↓' : ''}</span>`
             : '';
+        const chainTotalHtml = meta.isChainEnd
+          ? `<span class="feed-carry-total" title="Combined digested across linked feeds">${formatVol(meta.chainDigested)} combined</span>`
+          : '';
         const discHtml =
           f.amountDiscarded > 0
             ? `<span class="feed-disc-tag">${formatVol(f.amountDiscarded)} left</span>`
@@ -2180,15 +2240,35 @@
           ? notes.map((n) => `<p class="feed-note">${escapeHtml(n)}</p>`).join('')
           : '';
 
-        const bottleSub = f.amountCarriedOver > 0
+        const baseBottleText = f.amountCarriedOver > 0
           ? `${formatVol(f.amountPO)} taken of ${formatVol(f.amountBottle)}`
-          : `${formatVolNum(f.amountPO)}/${formatVol(f.amountBottle)} bottle`;
+          : `${formatVolNum(f.amountPO)}/${formatVol(f.amountBottle)}`;
+        let bottleSub = f.amountCarriedOver > 0 ? baseBottleText : `${baseBottleText} bottle`;
+        if (meta.isSameDayChild) {
+          bottleSub = meta.isExactCarryover
+            ? `Continued bottle · ${baseBottleText}`
+            : `Incl. ${formatVol(meta.carriedInAmount)} carryover · ${baseBottleText}`;
+        } else if (meta.carriedInFromPriorDay) {
+          bottleSub = `From prior day (${formatVol(meta.carriedInAmount)}) · ${baseBottleText}`;
+        }
+
+        const rowClasses = ['today-feed-row'];
+        if (meta.isCarryParent) rowClasses.push('is-carry-parent');
+        if (meta.hasSameDayNext) rowClasses.push('has-carry-next');
+        if (meta.isSameDayChild) rowClasses.push('is-carry-child');
+        if (meta.carriedInFromPriorDay) rowClasses.push('is-carry-prior');
+
+        const carryArrowHtml =
+          meta.isSameDayChild || meta.carriedInFromPriorDay
+            ? '<span class="feed-carry-arrow" aria-hidden="true">↳</span>'
+            : '';
 
         return `
-          <div class="today-feed-row">
+          <div class="${rowClasses.join(' ')}">
             <div class="today-feed-main">
               <div class="today-feed-left">
                 <div class="today-feed-time-row">
+                  ${carryArrowHtml}
                   <span class="today-feed-time">${escapeHtml(timeLabel)}</span>
                   ${dreamTag}
                 </div>
@@ -2200,7 +2280,7 @@
                   ${editHtml}
                 </div>
                 <div class="today-feed-tags">
-                  ${carryHtml}${discHtml}${tubedHtml}${emesisHtml}
+                  ${carryHtml}${chainTotalHtml}${discHtml}${tubedHtml}${emesisHtml}
                 </div>
               </div>
             </div>
@@ -3887,8 +3967,11 @@
       return a.timestamp - b.timestamp;
     });
 
+    const chainMeta = buildDayFeedChainMeta(sorted);
+
     const itemsHtml = sorted
-      .map((f) => {
+      .map((f, idx) => {
+        const meta = chainMeta[idx];
         const { chips, notes } = parseAdditionsAndNote(f);
         let slotLabel = f.slot;
         let timeStr = f.hasTimestampTime ? formatTime(f.timestamp) : '';
@@ -3901,7 +3984,15 @@
         }
         const carryHtml =
           f.amountCarriedOver > 0
-            ? `<span class="feed-carry-tag">${formatVol(f.amountCarriedOver)} carried over</span>`
+            ? `<span class="feed-carry-tag">${formatVol(f.amountCarriedOver)} carried over${meta.hasSameDayNext ? ' ↓' : ''}</span>`
+            : '';
+        const chainTotalHtml = meta.isChainEnd
+          ? `<span class="feed-carry-total" title="Combined digested across linked feeds">${formatVol(meta.chainDigested)} combined</span>`
+          : '';
+        const carriedInBadgeHtml = meta.isSameDayChild
+          ? `<span class="feed-carry-in-tag">${meta.isExactCarryover ? 'Continued bottle' : `Incl. ${formatVol(meta.carriedInAmount)} carryover`}</span>`
+          : meta.carriedInFromPriorDay
+            ? `<span class="feed-carry-in-tag">From prior day (${formatVol(meta.carriedInAmount)})</span>`
             : '';
         const discHtml =
           f.amountDiscarded > 0
@@ -3928,17 +4019,31 @@
           ? `<a class="feed-edit-link" href="${escapeHtml(f.editUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" title="Edit this submission in Google Forms">Edit ↗</a>`
           : '';
 
+        const itemClasses = ['feed-item'];
+        if (meta.isCarryParent) itemClasses.push('is-carry-parent');
+        if (meta.hasSameDayNext) itemClasses.push('has-carry-next');
+        if (meta.isSameDayChild) itemClasses.push('is-carry-child');
+        if (meta.carriedInFromPriorDay) itemClasses.push('is-carry-prior');
+
+        const carryArrowHtml =
+          meta.isSameDayChild || meta.carriedInFromPriorDay
+            ? '<span class="feed-carry-arrow" aria-hidden="true">↳</span>'
+            : '';
+
         return `
-          <div class="feed-item">
+          <div class="${itemClasses.join(' ')}">
             <div class="feed-top">
               <div class="feed-slot-group">
+                ${carryArrowHtml}
                 <span class="feed-slot">${escapeHtml(slotLabel)}</span>
                 ${timeStr ? `<span class="feed-time">${escapeHtml(timeStr)}</span>` : ''}
+                ${carriedInBadgeHtml}
               </div>
               <div class="feed-stats">
                 <span class="po-pill">${formatPct(f.pctPO)}</span>
                 <span class="feed-po-vol">${poVolText}</span>
                 ${carryHtml}
+                ${chainTotalHtml}
                 ${discHtml}
                 ${emesisHtml}
                 ${editHtml}

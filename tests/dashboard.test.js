@@ -1389,6 +1389,78 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(getEl('breakdown-list').innerHTML.includes('oz PO'));
     assert.equal(charts['chart-emesis-by-slot'].data.datasets[0].label, 'Total Emesis (oz)');
   });
+
+  it('visually links and indents carried-over continuation feeds across Today\'s Feeds and expanded daily rows', () => {
+    const { app, getEl } = createAppSandbox();
+    const now = new Date();
+    const todayD = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (now.getHours() < 7) todayD.setDate(todayD.getDate() - 1);
+    const prevD = new Date(todayD);
+    prevD.setDate(prevD.getDate() - 1);
+    const fmtDate = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
+    const prevStr = fmtDate(prevD);
+    const todayStr = fmtDate(todayD);
+
+    const csv = makeCSV([
+      // Prior day ends with 30 mL Carry Over -> feeds into today's first feed (cross-day carry-over)
+      [`${prevStr} 22:00:00`, 90, 30, '9:30 PM', prevStr, 0, '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      // Today Feed 1 (7:30 AM): finishes prior day's 30 mL (cross-day -> is-carry-prior, NOT indented child)
+      [`${todayStr} 7:45:00`, 30, 0, '7:30 AM', todayStr, 0, '', '', '', '', 'Discarded', 'None'],
+      // Today Feed 2 (10:00 AM): 100 mL bottle, 50 mL Carry Over -> starts 3-step chain
+      [`${todayStr} 10:30:00`, 100, 50, '10:00 AM', todayStr, 0, '', '', '', '', 'Carry Over', ''],
+      // Today Feed 3 (11:00 AM): 50 mL carried over, 20 mL Carry Over -> middle of 3-step chain (both child & parent)
+      [`${todayStr} 11:20:00`, 50, 20, '11:00 AM', todayStr, 0, '', '', '', '', 'Carry Over', ''],
+      // Today Feed 4 (11:45 AM): 20 mL finished -> ends 3-step chain (50 + 30 + 20 = 100 mL combined)
+      [`${todayStr} 12:00:00`, 20, 0, '11:45 AM', todayStr, 0, '', '', '', '', '', ''],
+      // Today Feed 5 (2:00 PM): 90 mL bottle, 30 mL Carry Over -> starts 2-step topped-up chain
+      [`${todayStr} 14:30:00`, 90, 30, '2:00 PM', todayStr, 0, '', '', '', '', 'Carry Over', ''],
+      // Today Feed 6 (3:00 PM): topped up to 60 mL (30 carryover + 30 fresh), finished -> 60 + 60 = 120 mL combined
+      [`${todayStr} 15:20:00`, 60, 0, '3:00 PM', todayStr, 0, '', '', '', '', '', ''],
+      // Today Feed 7 (5:00 PM): 90 mL bottle, 25 mL Carry Over (pending — latest feed, no child yet)
+      [`${todayStr} 17:30:00`, 90, 25, '5:00 PM', todayStr, 0, '', '', '', '', 'Carry Over', ''],
+    ]);
+
+    const parsed = app.processCSV(csv);
+    app.state.feeds = parsed.feeds;
+    app.state.daily = parsed.daily;
+    app.state.regression = parsed.regression;
+    const todayKey = parsed.daily[parsed.daily.length - 1].dateKey;
+    app.state.expandedDays.add(todayKey);
+    app.renderAll();
+
+    const todayHtml = getEl('today-feeds-list').innerHTML;
+    // Cross-day continuation is flagged is-carry-prior (not indented child) with prior-day context
+    assert.ok(todayHtml.includes('today-feed-row is-carry-prior'));
+    assert.ok(todayHtml.includes('From prior day (30 mL)'));
+    // 3-step chain: parent -> middle (child + parent + has-carry-next) -> end child with 100 mL combined
+    assert.ok(todayHtml.includes('today-feed-row is-carry-parent has-carry-next'));
+    assert.ok(todayHtml.includes('today-feed-row is-carry-parent has-carry-next is-carry-child'));
+    assert.ok(todayHtml.includes('50 mL carried over ↓'));
+    assert.ok(todayHtml.includes('20 mL carried over ↓'));
+    assert.ok(todayHtml.includes('Continued bottle · 20/20 mL'));
+    assert.ok(todayHtml.includes('100 mL combined'));
+    // Topped-up continuation notes carryover portion & sums combined volume (60 + 60 = 120 mL)
+    assert.ok(todayHtml.includes('Incl. 30 mL carryover · 60/60 mL'));
+    assert.ok(todayHtml.includes('120 mL combined'));
+    // Pending carry-over at end of day has NO downward arrow
+    assert.ok(todayHtml.includes('25 mL carried over</span>'));
+    assert.ok(!todayHtml.includes('25 mL carried over ↓'));
+
+    // Expanded Daily Summary row mirrors the same linked classes and combined totals
+    const tbodyHtml = getEl('summary-tbody').innerHTML;
+    assert.ok(tbodyHtml.includes('feed-item is-carry-parent has-carry-next is-carry-child'));
+    assert.ok(tbodyHtml.includes('Continued bottle'));
+    assert.ok(tbodyHtml.includes('100 mL combined'));
+    assert.ok(tbodyHtml.includes('120 mL combined'));
+
+    // Switching to global oz mode converts carried-over, carryover-in, and combined totals cleanly
+    app.state.volUnit = 'oz';
+    app.renderAll();
+    const ozTodayHtml = getEl('today-feeds-list').innerHTML;
+    assert.ok(ozTodayHtml.includes('3.3 oz combined')); // 100 mL / 30 = 3.33 -> 3.3 oz
+    assert.ok(ozTodayHtml.includes('4.0 oz combined')); // 120 mL / 30 = 4.0 oz
+    assert.ok(ozTodayHtml.includes('Incl. 1.0 oz carryover'));
+  });
 });
 
 function createLogSandbox() {
