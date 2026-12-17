@@ -1564,37 +1564,57 @@ function createLogSandbox() {
   const elements = new Map();
   const storage = new Map();
 
+  function createMockNode(id, initialDataset = {}) {
+    const classes = new Set();
+    const listeners = new Map();
+    return {
+      id,
+      textContent: '',
+      innerHTML: '',
+      className: '',
+      value: '',
+      min: '',
+      placeholder: '',
+      disabled: false,
+      dataset: { ...initialDataset },
+      classList: {
+        add: (...cls) => cls.forEach((c) => classes.add(c)),
+        remove: (...cls) => cls.forEach((c) => classes.delete(c)),
+        toggle: (c, force) => {
+          if (force === undefined) {
+            if (classes.has(c)) classes.delete(c);
+            else classes.add(c);
+          } else if (force) classes.add(c);
+          else classes.delete(c);
+        },
+        contains: (c) => classes.has(c),
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, evt = {}) {
+        (listeners.get(type) || []).forEach((fn) => fn(evt));
+      },
+      setAttribute() {},
+      focus() {},
+    };
+  }
+
   function makeEl(id) {
     if (!LOG_HTML_IDS.has(id)) return null;
     if (!elements.has(id)) {
-      const classes = new Set();
-      elements.set(id, {
-        id,
-        textContent: '',
-        innerHTML: '',
-        className: '',
-        value: '',
-        disabled: false,
-        dataset: {},
-        classList: {
-          add: (...cls) => cls.forEach((c) => classes.add(c)),
-          remove: (...cls) => cls.forEach((c) => classes.delete(c)),
-          toggle: (c, force) => {
-            if (force === undefined) {
-              if (classes.has(c)) classes.delete(c);
-              else classes.add(c);
-            } else if (force) classes.add(c);
-            else classes.delete(c);
-          },
-          contains: (c) => classes.has(c),
-        },
-        addEventListener() {},
-        setAttribute() {},
-        focus() {},
-      });
+      elements.set(id, createMockNode(id));
     }
     return elements.get(id);
   }
+
+  const topupPresetChips = ['0', '20', '30', '40', '50', '60'].map((v) =>
+    createMockNode('', { topupMl: v })
+  );
+  const bottlePresetChips = ['85', '90', '95', '100', '105', '110'].map((v) =>
+    createMockNode('', { bottleMl: v })
+  );
 
   const sandbox = {
     console,
@@ -1634,7 +1654,15 @@ function createLogSandbox() {
       head: { appendChild() {} },
       createElement: () => ({}),
       getElementById: (id) => makeEl(id),
-      querySelectorAll: () => [],
+      querySelectorAll: (sel) => {
+        if (sel === '#topup-ml-chips .log-chip') {
+          return [...topupPresetChips, makeEl('topup-to-normal-btn')];
+        }
+        if (sel === '#bottle-ml-chips .log-chip') {
+          return bottlePresetChips;
+        }
+        return [];
+      },
       addEventListener() {},
     },
     __exports: null,
@@ -1651,13 +1679,25 @@ function createLogSandbox() {
       buildFormPayload,
       mapFortificationToFormOption,
       mapLeftoverToFormOption,
+      applySheetResult,
+      renderSettingsUI,
+      isCarryOverActive,
+      getEffectiveBottleAmount,
       initControls,
       state,
     };`
   );
 
   vm.runInNewContext(instrumented, sandbox, { filename: 'log.js' });
-  return { logApp: sandbox.__exports, LOG_HTML, LOG_JS, LOG_HTML_IDS };
+  return {
+    logApp: sandbox.__exports,
+    getEl: makeEl,
+    topupPresetChips,
+    bottlePresetChips,
+    LOG_HTML,
+    LOG_JS,
+    LOG_HTML_IDS,
+  };
 }
 
 describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
@@ -1947,6 +1987,193 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
         LOG_HTML.indexOf('id="input-bottle-ml"') < LOG_HTML.indexOf('id="input-not-finished"'),
       'Expected Amount in Bottle to appear above Amount Not Finished'
     );
+  });
+
+  it('supports dismissible carry-over chip with additive fresh milk top-ups while preserving normal sticky bottle size', () => {
+    const { logApp, getEl, topupPresetChips } = createLogSandbox();
+    logApp.initControls();
+
+    const header = [
+      'Timestamp',
+      'Amount in Bottle ',
+      'Amount Not Finished',
+      'Time Started',
+      'Date to count feed for',
+      'Emesis (mL)',
+      'Additions',
+      'Bottle',
+      'Nipple',
+      'Note',
+      'What was done with the leftovers?',
+      'Milk Fortification',
+    ];
+
+    // Feed 1: 100 mL normal bottle, 27 mL left -> Carry Over
+    const rowsAfterFeed1 = [
+      header,
+      ['12/13/2026 8:45:00', '100', '27', '', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+    ];
+    const res1 = logApp.extractLatestDefaults(rowsAfterFeed1, new Date(2026, 11, 13, 10, 0, 0));
+    logApp.applySheetResult(res1);
+
+    // Carry-over chip is active, input starts empty (0 fresh), total is 27 mL, Top to 100 (+73) is shown
+    assert.equal(logApp.isCarryOverActive(), true);
+    assert.equal(logApp.getEffectiveBottleAmount(), 27);
+    assert.equal(getEl('carryover-chip-row').classList.contains('hidden'), false);
+    assert.equal(getEl('carryover-chip-text').textContent, '↳ 27 mL carried over');
+    assert.equal(getEl('carryover-total-pill').textContent, 'Total: 27 mL');
+    assert.equal(getEl('input-bottle-ml').value, '');
+    assert.equal(getEl('bottle-ml-chips').classList.contains('hidden'), true);
+    assert.equal(getEl('topup-ml-chips').classList.contains('hidden'), false);
+    assert.equal(getEl('topup-to-normal-btn').classList.contains('hidden'), false);
+    assert.equal(getEl('topup-to-normal-btn').textContent, 'Top to 100 (+73)');
+    assert.equal(getEl('topup-to-normal-btn').dataset.topupMl, '73');
+    assert.equal(getEl('tag-bottle-ml').textContent, 'Carry over');
+    assert.equal(getEl('bottle-size-pill').textContent, 'of 27 mL bottle');
+
+    // Leftover-only submission (0 added fresh) submits 27 mL
+    const leftoverOnly = logApp.buildFormPayload(
+      {
+        notFinished: '0',
+        emesis: '',
+        note: '',
+        additions: [],
+        timeMode: 'auto45',
+        carryOverBaseMl: logApp.state.sheetDefaults.pendingCarryOverMl,
+        addedBottleMl: logApp.state.addedBottleMl,
+        sheetDefaults: logApp.state.sheetDefaults,
+        settings: logApp.state.settings,
+      },
+      new Date(2026, 11, 13, 10, 15, 0)
+    );
+    assert.equal(leftoverOnly.error, null);
+    assert.equal(leftoverOnly.params.get(logApp.ENTRIES.bottleAmount), '27');
+    assert.equal(leftoverOnly.meta.bottleAmount, 27);
+    assert.equal(leftoverOnly.meta.usedCarryOver, true);
+    assert.equal(leftoverOnly.meta.addedFreshMl, 0);
+
+    // Parent adds 60 mL fresh on top in main box -> live equation 27 + 60 = 87 mL
+    const bottleInput = getEl('input-bottle-ml');
+    bottleInput.value = '60';
+    bottleInput.dispatch('input');
+    assert.equal(logApp.state.addedBottleMl, 60);
+    assert.equal(logApp.getEffectiveBottleAmount(), 87);
+    assert.equal(getEl('carryover-total-pill').textContent, '27 + 60 = 87 mL');
+    assert.equal(getEl('tag-bottle-ml').textContent, 'Carry over +60');
+    assert.equal(getEl('bottle-size-pill').textContent, 'of 87 mL total');
+
+    const toppedUp = logApp.buildFormPayload(
+      {
+        notFinished: '0',
+        emesis: '',
+        note: '',
+        additions: [],
+        timeMode: 'auto45',
+        carryOverBaseMl: logApp.state.sheetDefaults.pendingCarryOverMl,
+        addedBottleMl: logApp.state.addedBottleMl,
+        sheetDefaults: logApp.state.sheetDefaults,
+        settings: logApp.state.settings,
+      },
+      new Date(2026, 11, 13, 10, 15, 0)
+    );
+    assert.equal(toppedUp.error, null);
+    assert.equal(toppedUp.params.get(logApp.ENTRIES.bottleAmount), '87');
+    assert.equal(toppedUp.meta.bottleAmount, 87);
+    assert.equal(toppedUp.meta.carryOverBaseMl, 27);
+    assert.equal(toppedUp.meta.addedFreshMl, 60);
+    assert.equal(toppedUp.meta.sentSettings.includes('87 mL bottle'), false);
+
+    // Tapping "Top to 100 (+73)" sets +73 mL -> total 100 mL (matches sheetLastBottleAmount=100 so bottle param omitted)
+    getEl('topup-to-normal-btn').dispatch('click');
+    assert.equal(logApp.state.addedBottleMl, 73);
+    assert.equal(logApp.getEffectiveBottleAmount(), 100);
+    assert.equal(getEl('carryover-total-pill').textContent, '27 + 73 = 100 mL');
+    const toppedToNormal = logApp.buildFormPayload(
+      {
+        notFinished: '0',
+        emesis: '',
+        note: '',
+        additions: [],
+        timeMode: 'auto45',
+        carryOverBaseMl: logApp.state.sheetDefaults.pendingCarryOverMl,
+        addedBottleMl: logApp.state.addedBottleMl,
+        sheetDefaults: logApp.state.sheetDefaults,
+        settings: logApp.state.settings,
+      },
+      new Date(2026, 11, 13, 10, 15, 0)
+    );
+    assert.equal(toppedToNormal.error, null);
+    assert.equal(toppedToNormal.meta.bottleAmount, 100);
+    assert.equal(toppedToNormal.params.get(logApp.ENTRIES.bottleAmount), null);
+
+    // Dismissing carry-over chip (×) snaps back to normal 100 mL bottle and shows restore bar
+    getEl('dismiss-carryover-btn').dispatch('click');
+    assert.equal(logApp.isCarryOverActive(), false);
+    assert.equal(logApp.getEffectiveBottleAmount(), 100);
+    assert.equal(getEl('carryover-chip-row').classList.contains('hidden'), true);
+    assert.equal(getEl('bottle-ml-chips').classList.contains('hidden'), false);
+    assert.equal(getEl('topup-ml-chips').classList.contains('hidden'), true);
+    assert.equal(getEl('carryover-restore-bar').classList.contains('hidden'), false);
+    assert.equal(getEl('input-bottle-ml').value, '100');
+    assert.equal(getEl('tag-bottle-ml').textContent, 'Sticky');
+
+    // Re-attaching carry-over restores chip mode cleanly
+    getEl('restore-carryover-btn').dispatch('click');
+    assert.equal(logApp.isCarryOverActive(), true);
+    assert.equal(logApp.getEffectiveBottleAmount(), 27);
+    assert.equal(getEl('carryover-chip-row').classList.contains('hidden'), false);
+    assert.equal(getEl('carryover-restore-bar').classList.contains('hidden'), true);
+    assert.equal(getEl('input-bottle-ml').value, '');
+
+    // When diff-to-normal equals a preset chip (40 carryover -> diff 60 to 100), duplicate plain +60 chip hides
+    const rowsDiff60 = [
+      header,
+      ['12/13/2026 8:45:00', '100', '40', '', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+    ];
+    logApp.applySheetResult(logApp.extractLatestDefaults(rowsDiff60, new Date(2026, 11, 13, 10, 0, 0)));
+    assert.equal(getEl('topup-to-normal-btn').textContent, 'Top to 100 (+60)');
+    const plain60Chip = topupPresetChips.find((c) => c.dataset.topupMl === '60');
+    assert.equal(plain60Chip.classList.contains('hidden'), true);
+
+    // Sheet extraction after topped-up carry-over (27 + 60 = 87 mL) preserves normal 100 mL sticky bottle
+    const rowsAfterTopUp = [
+      ...rowsAfterFeed1,
+      ['12/13/2026 10:15:00', '87', '0', '', '', '0', '', '', '', '', '', ''],
+    ];
+    const afterTopUp = logApp.extractLatestDefaults(rowsAfterTopUp, new Date(2026, 11, 13, 12, 0, 0));
+    assert.equal(afterTopUp.defaults.bottleAmount, 100);
+    assert.equal(afterTopUp.defaults.sheetLastBottleAmount, 87);
+    assert.equal(afterTopUp.defaults.pendingCarryOverMl, null);
+    assert.equal(afterTopUp.today.totalFedMl, 160); // 73 + 87 = 160 (original 100 + fresh 60, zero double-counting)
+    assert.equal(afterTopUp.today.digestedMl, 160);
+
+    // Chained carry-over after top-up (87 mL with 20 mL Carry Over) keeps normal 100 mL and sets pending 20 mL
+    const rowsAfterChainedTopUp = [
+      ...rowsAfterFeed1,
+      ['12/13/2026 10:15:00', '87', '20', '', '', '0', '', '', '', '', 'Carry Over', ''],
+    ];
+    const afterChainedTopUp = logApp.extractLatestDefaults(rowsAfterChainedTopUp, new Date(2026, 11, 13, 12, 0, 0));
+    assert.equal(afterChainedTopUp.defaults.bottleAmount, 100);
+    assert.equal(afterChainedTopUp.defaults.pendingCarryOverMl, 20);
+    assert.equal(afterChainedTopUp.today.totalFedMl, 140); // 73 + (87 - 20) = 140
+
+    // Validation rejects negative added fresh milk or leftover > (carryover + added)
+    const negAdded = logApp.buildFormPayload({
+      notFinished: '0',
+      carryOverBaseMl: 27,
+      addedBottleMl: '-5',
+      sheetDefaults: res1.defaults,
+      settings: res1.defaults,
+    });
+    assert.ok(negAdded.error);
+    const overTotal = logApp.buildFormPayload({
+      notFinished: '90',
+      carryOverBaseMl: 27,
+      addedBottleMl: '60',
+      sheetDefaults: res1.defaults,
+      settings: res1.defaults,
+    });
+    assert.ok(overTotal.error);
   });
 });
 

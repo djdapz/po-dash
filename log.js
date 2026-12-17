@@ -112,6 +112,9 @@
     },
     // Per-feed leftover disposition override ('Discarded' | 'Carry Over' | 'Tubed' | null)
     feedLeftoverAction: null,
+    // Carry-over chip state (active automatically when sheetDefaults.pendingCarryOverMl > 0)
+    carryOverDismissed: false,
+    addedBottleMl: 0,
     dirtySettings: new Set(),
     sheetRowCount: 0,
     recentFeeds: [],
@@ -627,8 +630,8 @@
     for (const rf of rawFeeds) {
       if (rf.rawBottleAmount !== null && rf.rawBottleAmount > 0) {
         sheetLastBottleAmount = rf.rawBottleAmount;
-        // Preserve normal sticky bottle size when this feed is consuming a prior carried-over remainder
-        if (!(prevCarryOverMl > 0 && rf.rawBottleAmount <= prevCarryOverMl)) {
+        // Preserve normal sticky bottle size across carry-over continuations (leftover-only or topped-up)
+        if (!(prevCarryOverMl > 0 && normalBottleAmount !== null)) {
           normalBottleAmount = rf.rawBottleAmount;
         }
       }
@@ -855,7 +858,23 @@
       return { error: 'Enter how many mL were not finished (tap "0 · All Finished" if she finished the bottle).' };
     }
 
-    const activeBottle = parseNum(input.settings && input.settings.bottleAmount);
+    const carryBase = parseNum(input.carryOverBaseMl);
+    const hasCarryOverAdd = carryBase !== null && carryBase > 0;
+    let addedFresh = 0;
+    if (hasCarryOverAdd) {
+      const rawAdded = input.addedBottleMl;
+      if (rawAdded !== '' && rawAdded !== null && rawAdded !== undefined) {
+        const parsedAdded = parseNum(rawAdded);
+        if (parsedAdded === null || parsedAdded < 0) {
+          return { error: 'Fresh milk added on top must be 0 or greater.' };
+        }
+        addedFresh = parsedAdded;
+      }
+    }
+
+    const activeBottle = hasCarryOverAdd
+      ? Math.round((carryBase + addedFresh) * 100) / 100
+      : parseNum(input.settings && input.settings.bottleAmount);
     if (activeBottle === null || activeBottle <= 0) {
       return { error: 'Enter the Amount in Bottle (mL) before logging.' };
     }
@@ -917,7 +936,9 @@
       : base.bottleAmount;
     if (activeBottle !== null && activeBottle > 0 && activeBottle !== sheetBottleRef) {
       params.append(ENTRIES.bottleAmount, formatNumberCompact(activeBottle));
-      sentSettings.push(`${formatNumberCompact(activeBottle)} mL bottle`);
+      if (!hasCarryOverAdd) {
+        sentSettings.push(`${formatNumberCompact(activeBottle)} mL bottle`);
+      }
     }
 
     const rawFeedLeftover = nf > 0 && input.feedLeftoverAction ? input.feedLeftoverAction : '';
@@ -957,6 +978,9 @@
         notFinished: nf,
         emesis: emesis || 0,
         bottleAmount: activeBottle,
+        usedCarryOver: hasCarryOverAdd,
+        carryOverBaseMl: hasCarryOverAdd ? carryBase : 0,
+        addedFreshMl: addedFresh,
         isCarryOver,
         carriedOverMl,
         effectiveLeftoverAction: effectiveLeftover,
@@ -1211,41 +1235,132 @@
     return state.settings[key] !== state.sheetDefaults[key] && state.settings[key] !== '' && state.settings[key] !== null;
   }
 
-  function isUsingCarryOverBottle() {
+  function hasPendingCarryOver() {
     const pending = state.sheetDefaults.pendingCarryOverMl;
-    return Number.isFinite(pending) && pending > 0 && state.settings.bottleAmount === pending;
+    return Number.isFinite(pending) && pending > 0;
+  }
+
+  function isCarryOverActive() {
+    return hasPendingCarryOver() && !state.carryOverDismissed;
+  }
+
+  function getEffectiveBottleAmount() {
+    if (isCarryOverActive()) {
+      const base = state.sheetDefaults.pendingCarryOverMl;
+      const added = Math.max(0, state.addedBottleMl || 0);
+      return Math.round((base + added) * 100) / 100;
+    }
+    return state.settings.bottleAmount;
   }
 
   function renderSettingsUI() {
     const s = state.settings;
+    const hasPending = hasPendingCarryOver();
+    const carryActive = isCarryOverActive();
+    const carryMl = hasPending ? state.sheetDefaults.pendingCarryOverMl : 0;
+    const addedMl = carryActive ? Math.max(0, state.addedBottleMl || 0) : 0;
+    const totalBottle = getEffectiveBottleAmount();
+    if (carryActive) {
+      s.bottleAmount = totalBottle;
+    }
+    const normalBottle = state.sheetDefaults.bottleAmount;
+
+    const bottleUnitEl = document.getElementById('bottle-field-unit');
+    if (bottleUnitEl) {
+      bottleUnitEl.textContent = carryActive ? '(carryover + fresh mL)' : '(mL, excl. primer)';
+    }
+
+    const chipRow = document.getElementById('carryover-chip-row');
+    const chipText = document.getElementById('carryover-chip-text');
+    const totalPill = document.getElementById('carryover-total-pill');
+    const inputHint = document.getElementById('carryover-input-hint');
+    const inputPrefix = document.getElementById('bottle-input-prefix');
+    if (chipRow) chipRow.classList.toggle('hidden', !carryActive);
+    if (inputHint) inputHint.classList.toggle('hidden', !carryActive);
+    if (inputPrefix) inputPrefix.classList.toggle('hidden', !carryActive);
+    if (carryActive) {
+      if (chipText) {
+        chipText.textContent = `↳ ${formatNumberCompact(carryMl)} mL carried over`;
+      }
+      if (totalPill) {
+        totalPill.textContent = addedMl > 0
+          ? `${formatNumberCompact(carryMl)} + ${formatNumberCompact(addedMl)} = ${formatNumberCompact(totalBottle)} mL`
+          : `Total: ${formatNumberCompact(totalBottle)} mL`;
+        totalPill.classList.toggle('has-topup', addedMl > 0);
+      }
+    }
 
     const bottleInput = document.getElementById('input-bottle-ml');
-    if (bottleInput && document.activeElement !== bottleInput) {
-      bottleInput.value = s.bottleAmount !== null && s.bottleAmount !== undefined ? formatNumberCompact(s.bottleAmount) : '';
+    if (bottleInput) {
+      bottleInput.min = carryActive ? '0' : '1';
+      bottleInput.placeholder = carryActive
+        ? '0'
+        : normalBottle
+          ? formatNumberCompact(normalBottle)
+          : '95';
+      bottleInput.classList.toggle('has-prefix', carryActive);
+      if (document.activeElement !== bottleInput) {
+        if (carryActive) {
+          bottleInput.value = addedMl > 0 ? formatNumberCompact(addedMl) : '';
+        } else {
+          bottleInput.value = s.bottleAmount !== null && s.bottleAmount !== undefined ? formatNumberCompact(s.bottleAmount) : '';
+        }
+      }
     }
 
     const bottlePill = document.getElementById('bottle-size-pill');
     if (bottlePill) {
-      bottlePill.textContent = s.bottleAmount ? `of ${formatNumberCompact(s.bottleAmount)} mL bottle` : 'bottle size —';
+      if (carryActive && addedMl > 0) {
+        bottlePill.textContent = `of ${formatNumberCompact(totalBottle)} mL total`;
+      } else if (totalBottle) {
+        bottlePill.textContent = `of ${formatNumberCompact(totalBottle)} mL bottle`;
+      } else {
+        bottlePill.textContent = 'bottle size —';
+      }
     }
 
-    document.querySelectorAll('#bottle-ml-chips .log-chip').forEach((btn) => {
-      const val = Number(btn.dataset.bottleMl);
-      btn.classList.toggle('active', s.bottleAmount === val);
-    });
+    const normalChipsEl = document.getElementById('bottle-ml-chips');
+    const topupChipsEl = document.getElementById('topup-ml-chips');
+    if (normalChipsEl) normalChipsEl.classList.toggle('hidden', carryActive);
+    if (topupChipsEl) topupChipsEl.classList.toggle('hidden', !carryActive);
 
-    const usingCarryOver = isUsingCarryOverBottle();
-    const normalBottle = state.sheetDefaults.bottleAmount;
-    const carryBanner = document.getElementById('carryover-banner');
-    const carryText = document.getElementById('carryover-banner-text');
-    const useNormalBtn = document.getElementById('use-normal-bottle-btn');
-    if (carryBanner && carryText && useNormalBtn) {
-      carryBanner.classList.toggle('hidden', !usingCarryOver);
-      if (usingCarryOver) {
-        carryText.textContent = `Prefilled with ${formatNumberCompact(state.sheetDefaults.pendingCarryOverMl)} mL carried over from last feed`;
-        useNormalBtn.textContent = normalBottle ? `Use ${formatNumberCompact(normalBottle)} mL` : 'Use normal';
-        useNormalBtn.classList.toggle('hidden', !normalBottle || normalBottle === state.sheetDefaults.pendingCarryOverMl);
+    if (!carryActive) {
+      document.querySelectorAll('#bottle-ml-chips .log-chip').forEach((btn) => {
+        const val = Number(btn.dataset.bottleMl);
+        btn.classList.toggle('active', s.bottleAmount === val);
+      });
+    } else {
+      const diffToNormal =
+        normalBottle && normalBottle > carryMl
+          ? Math.round((normalBottle - carryMl) * 10) / 10
+          : 0;
+      const topToNormalBtn = document.getElementById('topup-to-normal-btn');
+      if (topToNormalBtn) {
+        const showTopNormal = diffToNormal > 0;
+        topToNormalBtn.classList.toggle('hidden', !showTopNormal);
+        if (showTopNormal) {
+          topToNormalBtn.dataset.topupMl = formatNumberCompact(diffToNormal);
+          topToNormalBtn.textContent = `Top to ${formatNumberCompact(normalBottle)} (+${formatNumberCompact(diffToNormal)})`;
+          topToNormalBtn.classList.toggle('active', addedMl === diffToNormal);
+        } else {
+          topToNormalBtn.classList.remove('active');
+        }
       }
+      document.querySelectorAll('#topup-ml-chips .log-chip').forEach((btn) => {
+        if (btn.id === 'topup-to-normal-btn') return;
+        const val = Number(btn.dataset.topupMl);
+        const dupOfNormal = val > 0 && diffToNormal > 0 && val === diffToNormal;
+        btn.classList.toggle('hidden', dupOfNormal);
+        btn.classList.toggle('active', !dupOfNormal && addedMl === val);
+      });
+    }
+
+    const restoreBar = document.getElementById('carryover-restore-bar');
+    const restoreText = document.getElementById('carryover-restore-text');
+    const showRestore = hasPending && state.carryOverDismissed;
+    if (restoreBar) restoreBar.classList.toggle('hidden', !showRestore);
+    if (showRestore && restoreText) {
+      restoreText.textContent = `${formatNumberCompact(carryMl)} mL carryover available from last feed`;
     }
 
     document.querySelectorAll('.log-seg-btn[data-setting]').forEach((btn) => {
@@ -1256,11 +1371,13 @@
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
 
-    const bottleChanged = !usingCarryOver && isSettingChanged('bottleAmount');
+    const bottleChanged = !carryActive && isSettingChanged('bottleAmount');
     const bottleTagEl = document.getElementById('tag-bottle-ml');
     if (bottleTagEl) {
-      if (usingCarryOver) {
-        bottleTagEl.textContent = 'Carry over';
+      if (carryActive) {
+        bottleTagEl.textContent = addedMl > 0
+          ? `Carry over +${formatNumberCompact(addedMl)}`
+          : 'Carry over';
         bottleTagEl.classList.add('is-changed');
       } else {
         bottleTagEl.textContent = bottleChanged ? 'Changed · sticky' : 'Sticky';
@@ -1340,7 +1457,7 @@
         });
         if (inlineHint) {
           if (activeLeftover === 'Carry Over') {
-            inlineHint.textContent = `Next feed prefills ${formatNumberCompact(nf)} mL · won't count against Siena`;
+            inlineHint.textContent = `Next feed starts with ${formatNumberCompact(nf)} mL carryover · won't count against Siena`;
           } else if (activeLeftover === 'Tubed') {
             inlineHint.textContent = `${formatNumberCompact(nf)} mL tubed counts toward digested intake`;
           } else {
@@ -1490,6 +1607,7 @@
   }
 
   function applySheetResult(res) {
+    const prevPending = state.sheetDefaults.pendingCarryOverMl || 0;
     state.sheetRowCount = res.rowCount;
     state.todayStats = res.today;
     state.recentFeeds = Array.isArray(res.recentFeeds) ? res.recentFeeds : [];
@@ -1502,10 +1620,22 @@
         state.settings[key] = state.sheetDefaults[key];
       }
     }
+    const nextPending = state.sheetDefaults.pendingCarryOverMl || 0;
     if (!state.dirtySettings.has('bottleAmount')) {
-      if (state.sheetDefaults.pendingCarryOverMl > 0) {
-        state.settings.bottleAmount = state.sheetDefaults.pendingCarryOverMl;
+      state.carryOverDismissed = false;
+      state.addedBottleMl = 0;
+      if (nextPending > 0) {
+        state.settings.bottleAmount = nextPending;
       } else if (state.sheetDefaults.bottleAmount !== null && state.sheetDefaults.bottleAmount !== '') {
+        state.settings.bottleAmount = state.sheetDefaults.bottleAmount;
+      }
+    } else if (isCarryOverActive()) {
+      state.settings.bottleAmount = getEffectiveBottleAmount();
+    } else if (prevPending > 0 && nextPending === 0 && !state.carryOverDismissed) {
+      // Stale cached carry-over was already consumed on another device; reset to live normal bottle
+      state.addedBottleMl = 0;
+      state.dirtySettings.delete('bottleAmount');
+      if (state.sheetDefaults.bottleAmount !== null && state.sheetDefaults.bottleAmount !== '') {
         state.settings.bottleAmount = state.sheetDefaults.bottleAmount;
       }
     }
@@ -1552,8 +1682,10 @@
       btn.setAttribute('aria-pressed', 'false');
     });
 
-    // Clear per-feed leftover override, active timer & reset time mode to default auto-45m
+    // Clear per-feed leftover override, carry-over edits, active timer & reset time mode to default auto-45m
     state.feedLeftoverAction = null;
+    state.carryOverDismissed = false;
+    state.addedBottleMl = 0;
     state.timerStartMs = null;
     saveTimer(null);
     state.timeMode = 'auto45';
@@ -1580,6 +1712,7 @@
     const submitBtn = document.getElementById('log-submit-btn');
     const submitLabel = document.getElementById('log-submit-label');
 
+    const carryActive = isCarryOverActive();
     const built = buildFormPayload(
       {
         notFinished: nfInput ? nfInput.value : '',
@@ -1591,6 +1724,8 @@
         customTime: customTimeEl ? customTimeEl.value : '',
         customDate: customDateEl ? customDateEl.value : '',
         feedLeftoverAction: state.feedLeftoverAction,
+        carryOverBaseMl: carryActive ? state.sheetDefaults.pendingCarryOverMl : null,
+        addedBottleMl: carryActive ? state.addedBottleMl : 0,
         sheetDefaults: state.sheetDefaults,
         settings: state.settings,
       },
@@ -1617,10 +1752,9 @@
         body: built.params,
       });
 
-      // Optimistically compute next defaults (handling Carry Over prefill & normal-bottle snap-back)
-      const prevPending = state.sheetDefaults.pendingCarryOverMl || 0;
+      // Optimistically compute next defaults (handling Carry Over prefill, top-ups & normal-bottle snap-back)
       const submittedBottle = built.meta.bottleAmount;
-      const usedCarriedBottle = prevPending > 0 && submittedBottle <= prevPending;
+      const usedCarriedBottle = built.meta.usedCarryOver;
       const nextNormalBottle = usedCarriedBottle
         ? (state.sheetDefaults.bottleAmount || submittedBottle)
         : submittedBottle;
@@ -1664,15 +1798,18 @@
         : b
           ? `Feed logged — ${formatNumberCompact(po)} / ${formatNumberCompact(b)} mL (${pct}% PO)`
           : 'Feed logged!';
+      const topupSuffix = built.meta.usedCarryOver && built.meta.addedFreshMl > 0
+        ? ` • ${formatNumberCompact(built.meta.carryOverBaseMl)} mL carryover + ${formatNumberCompact(built.meta.addedFreshMl)} mL fresh`
+        : '';
       const carrySuffix = built.meta.isCarryOver
-        ? ` • Next bottle prefilled to ${formatNumberCompact(built.meta.carriedOverMl)} mL`
+        ? ` • Next feed starts with ${formatNumberCompact(built.meta.carriedOverMl)} mL carryover`
         : '';
       const changedSuffix = !built.meta.isCarryOver && built.meta.sentSettings.length
         ? ` • Updated: ${built.meta.sentSettings.join(', ')}`
         : '';
       const confirmMsg = confirmed
-        ? `Confirmed in Google Sheet${carrySuffix}${changedSuffix}`
-        : `Submitted to Google Form (sheet updates within a few seconds)${carrySuffix}${changedSuffix}`;
+        ? `Confirmed in Google Sheet${topupSuffix}${carrySuffix}${changedSuffix}`
+        : `Submitted to Google Form (sheet updates within a few seconds)${topupSuffix}${carrySuffix}${changedSuffix}`;
 
       resetEventFields();
       // Keep newly submitted settings & carry-over state sticky even if gviz cache lags
@@ -1711,6 +1848,8 @@
     const cached = loadCachedDefaults();
     if (cached) {
       state.sheetDefaults = { ...state.sheetDefaults, ...cached };
+      state.carryOverDismissed = false;
+      state.addedBottleMl = 0;
       state.settings = {
         bottleAmount:
           cached.pendingCarryOverMl > 0
@@ -1777,7 +1916,7 @@
 
     document.getElementById('nf-plus-btn').addEventListener('click', () => {
       const cur = parseNum(nfInput.value);
-      const max = state.settings.bottleAmount || 300;
+      const max = getEffectiveBottleAmount() || 300;
       const next = Math.min(max, (cur === null ? 0 : cur) + 5);
       nfInput.value = formatNumberCompact(next);
       renderFeedPreview();
@@ -1866,13 +2005,14 @@
       if (settingsChevron) settingsChevron.textContent = state.settingsOpen ? '▴' : '▾';
     });
 
-    // Amount in Bottle (front & center, sticky or prefilled from Carry Over)
+    // Amount in Bottle (fresh bottle mode OR additive fresh top-up when carry-over chip is active)
     const bottleInput = document.getElementById('input-bottle-ml');
-    const setBottleAmount = (val) => {
+    const setFreshBottleAmount = (val, syncInput = false) => {
       const raw = String(val ?? '').trim();
       if (raw === '') {
         state.settings.bottleAmount = null;
         state.dirtySettings.add('bottleAmount');
+        if (syncInput && bottleInput) bottleInput.value = '';
         renderSettingsUI();
         return;
       }
@@ -1880,27 +2020,78 @@
       if (n !== null && n > 0) {
         state.settings.bottleAmount = n;
         state.dirtySettings.add('bottleAmount');
+        if (syncInput && bottleInput) bottleInput.value = formatNumberCompact(n);
         renderSettingsUI();
       }
     };
-    bottleInput.addEventListener('input', () => setBottleAmount(bottleInput.value));
-    document.getElementById('bottle-minus-btn').addEventListener('click', () => {
-      const cur = state.settings.bottleAmount || state.sheetDefaults.bottleAmount || 95;
-      setBottleAmount(Math.max(10, cur - 5));
-    });
-    document.getElementById('bottle-plus-btn').addEventListener('click', () => {
-      const cur = state.settings.bottleAmount || state.sheetDefaults.bottleAmount || 95;
-      setBottleAmount(Math.min(300, cur + 5));
-    });
-    document.querySelectorAll('#bottle-ml-chips .log-chip').forEach((btn) => {
-      btn.addEventListener('click', () => setBottleAmount(btn.dataset.bottleMl));
-    });
-    document.getElementById('use-normal-bottle-btn').addEventListener('click', () => {
-      if (state.sheetDefaults.bottleAmount) {
-        state.settings.bottleAmount = state.sheetDefaults.bottleAmount;
+    const setAddedFreshAmount = (val, syncInput = false) => {
+      const raw = String(val ?? '').trim();
+      if (raw === '') {
+        state.addedBottleMl = 0;
+        state.settings.bottleAmount = getEffectiveBottleAmount();
         state.dirtySettings.add('bottleAmount');
+        if (syncInput && bottleInput) bottleInput.value = '';
+        renderSettingsUI();
+        return;
+      }
+      const n = parseNum(raw);
+      if (n !== null && n >= 0) {
+        state.addedBottleMl = n;
+        state.settings.bottleAmount = getEffectiveBottleAmount();
+        state.dirtySettings.add('bottleAmount');
+        if (syncInput && bottleInput) bottleInput.value = n > 0 ? formatNumberCompact(n) : '';
         renderSettingsUI();
       }
+    };
+
+    bottleInput.addEventListener('input', () => {
+      if (isCarryOverActive()) {
+        setAddedFreshAmount(bottleInput.value, false);
+      } else {
+        setFreshBottleAmount(bottleInput.value, false);
+      }
+    });
+    document.getElementById('bottle-minus-btn').addEventListener('click', () => {
+      if (isCarryOverActive()) {
+        const cur = state.addedBottleMl || 0;
+        setAddedFreshAmount(Math.max(0, cur - 5), true);
+      } else {
+        const cur = state.settings.bottleAmount || state.sheetDefaults.bottleAmount || 95;
+        setFreshBottleAmount(Math.max(10, cur - 5), true);
+      }
+    });
+    document.getElementById('bottle-plus-btn').addEventListener('click', () => {
+      if (isCarryOverActive()) {
+        const cur = state.addedBottleMl || 0;
+        setAddedFreshAmount(Math.min(300, cur + 5), true);
+      } else {
+        const cur = state.settings.bottleAmount || state.sheetDefaults.bottleAmount || 95;
+        setFreshBottleAmount(Math.min(300, cur + 5), true);
+      }
+    });
+    document.querySelectorAll('#bottle-ml-chips .log-chip').forEach((btn) => {
+      btn.addEventListener('click', () => setFreshBottleAmount(btn.dataset.bottleMl, true));
+    });
+    document.querySelectorAll('#topup-ml-chips .log-chip').forEach((btn) => {
+      btn.addEventListener('click', () => setAddedFreshAmount(btn.dataset.topupMl, true));
+    });
+    document.getElementById('dismiss-carryover-btn').addEventListener('click', () => {
+      state.carryOverDismissed = true;
+      state.addedBottleMl = 0;
+      state.settings.bottleAmount = state.sheetDefaults.bottleAmount;
+      state.dirtySettings.add('bottleAmount');
+      if (bottleInput) {
+        bottleInput.value = state.settings.bottleAmount ? formatNumberCompact(state.settings.bottleAmount) : '';
+      }
+      renderSettingsUI();
+    });
+    document.getElementById('restore-carryover-btn').addEventListener('click', () => {
+      state.carryOverDismissed = false;
+      state.addedBottleMl = 0;
+      state.settings.bottleAmount = state.sheetDefaults.pendingCarryOverMl;
+      state.dirtySettings.delete('bottleAmount');
+      if (bottleInput) bottleInput.value = '';
+      renderSettingsUI();
     });
 
     // Settings: Segmented radio toggles

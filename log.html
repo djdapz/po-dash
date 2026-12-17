@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261215-4" />
+  <link rel="stylesheet" href="styles.css?v=20261217-1" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -96,25 +96,50 @@
     <form id="feed-log-form" class="log-form" novalidate>
       <!-- Primary feed inputs -->
       <section class="card log-card">
-        <!-- Amount in Bottle (front & center, prefilled & sticky) -->
+        <!-- Amount in Bottle (front & center, prefilled & sticky; supports carry-over + fresh top-up) -->
         <div class="log-field">
           <div class="log-field-head">
-            <label class="log-label" for="input-bottle-ml">Amount in Bottle <span class="log-unit">(mL, excl. primer)</span></label>
+            <label class="log-label" for="input-bottle-ml">
+              <span id="bottle-field-title">Amount in Bottle</span>
+              <span class="log-unit" id="bottle-field-unit">(mL, excl. primer)</span>
+            </label>
             <span class="log-sticky-badge" id="tag-bottle-ml">Sticky</span>
+          </div>
+
+          <!-- Active carry-over chip bar (shown when last feed carried over milk and not dismissed) -->
+          <div class="log-carryover-bar hidden" id="carryover-chip-row">
+            <span class="log-carryover-chip">
+              <span class="log-carryover-chip-text" id="carryover-chip-text">↳ 0 mL carried over</span>
+              <button
+                type="button"
+                class="log-carryover-dismiss"
+                id="dismiss-carryover-btn"
+                aria-label="Dismiss carried-over milk and use a fresh bottle"
+                title="Use fresh bottle instead"
+              >&times;</button>
+            </span>
+            <span class="log-carryover-total" id="carryover-total-pill">Total: 0 mL</span>
+          </div>
+
+          <div class="log-topup-hint hidden" id="carryover-input-hint">
+            Add fresh milk on top (leave blank if using leftover only)
           </div>
 
           <div class="log-num-row">
             <button type="button" class="log-step-btn" id="bottle-minus-btn" aria-label="Decrease bottle volume by 5 mL">−5</button>
-            <input
-              type="number"
-              id="input-bottle-ml"
-              class="log-num-input"
-              inputmode="decimal"
-              min="1"
-              step="any"
-              placeholder="95"
-              autocomplete="off"
-            />
+            <div class="log-num-wrap" id="bottle-input-wrap">
+              <span class="log-num-prefix hidden" id="bottle-input-prefix" aria-hidden="true">+</span>
+              <input
+                type="number"
+                id="input-bottle-ml"
+                class="log-num-input"
+                inputmode="decimal"
+                min="1"
+                step="any"
+                placeholder="95"
+                autocomplete="off"
+              />
+            </div>
             <button type="button" class="log-step-btn" id="bottle-plus-btn" aria-label="Increase bottle volume by 5 mL">+5</button>
           </div>
 
@@ -127,9 +152,19 @@
             <button type="button" class="log-chip" data-bottle-ml="110">110</button>
           </div>
 
-          <div class="log-carryover-banner hidden" id="carryover-banner">
-            <span id="carryover-banner-text">Prefilled from carried-over milk</span>
-            <button type="button" class="log-carryover-reset" id="use-normal-bottle-btn">Use normal</button>
+          <div class="log-chips log-chips-tight hidden" id="topup-ml-chips" role="group" aria-label="Quick fresh milk top-up amounts">
+            <button type="button" class="log-chip log-chip-good" data-topup-ml="0">0 · Leftover only</button>
+            <button type="button" class="log-chip" data-topup-ml="20">+20</button>
+            <button type="button" class="log-chip" data-topup-ml="30">+30</button>
+            <button type="button" class="log-chip" data-topup-ml="40">+40</button>
+            <button type="button" class="log-chip" data-topup-ml="50">+50</button>
+            <button type="button" class="log-chip" data-topup-ml="60">+60</button>
+            <button type="button" class="log-chip log-chip-accent hidden" id="topup-to-normal-btn" data-topup-ml="0">Top to 100</button>
+          </div>
+
+          <div class="log-carryover-restore hidden" id="carryover-restore-bar">
+            <span id="carryover-restore-text">Leftover available from last feed</span>
+            <button type="button" class="log-carryover-reset" id="restore-carryover-btn">+ Attach carryover</button>
           </div>
         </div>
 
@@ -376,6 +411,6 @@
     </footer>
   </div>
 
-  <script src="log.js?v=20261215-4"></script>
+  <script src="log.js?v=20261217-1"></script>
 </body>
 </html>
