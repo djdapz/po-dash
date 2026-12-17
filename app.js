@@ -251,6 +251,31 @@
     }
   }
 
+  const DISMISSED_WARNINGS_STORAGE_KEY = 'po-dismissed-warnings';
+
+  function loadDismissedWarnings() {
+    try {
+      const raw = localStorage.getItem(DISMISSED_WARNINGS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return new Set(parsed.filter((id) => typeof id === 'string' && id.trim()));
+        }
+      }
+    } catch (_) {
+      // Ignore storage errors
+    }
+    return new Set();
+  }
+
+  function saveDismissedWarnings(set) {
+    try {
+      localStorage.setItem(DISMISSED_WARNINGS_STORAGE_KEY, JSON.stringify(Array.from(set)));
+    } catch (_) {
+      // Ignore storage errors
+    }
+  }
+
   const state = {
     feeds: [],
     daily: [],
@@ -263,6 +288,7 @@
     trialScope: 'trial', // 'trial' | 'unfort'
     extraEmesis: loadSavedExtraEmesis(),
     weightGrams: loadSavedWeightGrams(),
+    dismissedWarnings: loadDismissedWarnings(),
     expandedDays: new Set(),
     tableDesc: true,
     archiveDirty: true,
@@ -4555,7 +4581,52 @@
     document.getElementById('sort-label').textContent = state.tableDesc ? 'Newest first' : 'Oldest first';
   }
 
-  // --- Quiet Log Check (flags missing full days and accidental ≤5 min double-submits; no cue-based feed-count noise) ---
+  // --- Quiet Log Check (flags missing full days and accidental ≤5 min identical double-submits; ignores materially different batch-logged feeds) ---
+  function normalizeCompareText(val) {
+    return String(val || '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, ' ');
+  }
+
+  function isLikelyDuplicatePair(prev, curr) {
+    if (!prev || !curr || !prev.hasTimestampTime || !curr.hasTimestampTime) return false;
+    const diffMs = Math.abs(curr.timestamp - prev.timestamp);
+    if (diffMs > DOUBLE_SUBMIT_WINDOW_MS) return false;
+
+    // Distinct explicit start times / slots -> clearly separate feeds, not a double-submit
+    const prevExplicit = prev.timeSource !== 'inferred';
+    const currExplicit = curr.timeSource !== 'inferred';
+    if (prevExplicit && currExplicit) {
+      if (prev.slot !== curr.slot) return false;
+      if (prev.hasStartTime && curr.hasStartTime && prev.startTime && curr.startTime) {
+        if (Math.abs(curr.startTime.getTime() - prev.startTime.getTime()) > DOUBLE_SUBMIT_WINDOW_MS) {
+          return false;
+        }
+      }
+    } else if (prevExplicit !== currExplicit) {
+      if (prev.hasStartTime && curr.hasStartTime && prev.startTime && curr.startTime) {
+        if (Math.abs(curr.startTime.getTime() - prev.startTime.getTime()) > 15 * 60 * 1000) {
+          return false;
+        }
+      }
+    }
+
+    // Materially different feed data -> batch-logging multiple feeds at once, not an accidental double-submit
+    if (Math.round(prev.amountBottle) !== Math.round(curr.amountBottle)) return false;
+    if (Math.round(prev.amountNotFinished) !== Math.round(curr.amountNotFinished)) return false;
+    if (Boolean(prev.isCarryOver) !== Boolean(curr.isCarryOver)) return false;
+    if (Boolean(prev.isDiscarded) !== Boolean(curr.isDiscarded)) return false;
+    if (Math.round(prev.emesis) !== Math.round(curr.emesis)) return false;
+    if (normalizeCompareText(prev.additions) !== normalizeCompareText(curr.additions)) return false;
+    if (normalizeCompareText(prev.note) !== normalizeCompareText(curr.note)) return false;
+    if (normalizeCompareText(prev.fortification) !== normalizeCompareText(curr.fortification)) return false;
+    if (normalizeCompareText(prev.bottleType) !== normalizeCompareText(curr.bottleType)) return false;
+    if (normalizeCompareText(prev.nipple) !== normalizeCompareText(curr.nipple)) return false;
+
+    return true;
+  }
+
   function computeMissingDataWarnings(daily) {
     if (!daily.length) return [];
 
@@ -4568,50 +4639,120 @@
     for (let serial = firstSerial; serial <= latestSerial; serial++) {
       const d = bySerial.get(serial);
       const dInfo = d ? d.dateInfo : serialToDateInfo(serial);
+      const dateKey = d
+        ? d.dateKey
+        : `${dInfo.year}-${String(dInfo.month).padStart(2, '0')}-${String(dInfo.day).padStart(2, '0')}`;
 
       if (!d) {
         warnings.push({
+          id: `missing-day:${serial}`,
           serial,
+          dateKey,
           dateLabel: formatMonthDay(dInfo),
           type: 'missing-day',
           message: 'No feeds logged for this entire day',
           chips: [],
+          feeds: [],
+          sortTs: serial * 86400000,
         });
         continue;
       }
 
-      // Flag accidental double-submits (two submissions <= 5 min apart that aren't distinct explicit backfilled slots)
+      // Flag accidental double-submits (identical submissions <= 5 min apart)
       const timed = d.feeds
         .filter((f) => f.hasTimestampTime)
         .sort((a, b) => a.timestamp - b.timestamp);
-      const dupPairs = [];
+      const dupGroups = [];
+      let currentGroup = null;
       for (let i = 1; i < timed.length; i++) {
         const prev = timed[i - 1];
         const curr = timed[i];
-        const diffMs = curr.timestamp - prev.timestamp;
-        if (diffMs <= DOUBLE_SUBMIT_WINDOW_MS) {
-          const bothDistinctExplicit =
-            prev.timeSource !== 'inferred' &&
-            curr.timeSource !== 'inferred' &&
-            prev.slot !== curr.slot;
-          if (!bothDistinctExplicit) {
-            dupPairs.push(`${formatTime(prev.timestamp)} & ${formatTime(curr.timestamp)}`);
+        if (isLikelyDuplicatePair(prev, curr)) {
+          if (currentGroup && currentGroup[currentGroup.length - 1] === prev) {
+            currentGroup.push(curr);
+          } else {
+            currentGroup = [prev, curr];
+            dupGroups.push(currentGroup);
           }
+        } else {
+          currentGroup = null;
         }
       }
-      if (dupPairs.length) {
+
+      for (const group of dupGroups) {
+        const tsKey = group.map((f) => f.timestamp.getTime()).join(',');
+        const lastTs = group[group.length - 1].timestamp.getTime();
         warnings.push({
+          id: `dup:${serial}:${tsKey}`,
           serial,
+          dateKey,
           dateLabel: formatMonthDay(dInfo),
           type: 'possible-duplicate',
-          message: 'Possible double-submit (≤5 min apart):',
-          chips: dupPairs,
+          message: `Possible double-submit (${group.length} identical entries ≤5 min apart)`,
+          chips: group.map((f) => formatTime(f.timestamp)),
+          feeds: group,
+          sortTs: lastTs,
         });
       }
     }
 
     // Newest first
-    return warnings.sort((a, b) => b.serial - a.serial);
+    return warnings.sort((a, b) => {
+      if (b.serial !== a.serial) return b.serial - a.serial;
+      return (b.sortTs || 0) - (a.sortTs || 0);
+    });
+  }
+
+  function renderWarningFeedRow(f) {
+    let timeText = f.slot;
+    if (f.timeSource === 'inferred' && f.hasStartTime && f.startTime) {
+      timeText = `~${formatTime(f.startTime)}`;
+    } else if (f.timeSource === 'clock' && f.hasStartTime && f.startTime) {
+      timeText = formatTime(f.startTime);
+    }
+    const loggedText = f.hasTimestampTime ? `logged ${formatTime(f.timestamp)}` : '';
+
+    const summaryParts = [];
+    if (f.amountCarriedOver > 0) {
+      summaryParts.push(`${formatVol(f.amountPO)} PO of ${formatVol(f.amountBottle)}`);
+      summaryParts.push(`${formatVol(f.amountCarriedOver)} carryover`);
+    } else {
+      const baseVol = `${formatVolNum(f.amountPO)}/${formatVol(f.amountBottle)}`;
+      summaryParts.push(baseVol);
+      if (f.amountTubed > 0) summaryParts.push(`${formatVol(f.amountTubed)} tubed`);
+      if (f.amountDiscarded > 0) summaryParts.push(`${formatVol(f.amountDiscarded)} disc.`);
+    }
+    if (f.emesis > 0) summaryParts.push(`${formatVol(f.emesis)} emesis`);
+
+    const metaParts = [];
+    const { chips, notes } = parseAdditionsAndNote(f);
+    for (const c of chips) {
+      if (c.kind === 'add') metaParts.push(c.text);
+    }
+    if (notes.length) metaParts.push(notes[0]);
+    const extraHtml = metaParts.length
+      ? `<span class="warning-log-note">${escapeHtml(metaParts.join(' • '))}</span>`
+      : '';
+
+    const editHtml = f.editUrl
+      ? `<a class="feed-edit-link" href="${escapeHtml(f.editUrl)}" target="_blank" rel="noopener noreferrer" title="Edit this submission in Google Forms">Edit ↗</a>`
+      : '';
+
+    return `
+      <div class="warning-log-row">
+        <div class="warning-log-main">
+          <div class="warning-log-times">
+            <span class="warning-log-start">${escapeHtml(timeText)}</span>
+            ${loggedText ? `<span class="warning-log-logged">${escapeHtml(loggedText)}</span>` : ''}
+          </div>
+          <div class="warning-log-summary">
+            <span class="warning-log-vol">${escapeHtml(summaryParts.join(' • '))}</span>
+            ${extraHtml}
+          </div>
+        </div>
+        ${editHtml ? `<div class="warning-log-actions">${editHtml}</div>` : ''}
+      </div>
+    `;
   }
 
   function renderWarnings() {
@@ -4619,10 +4760,34 @@
     const icon = document.getElementById('warnings-icon');
     const sub = document.getElementById('warnings-sub');
     const list = document.getElementById('warnings-list');
+    const inlineRestoreBtn = document.getElementById('warnings-restore-inline');
+    const footerRestoreBtn = document.getElementById('restore-warnings-btn');
+    const footerRestoreSep = document.getElementById('restore-warnings-sep');
 
-    const warnings = computeMissingDataWarnings(state.daily);
+    const allWarnings = computeMissingDataWarnings(state.daily);
+    const dismissedWarnings = allWarnings.filter((w) => state.dismissedWarnings.has(w.id));
+    const visibleWarnings = allWarnings.filter((w) => !state.dismissedWarnings.has(w.id));
 
-    if (!warnings.length) {
+    const dismissedCount = dismissedWarnings.length;
+    const showFooterRestore = visibleWarnings.length === 0 && dismissedCount > 0;
+    if (footerRestoreBtn) {
+      footerRestoreBtn.classList.toggle('hidden', !showFooterRestore);
+      if (showFooterRestore) {
+        footerRestoreBtn.textContent = `${dismissedCount} dismissed ${dismissedCount === 1 ? 'check' : 'checks'} · Restore`;
+      }
+    }
+    if (footerRestoreSep) {
+      footerRestoreSep.classList.toggle('hidden', !showFooterRestore);
+    }
+    if (inlineRestoreBtn) {
+      const showInlineRestore = visibleWarnings.length > 0 && dismissedCount > 0;
+      inlineRestoreBtn.classList.toggle('hidden', !showInlineRestore);
+      if (showInlineRestore) {
+        inlineRestoreBtn.textContent = `Show ${dismissedCount} dismissed`;
+      }
+    }
+
+    if (!visibleWarnings.length) {
       section.classList.add('hidden');
       section.classList.remove('has-warnings');
       section.classList.add('all-clear');
@@ -4635,15 +4800,33 @@
     section.classList.remove('hidden', 'all-clear');
     section.classList.add('has-warnings');
     icon.textContent = '!';
-    sub.textContent = `${warnings.length} log ${warnings.length === 1 ? 'note' : 'notes'} detected`;
+    sub.textContent = `${visibleWarnings.length} log ${visibleWarnings.length === 1 ? 'note' : 'notes'} to review`;
 
-    list.innerHTML = warnings
+    list.innerHTML = visibleWarnings
       .map((w) => {
-        const chipsHtml = w.chips.map((c) => `<span class="warning-chip">${c}</span>`).join('');
+        const viewBtnHtml =
+          w.type === 'possible-duplicate' && w.dateKey
+            ? `<button type="button" class="warning-action-btn" data-warning-view-day="${escapeHtml(w.dateKey)}">View day</button>`
+            : `<a class="warning-action-btn" href="log.html">+ Log</a>`;
+        const dismissBtnHtml = `<button type="button" class="warning-action-btn is-dismiss" data-warning-dismiss="${escapeHtml(w.id)}" title="Dismiss this log check">Dismiss</button>`;
+        const logsHtml =
+          w.feeds && w.feeds.length
+            ? `<div class="warning-logs">${w.feeds.map((f) => renderWarningFeedRow(f)).join('')}</div>`
+            : '';
+
         return `
-          <li class="warning-item">
-            <span class="warning-date">${w.dateLabel}</span>
-            <span class="warning-detail">${w.message} ${chipsHtml}</span>
+          <li class="warning-item" data-warning-id="${escapeHtml(w.id)}">
+            <div class="warning-item-top">
+              <div class="warning-item-copy">
+                <span class="warning-date">${escapeHtml(w.dateLabel)}</span>
+                <span class="warning-detail">${escapeHtml(w.message)}</span>
+              </div>
+              <div class="warning-item-actions">
+                ${viewBtnHtml}
+                ${dismissBtnHtml}
+              </div>
+            </div>
+            ${logsHtml}
           </li>
         `;
       })
@@ -5142,6 +5325,53 @@
       state.tableDesc = !state.tableDesc;
       renderTable();
     });
+
+    // Log Check actions: inspect day, dismiss individual alerts, or restore dismissed checks
+    const warningsListEl = document.getElementById('warnings-list');
+    if (warningsListEl) {
+      warningsListEl.addEventListener('click', (e) => {
+        const target = e.target;
+        const dismissBtn = target && target.closest ? target.closest('[data-warning-dismiss]') : null;
+        if (dismissBtn) {
+          const warnId = dismissBtn.dataset ? dismissBtn.dataset.warningDismiss : dismissBtn.getAttribute('data-warning-dismiss');
+          if (warnId) {
+            state.dismissedWarnings.add(warnId);
+            saveDismissedWarnings(state.dismissedWarnings);
+            renderWarnings();
+          }
+          return;
+        }
+        const viewBtn = target && target.closest ? target.closest('[data-warning-view-day]') : null;
+        if (viewBtn) {
+          const dateKey = viewBtn.dataset ? viewBtn.dataset.warningViewDay : viewBtn.getAttribute('data-warning-view-day');
+          if (dateKey) {
+            state.expandedDays.add(dateKey);
+            renderTable();
+            if (typeof document.querySelector === 'function') {
+              const rowEl = document.querySelector(`tr.day-row[data-date-key="${dateKey}"]`);
+              if (rowEl && typeof rowEl.scrollIntoView === 'function') {
+                rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }
+            }
+          }
+        }
+      });
+    }
+
+    const restoreDismissedWarnings = () => {
+      if (!state.dismissedWarnings.size) return;
+      state.dismissedWarnings.clear();
+      saveDismissedWarnings(state.dismissedWarnings);
+      renderWarnings();
+    };
+    const inlineRestoreWarningsBtn = document.getElementById('warnings-restore-inline');
+    if (inlineRestoreWarningsBtn) {
+      inlineRestoreWarningsBtn.addEventListener('click', restoreDismissedWarnings);
+    }
+    const footerRestoreWarningsBtn = document.getElementById('restore-warnings-btn');
+    if (footerRestoreWarningsBtn) {
+      footerRestoreWarningsBtn.addEventListener('click', restoreDismissedWarnings);
+    }
 
     // Theme toggle (switches explicitly between light and dark, saved in localStorage)
     document.getElementById('theme-btn').addEventListener('click', () => {

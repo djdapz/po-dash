@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261217-2" />
+  <link rel="stylesheet" href="styles.css?v=20261217-3" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -309,7 +309,10 @@
               <p class="card-sub" id="warnings-sub">Checking for duplicate submits or missing days…</p>
             </div>
           </div>
-          <a class="warnings-link" href="https://docs.google.com/spreadsheets/d/1GkyOyF334sP27ZbtpILwU3AFTpuj61q2iMQ41uSXr1g/edit?gid=873090269#gid=873090269" target="_blank" rel="noopener noreferrer">Edit Sheet</a>
+          <div class="warnings-header-actions">
+            <button type="button" class="warnings-restore-inline hidden" id="warnings-restore-inline"></button>
+            <a class="warnings-link" href="https://docs.google.com/spreadsheets/d/1GkyOyF334sP27ZbtpILwU3AFTpuj61q2iMQ41uSXr1g/edit?gid=873090269#gid=873090269" target="_blank" rel="noopener noreferrer">Edit Sheet</a>
+          </div>
         </div>
         <ul class="warnings-list" id="warnings-list"></ul>
       </section>
@@ -463,10 +466,12 @@
       <span>Live data from Google Sheets</span>
       <span class="sep">•</span>
       <a href="https://docs.google.com/spreadsheets/d/1GkyOyF334sP27ZbtpILwU3AFTpuj61q2iMQ41uSXr1g/edit?gid=873090269#gid=873090269" target="_blank" rel="noopener noreferrer">Open Feeding Log</a>
+      <span class="sep hidden" id="restore-warnings-sep">•</span>
+      <button type="button" class="footer-restore-btn hidden" id="restore-warnings-btn"></button>
     </footer>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <script src="app.js?v=20261217-2"></script>
+  <script src="app.js?v=20261217-3"></script>
 </body>
 </html>

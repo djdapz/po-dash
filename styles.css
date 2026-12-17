@@ -1969,6 +1969,35 @@ h2 {
   color: var(--good);
 }
 
+.warnings-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.warnings-restore-inline {
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  padding: 5px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.warnings-restore-inline:hover {
+  color: var(--text);
+  border-color: var(--primary);
+}
+
+.warnings-restore-inline.hidden {
+  display: none;
+}
+
 .warnings-link {
   font-size: 0.76rem;
   font-weight: 600;
@@ -1992,7 +2021,7 @@ h2 {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .warnings-list:empty {
@@ -2001,14 +2030,29 @@ h2 {
 
 .warning-item {
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  padding: 9px 12px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
   border-radius: var(--radius-sm);
   background: var(--warn-soft);
   font-size: 0.82rem;
   color: var(--text);
+}
+
+.warning-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.warning-item-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
 }
 
 .warning-date {
@@ -2020,6 +2064,119 @@ h2 {
 
 .warning-detail {
   color: var(--text);
+  font-weight: 500;
+}
+
+.warning-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.warning-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--primary);
+  text-decoration: none;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+
+.warning-action-btn:hover {
+  border-color: var(--border-strong);
+}
+
+.warning-action-btn.is-dismiss {
+  color: var(--text-muted);
+}
+
+.warning-action-btn.is-dismiss:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.warning-logs {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.warning-log-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  font-size: 0.78rem;
+}
+
+.warning-log-row + .warning-log-row {
+  border-top: 1px solid var(--border);
+}
+
+.warning-log-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.warning-log-times {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.warning-log-start {
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.warning-log-logged {
+  font-size: 0.72rem;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.warning-log-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  color: var(--text-muted);
+}
+
+.warning-log-vol {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.warning-log-note {
+  font-size: 0.73rem;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
+.warning-log-actions {
+  flex-shrink: 0;
 }
 
 .warning-chip {
@@ -2039,7 +2196,8 @@ h2 {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   font-size: 0.78rem;
   color: var(--text-faint);
 }
@@ -2051,6 +2209,27 @@ h2 {
 }
 
 .footer a:hover {
+  text-decoration: underline;
+}
+
+.footer .sep.hidden,
+.footer-restore-btn.hidden {
+  display: none;
+}
+
+.footer-restore-btn {
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.footer-restore-btn:hover {
+  color: var(--primary);
   text-decoration: underline;
 }
 

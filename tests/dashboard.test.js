@@ -30,7 +30,13 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
     if (!HTML_IDS.has(id) || omitted.has(id)) return null;
     if (!elements.has(id)) {
       const classes = new Set();
-      if (id === 'hero-weight-panel' || id === 'warnings-section') {
+      if (
+        id === 'hero-weight-panel' ||
+        id === 'warnings-section' ||
+        id === 'warnings-restore-inline' ||
+        id === 'restore-warnings-btn' ||
+        id === 'restore-warnings-sep'
+      ) {
         classes.add('hidden');
       }
       const attrs = {};
@@ -549,14 +555,16 @@ describe('Clinical & metric formulas', () => {
     const dDup = makeCycleDay(-1);
     const dToday = makeCycleDay(0);
 
-    // Clean cue-based 6-feed days should produce zero warnings and keep #warnings-section hidden
+    // Clean cue-based 6-feed days + materially different batch-logged feeds (1-2 min apart) should produce ZERO warnings
     const cleanRows = [
       [`${d1.str} 8:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
-      [`${d1.str} 11:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
-      [`${d1.str} 14:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
-      [`${d1.str} 17:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
-      [`${d1.str} 20:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
-      [`${d1.str} 23:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
+      [`${d1.str} 8:16:00`, 95, 20, '', '', 0, '', '', '', '', 'Carry Over', ''], // different leftover + action
+      [`${d1.str} 8:17:00`, 60, 0, '', '', 0, '', '', '', '', '', ''], // different bottle amount
+      [`${d1.str} 8:18:00`, 60, 0, '', '', 10, '', '', '', '', '', ''], // different emesis
+      [`${d1.str} 8:19:00`, 60, 0, '', '', 10, 'Reflux Meds', '', '', '', '', ''], // different additions
+      [`${d1.str} 8:20:00`, 60, 0, '', '', 10, 'Reflux Meds', '', '', 'Sleepy feed', '', ''], // different note
+      [`${d1.str} 14:15:00`, 95, 0, '1:15 PM', '', 0, '', '', '', '', '', ''],
+      [`${d1.str} 14:17:00`, 95, 0, '2:15 PM', '', 0, '', '', '', '', '', ''], // same 3-hr slot, distinct explicit clock time
     ];
     const cleanParsed = app.processCSV(makeCSV(cleanRows));
     assert.equal(app.computeMissingDataWarnings(cleanParsed.daily).length, 0);
@@ -564,32 +572,110 @@ describe('Clinical & metric formulas', () => {
     app.renderWarnings();
     assert.equal(getEl('warnings-section').classList.contains('hidden'), true);
 
-    // Missing full day (dMissing) + accidental double-submit 2 min apart (dDup) -> both flagged and section shown
-    const issueRows = [
-      ...cleanRows,
-      [`${dDup.str} 8:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
-      [`${dDup.str} 8:17:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
-      [`${dDup.str} 11:15:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
-      [`${dToday.str} 8:30:00`, 95, 0, '', '', 0, '', '', '', '', '', ''],
+    // Missing full day (dMissing) + truly identical accidental double-submit 2 min apart (dDup) -> both flagged and inspectable
+    const editUrl1 = 'https://docs.google.com/forms/d/e/test/viewform?edit2=dup-1';
+    const editUrl2 = 'https://docs.google.com/forms/d/e/test/viewform?edit2=dup-2';
+    const headerWithEdit = [
+      'Timestamp',
+      'Amount in Bottle ',
+      'Amount Not Finished',
+      'Time Started',
+      'Date to count feed for',
+      'Emesis (mL)',
+      'Additions',
+      'Bottle',
+      'Nipple',
+      'Note',
+      'What was done with the leftovers?',
+      'Milk Fortification',
+      'Edit URL',
     ];
-    const issueParsed = app.processCSV(makeCSV(issueRows));
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const issueCsv = [
+      headerWithEdit,
+      ...cleanRows.map((r) => [...r, '']),
+      [`${dDup.str} 8:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '', editUrl1],
+      [`${dDup.str} 8:17:00`, 95, 0, '', '', 0, '', '', '', '', '', '', editUrl2],
+      [`${dDup.str} 11:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '', ''],
+      [`${dToday.str} 8:30:00`, 95, 0, '', '', 0, '', '', '', '', '', '', ''],
+    ]
+      .map((r) => r.map(esc).join(','))
+      .join('\n');
+
+    const issueParsed = app.processCSV(issueCsv);
     const warnings = app.computeMissingDataWarnings(issueParsed.daily);
 
-    assert.ok(
-      warnings.some((w) => w.type === 'missing-day' && w.dateLabel === dMissing.label),
-      'Expected missing-day warning for completely unlogged day'
-    );
-    assert.ok(
-      warnings.some((w) => w.type === 'possible-duplicate' && w.dateLabel === dDup.label),
-      'Expected possible-duplicate warning for entries 2 min apart'
-    );
+    const missingWarn = warnings.find((w) => w.type === 'missing-day' && w.dateLabel === dMissing.label);
+    const dupWarn = warnings.find((w) => w.type === 'possible-duplicate' && w.dateLabel === dDup.label);
+    assert.ok(missingWarn, 'Expected missing-day warning for completely unlogged day');
+    assert.ok(dupWarn, 'Expected possible-duplicate warning for identical entries 2 min apart');
+    assert.equal(dupWarn.feeds.length, 2, 'Expected both duplicate feed entries attached for inspection');
     assert.ok(
       !warnings.some((w) => w.type === 'low-feed-count'),
       'Should never emit noisy cue-based low-feed-count warnings'
     );
+
+    app.initControls();
+    app.state.feeds = issueParsed.feeds;
     app.state.daily = issueParsed.daily;
     app.renderWarnings();
     assert.equal(getEl('warnings-section').classList.contains('hidden'), false);
+    const listHtml = getEl('warnings-list').innerHTML;
+    assert.ok(listHtml.includes('95/95 mL'), 'Warning should show flagged feed volume inline');
+    assert.ok(listHtml.includes(editUrl1) && listHtml.includes(editUrl2), 'Warning should render 1-tap Edit links for each flagged entry');
+    assert.ok(listHtml.includes(`data-warning-view-day="${dupWarn.dateKey}"`), 'Warning should include View day action');
+    assert.ok(listHtml.includes(`data-warning-dismiss="${dupWarn.id}"`), 'Warning should include Dismiss action');
+
+    // Global oz toggle updates inline warning volumes cleanly
+    app.state.volUnit = 'oz';
+    app.renderWarnings();
+    assert.ok(getEl('warnings-list').innerHTML.includes('3.2 oz'), 'Warning log rows should respect oz mode');
+    app.state.volUnit = 'ml';
+    app.renderWarnings();
+
+    // Clicking View day expands that day in Daily Feeding Summary
+    getEl('warnings-list').dispatch('click', {
+      target: {
+        closest: (sel) =>
+          sel === '[data-warning-view-day]'
+            ? { dataset: { warningViewDay: dupWarn.dateKey } }
+            : null,
+      },
+    });
+    assert.ok(app.state.expandedDays.has(dupWarn.dateKey), 'View day should expand the flagged day in the summary table');
+
+    // Dismissing the first warning hides it and surfaces inline "Show 1 dismissed" button
+    getEl('warnings-list').dispatch('click', {
+      target: {
+        closest: (sel) =>
+          sel === '[data-warning-dismiss]'
+            ? { dataset: { warningDismiss: dupWarn.id } }
+            : null,
+      },
+    });
+    assert.equal(getEl('warnings-section').classList.contains('hidden'), false);
+    assert.ok(!getEl('warnings-list').innerHTML.includes(dupWarn.id), 'Dismissed warning should disappear immediately');
+    assert.equal(getEl('warnings-restore-inline').classList.contains('hidden'), false);
+    assert.ok(getEl('warnings-restore-inline').textContent.includes('Show 1 dismissed'));
+
+    // Dismissing the remaining warning hides #warnings-section completely and reveals quiet footer restore button
+    getEl('warnings-list').dispatch('click', {
+      target: {
+        closest: (sel) =>
+          sel === '[data-warning-dismiss]'
+            ? { dataset: { warningDismiss: missingWarn.id } }
+            : null,
+      },
+    });
+    assert.equal(getEl('warnings-section').classList.contains('hidden'), true);
+    assert.equal(getEl('restore-warnings-btn').classList.contains('hidden'), false);
+    assert.ok(getEl('restore-warnings-btn').textContent.includes('2 dismissed checks'));
+
+    // Clicking Restore brings both warnings back and hides the footer restore button
+    getEl('restore-warnings-btn').dispatch('click');
+    assert.equal(getEl('warnings-section').classList.contains('hidden'), false);
+    assert.equal(getEl('restore-warnings-btn').classList.contains('hidden'), true);
+    assert.ok(getEl('warnings-list').innerHTML.includes(dupWarn.id));
   });
 });
 
