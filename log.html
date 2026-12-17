@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261217-1" />
+  <link rel="stylesheet" href="styles.css?v=20261217-2" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -261,13 +261,34 @@
             <span class="log-time-preview" id="time-started-preview">~45m ago (auto)</span>
           </div>
 
-          <div class="log-chips" id="time-chips" role="group" aria-label="Feed start time presets">
-            <button type="button" class="log-chip" data-time-mode="30">30m ago</button>
-            <button type="button" class="log-chip active" data-time-mode="auto45">~45m ago</button>
-            <button type="button" class="log-chip" data-time-mode="60">1h ago</button>
-            <button type="button" class="log-chip" data-time-mode="75">1h 15m</button>
-            <button type="button" class="log-chip" data-time-mode="90">1h 30m</button>
+          <div class="log-chips log-chips-tight" id="time-chips" role="group" aria-label="Feed start time presets">
+            <button type="button" class="log-chip" data-time-mode="15">15m</button>
+            <button type="button" class="log-chip" data-time-mode="20">20m</button>
+            <button type="button" class="log-chip" data-time-mode="30">30m</button>
+            <button type="button" class="log-chip" data-time-mode="40">40m</button>
+            <button type="button" class="log-chip active" data-time-mode="auto45">~45m</button>
+            <button type="button" class="log-chip" data-time-mode="60">1h</button>
             <button type="button" class="log-chip" data-time-mode="custom">Custom</button>
+          </div>
+
+          <div class="log-time-slider-wrap" id="time-slider-wrap">
+            <input
+              type="range"
+              id="input-time-slider"
+              class="log-time-slider"
+              min="5"
+              max="120"
+              step="5"
+              value="45"
+              aria-label="Minutes since feed started"
+            />
+            <div class="log-time-slider-ticks" aria-hidden="true">
+              <span>5m</span>
+              <span>30m</span>
+              <span>1h</span>
+              <span>1h 30m</span>
+              <span>2h</span>
+            </div>
           </div>
 
           <div class="log-custom-time hidden" id="custom-time-panel">
@@ -411,6 +432,6 @@
     </footer>
   </div>
 
-  <script src="log.js?v=20261217-1"></script>
+  <script src="log.js?v=20261217-2"></script>
 </body>
 </html>

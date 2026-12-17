@@ -826,14 +826,15 @@
       const startYmd = formatDateYmd(startObj);
       const clockStr = formatClock12h(startObj);
       const crossedDay = startYmd !== todayYmd;
+      const relStr = `${formatElapsed(offsetMins * 60000)} ago`;
       return {
         timeStartedStr: clockStr,
         feedDateParts: crossedDay
           ? { year: startObj.getFullYear(), month: startObj.getMonth() + 1, day: startObj.getDate() }
           : null,
         previewLabel: crossedDay
-          ? `${clockStr} (${startObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`
-          : clockStr,
+          ? `${clockStr} (${relStr} · ${startObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`
+          : `${clockStr} (${relStr})`,
       };
     }
 
@@ -1555,6 +1556,27 @@
       btn.classList.toggle('active', btn.dataset.timeMode === state.timeMode);
     });
 
+    const sliderWrap = document.getElementById('time-slider-wrap');
+    const timeSlider = document.getElementById('input-time-slider');
+    if (sliderWrap) {
+      sliderWrap.classList.toggle('hidden', state.timeMode === 'custom');
+    }
+    if (timeSlider && document.activeElement !== timeSlider) {
+      let sliderVal = INFERRED_START_OFFSET_MIN;
+      if (state.timeMode === 'auto45') {
+        sliderVal = INFERRED_START_OFFSET_MIN;
+      } else if (state.timeMode === 'timer' && hasTimer) {
+        const elapsedMins = Math.round((now.getTime() - state.timerStartMs) / 60000 / 5) * 5;
+        sliderVal = Math.max(5, Math.min(120, elapsedMins || 5));
+      } else {
+        const parsedOffset = Number(state.timeMode);
+        if (Number.isFinite(parsedOffset) && parsedOffset > 0) {
+          sliderVal = Math.max(5, Math.min(120, parsedOffset));
+        }
+      }
+      timeSlider.value = String(sliderVal);
+    }
+
     if (customPanel) {
       customPanel.classList.toggle('hidden', state.timeMode !== 'custom');
     }
@@ -1957,22 +1979,35 @@
       });
     });
 
-    // Time Started presets & custom pickers
+    // Time Started presets, slider & custom pickers
     const customTimeEl = document.getElementById('input-custom-time');
     const customDateEl = document.getElementById('input-custom-date');
+    const timeSliderEl = document.getElementById('input-time-slider');
 
     document.querySelectorAll('#time-chips .log-chip').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const prevOffset = Number(state.timeMode);
         const mode = btn.dataset.timeMode;
         state.timeMode = mode;
         if (mode === 'custom' && customTimeEl && customDateEl && !customTimeEl.value) {
-          const fallback = new Date(Date.now() - INFERRED_START_OFFSET_MIN * 60000);
+          const offsetMins = Number.isFinite(prevOffset) && prevOffset > 0 ? prevOffset : INFERRED_START_OFFSET_MIN;
+          const fallback = new Date(Date.now() - offsetMins * 60000);
           customTimeEl.value = formatTime24h(fallback);
           customDateEl.value = formatDateYmd(fallback);
         }
         renderTimerAndTimeUI();
       });
     });
+
+    if (timeSliderEl) {
+      timeSliderEl.addEventListener('input', () => {
+        const mins = Number(timeSliderEl.value);
+        if (Number.isFinite(mins) && mins > 0) {
+          state.timeMode = String(mins);
+          renderTimerAndTimeUI();
+        }
+      });
+    }
 
     if (customTimeEl) customTimeEl.addEventListener('input', renderTimerAndTimeUI);
     if (customDateEl) customDateEl.addEventListener('input', renderTimerAndTimeUI);

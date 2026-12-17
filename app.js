@@ -2466,19 +2466,127 @@
     });
   }
 
-  function renderTodayFeeds() {
+  const CARRYOVER_WINDOW_MS = 2 * 60 * 60 * 1000;
+  const CARRYOVER_SOON_MS = 30 * 60 * 1000;
+  const CARRYOVER_STALE_EXPIRED_MS = 12 * 60 * 60 * 1000;
+
+  /**
+   * Computes the 2-hour expiration window for an active (unconsumed) carried-over bottle.
+   * Walks backward across chained carry-over feeds so the 2-hour clock always starts from
+   * when Siena first began drinking from that bottle — even if logged later or chained.
+   */
+  function computeCarryOverExpiry(feeds, now = new Date()) {
+    if (!Array.isArray(feeds) || !feeds.length) return null;
+    const latestIdx = feeds.length - 1;
+    const latestFeed = feeds[latestIdx];
+    if (!latestFeed || !(latestFeed.amountCarriedOver > 0)) return null;
+
+    let originIdx = latestIdx;
+    while (originIdx > 0 && feeds[originIdx - 1] && feeds[originIdx - 1].amountCarriedOver > 0) {
+      originIdx -= 1;
+    }
+    const originFeed = feeds[originIdx];
+    const originStartTime =
+      originFeed.hasStartTime && originFeed.startTime
+        ? originFeed.startTime
+        : originFeed.hasTimestampTime && originFeed.timestamp
+          ? originFeed.timestamp
+          : null;
+    if (!originStartTime) return null;
+
+    const isApprox = originFeed.timeSource === 'inferred';
+    const expiresAt = new Date(originStartTime.getTime() + CARRYOVER_WINDOW_MS);
+    const remainingMs = expiresAt.getTime() - now.getTime();
+    const elapsedMs = Math.max(0, now.getTime() - originStartTime.getTime());
+    const progressPct = Math.max(0, Math.min(100, (elapsedMs / CARRYOVER_WINDOW_MS) * 100));
+    const isExpired = remainingMs <= 0;
+    const expiredAgoMs = isExpired ? Math.abs(remainingMs) : 0;
+    const isStale = isExpired && expiredAgoMs > CARRYOVER_STALE_EXPIRED_MS;
+    const status = isExpired ? 'expired' : remainingMs <= CARRYOVER_SOON_MS ? 'soon' : 'fresh';
+
+    return {
+      latestFeed,
+      originFeed,
+      isChained: originIdx !== latestIdx,
+      amountMl: latestFeed.amountCarriedOver,
+      originStartTime,
+      expiresAt,
+      isApprox,
+      remainingMs,
+      expiredAgoMs,
+      progressPct,
+      isExpired,
+      isStale,
+      status,
+    };
+  }
+
+  function renderCarryOverExpiry(now = new Date()) {
+    const bannerEl = document.getElementById('carryover-expiry-banner');
+    if (!bannerEl) return;
+
+    const expiry = computeCarryOverExpiry(state.feeds, now);
+    if (!expiry || expiry.isStale) {
+      bannerEl.className = 'carryover-expiry-banner hidden';
+      bannerEl.innerHTML = '';
+      return;
+    }
+
+    const approxPrefix = expiry.isApprox ? '~' : '';
+    const expClock = `${approxPrefix}${formatTime(expiry.expiresAt)}`;
+    const startClock = `${approxPrefix}${formatTime(expiry.originStartTime)}`;
+    const volText = formatVol(expiry.amountMl);
+    const startPrefix = expiry.isChained ? 'Bottle started' : 'Started';
+    const approxNote = expiry.isApprox ? ' (inferred)' : '';
+
+    let headline = '';
+    let sub = '';
+    let pill = '';
+    if (expiry.isExpired) {
+      const agoStr = expiry.expiredAgoMs < 60000 ? 'just now' : `${formatDurationHoursMins(expiry.expiredAgoMs)} ago`;
+      headline = `⚠ ${volText} carryover · Expired at ${expClock}`;
+      sub = `${startPrefix} ${startClock}${approxNote} • Past 2h limit — discard leftover`;
+      pill = expiry.expiredAgoMs < 60000 ? 'Expired' : `Expired ${agoStr}`;
+    } else if (expiry.status === 'soon') {
+      const leftStr = formatDurationHoursMins(expiry.remainingMs);
+      headline = `⏱ ${volText} carryover · Expires ${expClock}`;
+      sub = `${startPrefix} ${startClock}${approxNote} • Use soon (2h bottle limit)`;
+      pill = `${leftStr} left`;
+    } else {
+      const leftStr = formatDurationHoursMins(expiry.remainingMs);
+      headline = `⏱ ${volText} carryover · Good until ${expClock}`;
+      sub = `${startPrefix} ${startClock}${approxNote} • 2h bottle limit`;
+      pill = `${leftStr} left`;
+    }
+
+    bannerEl.className = `carryover-expiry-banner is-${expiry.status}`;
+    bannerEl.innerHTML = `
+      <div class="carryover-expiry-row">
+        <div class="carryover-expiry-copy">
+          <span class="carryover-expiry-headline">${escapeHtml(headline)}</span>
+          <span class="carryover-expiry-sub">${escapeHtml(sub)}</span>
+        </div>
+        <span class="carryover-expiry-pill">${escapeHtml(pill)}</span>
+      </div>
+      <div class="carryover-expiry-track" aria-hidden="true">
+        <div class="carryover-expiry-fill" style="width:${expiry.progressPct.toFixed(1)}%"></div>
+      </div>
+    `;
+  }
+
+  function renderTodayFeeds(now = new Date()) {
     const card = document.getElementById('today-feeds-card');
     const titleEl = document.getElementById('today-feeds-title');
     const subEl = document.getElementById('today-feeds-sub');
     const listEl = document.getElementById('today-feeds-list');
     if (!card || !listEl || !state.daily.length) return;
 
-    const now = new Date();
     const cycle = getCurrentCycleWindow(now);
     const latest = state.daily[state.daily.length - 1];
     const isCurrentCycle = latest.serial === cycle.cycleSerial;
     const isFreshEmpty = latest.serial === cycle.cycleSerial - 1;
     const activeDay = isFreshEmpty ? null : latest;
+    const activeExpiry = computeCarryOverExpiry(state.feeds, now);
 
     if (titleEl) {
       titleEl.textContent = isCurrentCycle || isFreshEmpty
@@ -2536,6 +2644,16 @@
           f.amountCarriedOver > 0
             ? `<span class="feed-carry-tag">${formatVol(f.amountCarriedOver)} carried over${meta.hasSameDayNext ? ' ↓' : ''}</span>`
             : '';
+        let expiryTagHtml = '';
+        if (activeExpiry && !activeExpiry.isStale && f === activeExpiry.latestFeed) {
+          const expClock = `${activeExpiry.isApprox ? '~' : ''}${formatTime(activeExpiry.expiresAt)}`;
+          const expLabel = activeExpiry.isExpired
+            ? `Expired ${expClock}`
+            : activeExpiry.status === 'soon'
+              ? `Exp ${expClock} (${formatDurationHoursMins(activeExpiry.remainingMs)})`
+              : `Good until ${expClock}`;
+          expiryTagHtml = `<span class="feed-expiry-tag is-${activeExpiry.status}">${escapeHtml(expLabel)}</span>`;
+        }
         const chainTotalHtml = meta.isChainEnd
           ? `<span class="feed-carry-total" title="Combined digested across linked feeds">${formatVol(meta.chainDigested)} combined</span>`
           : '';
@@ -2603,7 +2721,7 @@
                   ${editHtml}
                 </div>
                 <div class="today-feed-tags">
-                  ${carryHtml}${chainTotalHtml}${discHtml}${tubedHtml}${emesisHtml}
+                  ${carryHtml}${expiryTagHtml}${chainTotalHtml}${discHtml}${tubedHtml}${emesisHtml}
                 </div>
               </div>
             </div>
@@ -4571,6 +4689,7 @@
     const refSerial = state.daily[state.daily.length - 1].serial;
 
     renderIntakeGoalBar(computeIntakeGuideline(state.weightGrams, refSerial));
+    renderCarryOverExpiry();
     renderKPIs();
     renderTodayFeeds();
     updateRangeTags(visibleDays);
@@ -5061,6 +5180,18 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') dismissAllTooltips();
     });
+
+    // Keep active carry-over 2-hour expiration countdown fresh while the dashboard stays open
+    if (typeof setInterval === 'function') {
+      setInterval(() => {
+        if (!state.feeds.length) return;
+        const expiry = computeCarryOverExpiry(state.feeds);
+        renderCarryOverExpiry();
+        if (expiry && !expiry.isStale) {
+          renderTodayFeeds();
+        }
+      }, 30000);
+    }
   }
 
   document.addEventListener('DOMContentLoaded', () => {

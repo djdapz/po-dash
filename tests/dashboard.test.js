@@ -146,7 +146,7 @@ function createAppSandbox({ dark = false, omitIds = [] } = {}) {
 
   // Expose internals cleanly inside the VM only
   const hook =
-    'globalThis.__app = { state, parseCSV, normalizeSlot, parseClockTime, slotFromMinutes, getCurrentCycleWindow, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeDreamFeedStatus, computeFortificationGroups, computeIntakeGuideline, gramsToLbsOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, parseAdditionsAndNote, renderAll, renderArchival, renderKPIs, renderTodayFeeds, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, renderWarnings, getPalette, initControls };';
+    'globalThis.__app = { state, parseCSV, normalizeSlot, parseClockTime, slotFromMinutes, getCurrentCycleWindow, parseFortification, processCSV, processRows, computeRollingStats, computeDailyCaloriePace, computeDreamFeedStatus, computeFortificationGroups, computeIntakeGuideline, gramsToLbsOz, computeBreakdownGroups, computeMissingDataWarnings, computeTrialDials, computeCarryOverExpiry, parseAdditionsAndNote, renderAll, renderArchival, renderKPIs, renderCarryOverExpiry, renderTodayFeeds, renderTrialDials, renderDigestedChart, renderFortificationAnalysis, renderTable, renderWarnings, getPalette, initControls };';
   const instrumented = APP_JS.replace(
     "document.addEventListener('DOMContentLoaded'",
     `${hook} document.addEventListener('DOMContentLoaded'`
@@ -1555,6 +1555,122 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(ozTodayHtml.includes('4.0 oz combined')); // 120 mL / 30 = 4.0 oz
     assert.ok(ozTodayHtml.includes('Incl. 1.0 oz carryover'));
   });
+
+  it('tracks 2-hour carry-over expiration on the dashboard from original feed start time (fresh, soon, expired, chained, and consumed)', () => {
+    const { app, getEl } = createAppSandbox();
+    app.initControls();
+
+    // Feed started at 2:00 PM but logged 1 hour later at 3:00 PM with 27 mL Carry Over
+    const csvSingle = makeCSV([
+      ['12/17/2026 15:00:00', '100', '27', '2:00 PM', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+    ]);
+    const parsedSingle = app.processCSV(csvSingle);
+    app.state.feeds = parsedSingle.feeds;
+    app.state.daily = parsedSingle.daily;
+
+    // 1. At 3:15 PM (45m remaining -> fresh, expires 4:00 PM)
+    const at315 = new Date(2026, 11, 17, 15, 15, 0);
+    const expFresh = app.computeCarryOverExpiry(parsedSingle.feeds, at315);
+    assert.equal(expFresh.status, 'fresh');
+    assert.equal(expFresh.isExpired, false);
+    assert.equal(expFresh.isApprox, false);
+    assert.equal(expFresh.isChained, false);
+    assert.equal(expFresh.expiresAt.getHours(), 16);
+    assert.equal(expFresh.expiresAt.getMinutes(), 0);
+    assert.equal(Math.round(expFresh.remainingMs / 60000), 45);
+
+    app.renderCarryOverExpiry(at315);
+    const banner = getEl('carryover-expiry-banner');
+    assert.ok(banner.className.includes('is-fresh'));
+    assert.ok(banner.innerHTML.includes('27 mL carryover'));
+    assert.ok(banner.innerHTML.includes('Good until'));
+    assert.ok(banner.innerHTML.includes('45m left'));
+
+    app.renderTodayFeeds(at315);
+    assert.ok(getEl('today-feeds-list').innerHTML.includes('feed-expiry-tag is-fresh'));
+    assert.ok(getEl('today-feeds-list').innerHTML.includes('Good until'));
+
+    // 2. At 3:42 PM (18m remaining -> soon)
+    const at342 = new Date(2026, 11, 17, 15, 42, 0);
+    const expSoon = app.computeCarryOverExpiry(parsedSingle.feeds, at342);
+    assert.equal(expSoon.status, 'soon');
+    app.renderCarryOverExpiry(at342);
+    assert.ok(banner.className.includes('is-soon'));
+    assert.ok(banner.innerHTML.includes('18m left'));
+    assert.ok(banner.innerHTML.includes('Use soon'));
+
+    // 3. At 4:15 PM (15m past 4:00 PM -> expired)
+    const at415 = new Date(2026, 11, 17, 16, 15, 0);
+    const expExpired = app.computeCarryOverExpiry(parsedSingle.feeds, at415);
+    assert.equal(expExpired.status, 'expired');
+    assert.equal(expExpired.isExpired, true);
+    assert.equal(expExpired.isStale, false);
+    app.renderCarryOverExpiry(at415);
+    assert.ok(banner.className.includes('is-expired'));
+    assert.ok(banner.innerHTML.includes('Expired at'));
+    assert.ok(banner.innerHTML.includes('Expired 15m ago'));
+    assert.ok(banner.innerHTML.includes('discard leftover'));
+
+    // Global oz mode formats carry-over volume in oz
+    app.state.volUnit = 'oz';
+    app.renderCarryOverExpiry(at315);
+    assert.ok(banner.innerHTML.includes('0.9 oz carryover'));
+    app.state.volUnit = 'ml';
+
+    // 4. Stale (> 12h past expiry) hides the top banner automatically
+    const atNextMorning = new Date(2026, 11, 18, 6, 0, 0); // 14h after 4:00 PM expiry
+    const expStale = app.computeCarryOverExpiry(parsedSingle.feeds, atNextMorning);
+    assert.equal(expStale.isStale, true);
+    app.renderCarryOverExpiry(atNextMorning);
+    assert.ok(banner.className.includes('hidden'));
+
+    // 5. Chained carry-over: 1:00 PM (40 mL Carry Over) -> 1:45 PM (20 mL Carry Over)
+    // Clock stays anchored to original bottle start (1:00 PM -> expires 3:00 PM, NOT 3:45 PM!)
+    const csvChained = makeCSV([
+      ['12/17/2026 13:20:00', '100', '40', '1:00 PM', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      ['12/17/2026 14:05:00', '40', '20', '1:45 PM', '', '0', '', '', '', '', 'Carry Over', ''],
+    ]);
+    const parsedChained = app.processCSV(csvChained);
+    app.state.feeds = parsedChained.feeds;
+    app.state.daily = parsedChained.daily;
+    const at230 = new Date(2026, 11, 17, 14, 30, 0);
+    const expChain = app.computeCarryOverExpiry(parsedChained.feeds, at230);
+    assert.equal(expChain.isChained, true);
+    assert.equal(expChain.amountMl, 20);
+    assert.equal(expChain.originStartTime.getHours(), 13);
+    assert.equal(expChain.originStartTime.getMinutes(), 0);
+    assert.equal(expChain.expiresAt.getHours(), 15);
+    assert.equal(expChain.expiresAt.getMinutes(), 0);
+    assert.equal(expChain.status, 'soon'); // 30m remaining at 2:30 PM
+    app.renderCarryOverExpiry(at230);
+    assert.ok(banner.innerHTML.includes('Bottle started'));
+
+    // 6. Once consumed by a finished follow-up feed, expiration banner disappears
+    const csvConsumed = makeCSV([
+      ['12/17/2026 13:20:00', '100', '40', '1:00 PM', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      ['12/17/2026 14:05:00', '40', '0', '1:45 PM', '', '0', '', '', '', '', '', ''],
+    ]);
+    const parsedConsumed = app.processCSV(csvConsumed);
+    app.state.feeds = parsedConsumed.feeds;
+    app.state.daily = parsedConsumed.daily;
+    assert.equal(app.computeCarryOverExpiry(parsedConsumed.feeds, at230), null);
+    app.renderCarryOverExpiry(at230);
+    assert.ok(banner.className.includes('hidden'));
+
+    // 7. Inferred start time (blank Time Started -> Timestamp - 45 min) marks ~ approximate
+    const csvInferred = makeCSV([
+      ['12/17/2026 14:45:00', '100', '30', '', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+    ]);
+    const parsedInferred = app.processCSV(csvInferred);
+    app.state.feeds = parsedInferred.feeds;
+    app.state.daily = parsedInferred.daily;
+    const expInferred = app.computeCarryOverExpiry(parsedInferred.feeds, at315);
+    assert.equal(expInferred.isApprox, true);
+    assert.equal(expInferred.expiresAt.getHours(), 16);
+    assert.equal(expInferred.expiresAt.getMinutes(), 0);
+    app.renderCarryOverExpiry(at315);
+    assert.ok(banner.innerHTML.includes('(inferred)'));
+  });
 });
 
 function createLogSandbox() {
@@ -1615,6 +1731,9 @@ function createLogSandbox() {
   const bottlePresetChips = ['85', '90', '95', '100', '105', '110'].map((v) =>
     createMockNode('', { bottleMl: v })
   );
+  const timePresetChips = ['15', '20', '30', '40', 'auto45', '60', 'custom'].map((v) =>
+    createMockNode('', { timeMode: v })
+  );
 
   const sandbox = {
     console,
@@ -1661,6 +1780,9 @@ function createLogSandbox() {
         if (sel === '#bottle-ml-chips .log-chip') {
           return bottlePresetChips;
         }
+        if (sel === '#time-chips .log-chip') {
+          return timePresetChips;
+        }
         return [];
       },
       addEventListener() {},
@@ -1694,6 +1816,7 @@ function createLogSandbox() {
     getEl: makeEl,
     topupPresetChips,
     bottlePresetChips,
+    timePresetChips,
     LOG_HTML,
     LOG_JS,
     LOG_HTML_IDS,
@@ -2174,6 +2297,57 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
       settings: res1.defaults,
     });
     assert.ok(overTotal.error);
+  });
+
+  it('supports shorter Time Started chips (15m/20m/30m/40m/~45m/1h), 5m-2h slider, and custom manual entry', () => {
+    const { logApp, getEl, timePresetChips, LOG_HTML } = createLogSandbox();
+    logApp.initControls();
+
+    // Verify shorter chips and slider exist in log.html (and no expiration UI in the form)
+    for (const preset of ['15', '20', '30', '40', 'auto45', '60', 'custom']) {
+      assert.ok(LOG_HTML.includes(`data-time-mode="${preset}"`), `Expected time preset ${preset} in log.html`);
+    }
+    assert.ok(LOG_HTML.includes('id="input-time-slider"'));
+    assert.ok(!LOG_HTML.includes('carryover-expiry-banner'), 'Carry-over expiration belongs on dashboard only, not form');
+
+    const slider = getEl('input-time-slider');
+    const sliderWrap = getEl('time-slider-wrap');
+    const customPanel = getEl('custom-time-panel');
+
+    // Initial auto45 state keeps slider visible at 45
+    assert.equal(logApp.state.timeMode, 'auto45');
+    assert.equal(sliderWrap.classList.contains('hidden'), false);
+    assert.equal(customPanel.classList.contains('hidden'), true);
+    assert.equal(slider.value, '45');
+
+    // Tapping 15m chip updates timeMode and syncs slider to 15
+    const chip15 = timePresetChips.find((c) => c.dataset.timeMode === '15');
+    chip15.dispatch('click');
+    assert.equal(logApp.state.timeMode, '15');
+    assert.equal(slider.value, '15');
+    assert.equal(chip15.classList.contains('active'), true);
+
+    // Dragging slider to 25m updates timeMode='25', unhighlights non-matching chips, and resolves exact clock time
+    slider.value = '25';
+    slider.dispatch('input');
+    assert.equal(logApp.state.timeMode, '25');
+    assert.equal(chip15.classList.contains('active'), false);
+    const resolved25 = logApp.resolveSubmissionTime({
+      timeMode: '25',
+      now: new Date(2026, 11, 17, 15, 40, 0),
+    });
+    assert.equal(resolved25.timeStartedStr, '3:15 PM');
+    assert.equal(resolved25.feedDateParts, null);
+    assert.ok(resolved25.previewLabel.includes('3:15 PM'));
+    assert.ok(resolved25.previewLabel.includes('25m ago'));
+
+    // Switching to Custom hides slider and opens manual time/date pickers prefilled from previous 25m offset
+    const chipCustom = timePresetChips.find((c) => c.dataset.timeMode === 'custom');
+    chipCustom.dispatch('click');
+    assert.equal(logApp.state.timeMode, 'custom');
+    assert.equal(sliderWrap.classList.contains('hidden'), true);
+    assert.equal(customPanel.classList.contains('hidden'), false);
+    assert.ok(getEl('input-custom-time').value.length > 0);
   });
 });
 
