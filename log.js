@@ -34,11 +34,30 @@
   const DEFAULTS_STORAGE_KEY = 'po-log-defaults';
   const TIMER_STORAGE_KEY = 'po-active-feed-start';
   const WEIGHT_STORAGE_KEY = 'po-weight-g';
+  const LOG_VOL_UNIT_STORAGE_KEY = 'po-log-vol-unit';
   const DEFAULT_WEIGHT_GRAMS = 4624;
   const SIENA_DOB = { year: 2026, month: 10, day: 1 };
   const ML_PER_OZ = 29.5735;
+  const CLINICAL_ML_PER_OZ = 30; // Clinical 30 mL/oz (matches dashboard mL|oz toggle & 9A-12A check)
   const INFERRED_START_OFFSET_MIN = 45;
   const MAX_TIMER_AGE_MS = 6 * 60 * 60 * 1000; // ignore stale timers older than 6 hours
+
+  const BOTTLE_PRESETS = {
+    ml: [85, 90, 95, 100, 105, 110],
+    oz: [2.5, 3, 3.5, 4, 4.5, 5],
+  };
+  const TOPUP_PRESETS = {
+    ml: [0, 20, 30, 40, 50, 60],
+    oz: [0, 0.5, 1, 1.5, 2, 2.5],
+  };
+  const NF_PRESETS = {
+    ml: [0, 5, 10, 15, 20, 30, 40],
+    oz: [0, 0.25, 0.5, 0.75, 1, 1.5, 2],
+  };
+  const EMESIS_PRESETS = {
+    ml: ['', 2, 5, 10, 15, 25],
+    oz: ['', 0.1, 0.25, 0.5, 0.75, 1],
+  };
 
   const DAY_START_HOUR = 7; // 7:00 AM starts each 24-hour feeding cycle
   const DAY_START_MINUTES = DAY_START_HOUR * 60;
@@ -46,7 +65,7 @@
   const DREAM_FEED_END_HOUR = 24;
   const DREAM_FEED_START_CYCLE_MIN = (DREAM_FEED_START_HOUR - DAY_START_HOUR) * 60; // 120
   const DREAM_FEED_END_CYCLE_MIN = (DREAM_FEED_END_HOUR - DAY_START_HOUR) * 60; // 1020
-  const DREAM_FEED_ML_PER_OZ = 30; // Clinical 30 mL/oz
+  const DREAM_FEED_ML_PER_OZ = CLINICAL_ML_PER_OZ; // Clinical 30 mL/oz
   const DREAM_FEED_TARGET_OZ = 10;
   const DREAM_FEED_TARGET_ML = DREAM_FEED_TARGET_OZ * DREAM_FEED_ML_PER_OZ; // 300 mL
   const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -91,6 +110,11 @@
   const PRE_CUTOFF_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)']);
 
   const state = {
+    // Active input unit ('ml' | 'oz'); inputs convert on the fly while Google Form always submits mL
+    volUnit: 'ml',
+    // Canonical mL backing values for event inputs (prevents rounding drift when toggling mL <-> oz)
+    notFinishedMl: null,
+    emesisMl: null,
     // Baseline carried-forward settings from the live Google Sheet
     sheetDefaults: {
       bottleAmount: null,
@@ -120,12 +144,96 @@
     recentFeeds: [],
     synced: false,
     submitting: false,
-    timeMode: 'auto45', // 'timer' | 'auto45' | '30' | '60' | '75' | '90' | 'custom'
+    timeMode: 'auto45', // 'timer' | 'auto45' | '15' | '20' | '30' | '40' | '60' | 'custom'
     timerStartMs: null,
     selectedAdditions: new Set(),
     settingsOpen: false,
     todayStats: null,
   };
+
+  function loadSavedLogVolUnit() {
+    try {
+      const saved = localStorage.getItem(LOG_VOL_UNIT_STORAGE_KEY);
+      if (saved === 'oz' || saved === 'ml') return saved;
+    } catch (_) {
+      // ignore
+    }
+    return 'ml';
+  }
+
+  function saveLogVolUnit(unit) {
+    try {
+      localStorage.setItem(LOG_VOL_UNIT_STORAGE_KEY, unit === 'oz' ? 'oz' : 'ml');
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  function isOzMode() {
+    return state.volUnit === 'oz';
+  }
+
+  function mlToUnitVal(ml, unit = state.volUnit) {
+    if (ml === null || ml === undefined || !Number.isFinite(ml)) return null;
+    if (unit === 'oz') {
+      return Math.round((ml / CLINICAL_ML_PER_OZ) * 100) / 100;
+    }
+    return Math.round(ml * 10) / 10;
+  }
+
+  function unitValToMl(val, unit = state.volUnit) {
+    if (val === null || val === undefined || !Number.isFinite(val)) return null;
+    if (unit === 'oz') {
+      const raw = val * CLINICAL_ML_PER_OZ;
+      // Snap repeating-decimal oz values (e.g. 3.33 -> 99.9, 0.77 -> 23.1) cleanly to whole mL;
+      // preserve exact 0.5 mL increments for quarter-oz values (0.25 oz = 7.5 mL, 0.75 oz = 22.5 mL).
+      if (Math.abs(raw - Math.round(raw)) <= 0.15) return Math.round(raw);
+      return Math.round(raw * 2) / 2;
+    }
+    return Math.round(val * 10) / 10;
+  }
+
+  function formatInputValFromMl(ml, unit = state.volUnit) {
+    const v = mlToUnitVal(ml, unit);
+    return v === null ? '' : formatNumberCompact(v);
+  }
+
+  function formatLogVol(ml, unit = state.volUnit) {
+    const v = mlToUnitVal(ml, unit);
+    const label = unit === 'oz' ? 'oz' : 'mL';
+    if (v === null) return `— ${label}`;
+    return `${formatNumberCompact(v)} ${label}`;
+  }
+
+  function formatLogVolWithMl(ml, unit = state.volUnit) {
+    if (unit === 'oz') {
+      return `${formatLogVol(ml, 'oz')} (${formatNumberCompact(Math.round(ml * 10) / 10)} mL)`;
+    }
+    return formatLogVol(ml, 'ml');
+  }
+
+  function syncInputDisplay(inputEl, strVal) {
+    if (!inputEl) return;
+    inputEl.value = strVal;
+    if (inputEl.dataset) inputEl.dataset.syncedVal = strVal;
+  }
+
+  function readInputMl(inputEl, cachedMl) {
+    if (!inputEl) return cachedMl;
+    const raw = String(inputEl.value ?? '').trim();
+    if (raw === '') return null;
+    if (
+      cachedMl !== null &&
+      cachedMl !== undefined &&
+      inputEl.dataset &&
+      inputEl.dataset.syncedVal === raw
+    ) {
+      return cachedMl;
+    }
+    const parsed = parseNum(raw);
+    if (parsed === null) return null;
+    return unitValToMl(parsed, state.volUnit);
+  }
 
   // --- Shared parsing & date utilities (parity with app.js) ---
   function parseCSV(text) {
@@ -748,9 +856,9 @@
     return `${String(dateObj.getHours()).padStart(2, '0')}:${String(dateObj.getMinutes()).padStart(2, '0')}`;
   }
 
-  function formatNumberCompact(n) {
+  function formatNumberCompact(n, maxDecimals = 2) {
     if (!Number.isFinite(n)) return '';
-    return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(1)));
+    return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(maxDecimals)));
   }
 
   function formatElapsed(ms) {
@@ -1134,6 +1242,164 @@
     txt.textContent = text;
   }
 
+  function renderUnitChrome() {
+    const unit = state.volUnit;
+    const oz = unit === 'oz';
+
+    document.querySelectorAll('#log-vol-unit-toggle .seg-btn').forEach((btn) => {
+      const active = btn.dataset.volUnit === unit;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
+    const nfUnitEl = document.getElementById('nf-field-unit');
+    if (nfUnitEl) nfUnitEl.textContent = oz ? '(oz)' : '(mL)';
+
+    const emesisUnitEl = document.getElementById('emesis-field-unit');
+    if (emesisUnitEl) emesisUnitEl.textContent = oz ? '(oz)' : '(mL)';
+
+    const emesisInput = document.getElementById('input-emesis');
+    if (emesisInput) {
+      emesisInput.setAttribute('aria-label', oz ? 'Custom emesis in oz' : 'Custom emesis in mL');
+    }
+
+    const bottleMinusBtn = document.getElementById('bottle-minus-btn');
+    const bottlePlusBtn = document.getElementById('bottle-plus-btn');
+    if (bottleMinusBtn) {
+      bottleMinusBtn.textContent = oz ? '−0.5' : '−5';
+      bottleMinusBtn.setAttribute('aria-label', oz ? 'Decrease bottle volume by 0.5 oz' : 'Decrease bottle volume by 5 mL');
+    }
+    if (bottlePlusBtn) {
+      bottlePlusBtn.textContent = oz ? '+0.5' : '+5';
+      bottlePlusBtn.setAttribute('aria-label', oz ? 'Increase bottle volume by 0.5 oz' : 'Increase bottle volume by 5 mL');
+    }
+
+    const nfMinusBtn = document.getElementById('nf-minus-btn');
+    const nfPlusBtn = document.getElementById('nf-plus-btn');
+    if (nfMinusBtn) {
+      nfMinusBtn.textContent = oz ? '−0.25' : '−5';
+      nfMinusBtn.setAttribute('aria-label', oz ? 'Decrease leftover by 0.25 oz' : 'Decrease leftover by 5 mL');
+    }
+    if (nfPlusBtn) {
+      nfPlusBtn.textContent = oz ? '+0.25' : '+5';
+      nfPlusBtn.setAttribute('aria-label', oz ? 'Increase leftover by 0.25 oz' : 'Increase leftover by 5 mL');
+    }
+
+    const bottlePresets = BOTTLE_PRESETS[unit];
+    document.querySelectorAll('#bottle-ml-chips .log-chip').forEach((btn, idx) => {
+      if (idx >= bottlePresets.length) return;
+      const presetVal = bottlePresets[idx];
+      btn.dataset.bottleMl = formatNumberCompact(unitValToMl(presetVal, unit));
+      btn.textContent = formatNumberCompact(presetVal);
+    });
+
+    const topupPresets = TOPUP_PRESETS[unit];
+    let topupIdx = 0;
+    document.querySelectorAll('#topup-ml-chips .log-chip').forEach((btn) => {
+      if (btn.id === 'topup-to-normal-btn') return;
+      if (topupIdx >= topupPresets.length) return;
+      const presetVal = topupPresets[topupIdx++];
+      btn.dataset.topupMl = formatNumberCompact(unitValToMl(presetVal, unit));
+      btn.textContent = presetVal === 0 ? '0 · Leftover only' : `+${formatNumberCompact(presetVal)}`;
+    });
+
+    const nfPresets = NF_PRESETS[unit];
+    document.querySelectorAll('#nf-chips .log-chip').forEach((btn, idx) => {
+      if (idx >= nfPresets.length) return;
+      const presetVal = nfPresets[idx];
+      btn.dataset.nf = formatNumberCompact(unitValToMl(presetVal, unit));
+      btn.textContent = presetVal === 0 ? '0 · All Finished' : formatNumberCompact(presetVal);
+    });
+
+    const emesisPresets = EMESIS_PRESETS[unit];
+    document.querySelectorAll('#emesis-chips .log-chip').forEach((btn, idx) => {
+      if (idx >= emesisPresets.length) return;
+      const presetVal = emesisPresets[idx];
+      if (presetVal === '') {
+        btn.dataset.emesis = '';
+        btn.textContent = 'None';
+      } else {
+        btn.dataset.emesis = formatNumberCompact(unitValToMl(presetVal, unit));
+        btn.textContent = formatNumberCompact(presetVal);
+      }
+    });
+  }
+
+  function renderEmesisChips() {
+    const emesisInput = document.getElementById('input-emesis');
+    const raw = String(emesisInput ? emesisInput.value ?? '' : '').trim();
+    const emesisMl = raw === '' ? null : readInputMl(emesisInput, state.emesisMl);
+    document.querySelectorAll('#emesis-chips .log-chip').forEach((btn) => {
+      const v = btn.dataset.emesis;
+      if (v === '') {
+        btn.classList.toggle('active', raw === '' || emesisMl === 0);
+      } else {
+        btn.classList.toggle('active', raw !== '' && emesisMl !== null && Math.abs(emesisMl - Number(v)) < 0.01);
+      }
+    });
+  }
+
+  function setVolUnit(nextUnit) {
+    const unit = nextUnit === 'oz' ? 'oz' : 'ml';
+    const bottleInput = document.getElementById('input-bottle-ml');
+    const nfInput = document.getElementById('input-not-finished');
+    const emesisInput = document.getElementById('input-emesis');
+
+    // Snapshot any un-synced typed values into canonical mL BEFORE switching units
+    if (bottleInput) {
+      const rawBottle = String(bottleInput.value ?? '').trim();
+      if (isCarryOverActive()) {
+        if (rawBottle === '') {
+          state.addedBottleMl = 0;
+        } else {
+          const ml = readInputMl(bottleInput, state.addedBottleMl);
+          if (ml !== null && ml >= 0) state.addedBottleMl = ml;
+        }
+        state.settings.bottleAmount = getEffectiveBottleAmount();
+      } else {
+        if (rawBottle === '') {
+          state.settings.bottleAmount = null;
+        } else {
+          const ml = readInputMl(bottleInput, state.settings.bottleAmount);
+          if (ml !== null && ml > 0) state.settings.bottleAmount = ml;
+        }
+      }
+    }
+    if (nfInput) {
+      const rawNf = String(nfInput.value ?? '').trim();
+      state.notFinishedMl = rawNf === '' ? null : readInputMl(nfInput, state.notFinishedMl);
+    }
+    if (emesisInput) {
+      const rawEmesis = String(emesisInput.value ?? '').trim();
+      state.emesisMl = rawEmesis === '' ? null : readInputMl(emesisInput, state.emesisMl);
+    }
+
+    state.volUnit = unit;
+    saveLogVolUnit(unit);
+
+    // Immediately convert displayed input values on the fly
+    if (bottleInput) {
+      if (isCarryOverActive()) {
+        syncInputDisplay(bottleInput, state.addedBottleMl > 0 ? formatInputValFromMl(state.addedBottleMl, unit) : '');
+      } else {
+        const b = state.settings.bottleAmount;
+        syncInputDisplay(bottleInput, b !== null && b !== undefined ? formatInputValFromMl(b, unit) : '');
+      }
+    }
+    if (nfInput) {
+      syncInputDisplay(nfInput, state.notFinishedMl !== null ? formatInputValFromMl(state.notFinishedMl, unit) : '');
+    }
+    if (emesisInput) {
+      syncInputDisplay(emesisInput, state.emesisMl !== null ? formatInputValFromMl(state.emesisMl, unit) : '');
+    }
+
+    renderUnitChrome();
+    renderSettingsUI();
+    renderEmesisChips();
+    renderTodaySummary();
+    renderRecentFeeds();
+  }
+
   function renderTodaySummary() {
     const el = document.getElementById('log-today-summary');
     if (!el) return;
@@ -1149,6 +1415,7 @@
     const kcalPerOz = kcalPerOzFromFortOption(state.settings.fortification || state.sheetDefaults.fortification || 'None');
     const remainingKcal = Math.max(0, minKcal - t.digestedKcal);
     const remainingMl = remainingKcal > 0 ? Math.ceil(remainingKcal / (kcalPerOz / ML_PER_OZ)) : 0;
+    const remVolLabel = isOzMode() ? formatLogVol(remainingMl, 'oz') : `${remainingMl} mL`;
 
     const dreamMl = t.dreamDigestedMl || 0;
     const dreamOz = dreamMl / DREAM_FEED_ML_PER_OZ;
@@ -1170,12 +1437,12 @@
           : ` • 9A–12A: ${dreamOz.toFixed(1)}/${DREAM_FEED_TARGET_OZ} oz`;
 
     if (t.feeds === 0) {
-      el.textContent = `7 AM cycle: 0 kcal • ${minKcal} kcal (~${remainingMl} mL) needed in ${timeLeft}${dreamPart}`;
+      el.textContent = `7 AM cycle: 0 kcal • ${minKcal} kcal (~${remVolLabel}) needed in ${timeLeft}${dreamPart}`;
       return;
     }
     const goalPart = remainingKcal <= 0
       ? `Daily min ✓ (${timeLeft} left)`
-      : `${Math.round(remainingKcal)} kcal (~${remainingMl} mL) left in ${timeLeft}`;
+      : `${Math.round(remainingKcal)} kcal (~${remVolLabel}) left in ${timeLeft}`;
     el.textContent = `7 AM cycle: ${Math.round(t.digestedKcal)} kcal • ${goalPart}${dreamPart}`;
   }
 
@@ -1199,14 +1466,17 @@
         : 'Latest 5 feeds · run Apps Script setup() for Edit links';
     }
 
+    const oz = isOzMode();
     list.innerHTML = items
       .map((f) => {
         const when = `${f.isTodayCycle ? 'Today' : f.shortDate}${f.timeLabel ? ` · ${f.timeLabel}` : ''}`;
         const pct = f.effectiveBottleMl > 0 ? Math.round((f.amountPO / f.effectiveBottleMl) * 100) : null;
         const summary = f.isCarryOver
-          ? `${formatNumberCompact(f.amountPO)} mL PO (${formatNumberCompact(f.carriedOverMl)} mL carried over)`
-          : `${formatNumberCompact(f.amountPO)}/${formatNumberCompact(f.bottleMl)} mL${pct !== null ? ` (${pct}% PO)` : ''}`;
-        const emesisTxt = f.emesisMl > 0 ? ` · ${formatNumberCompact(f.emesisMl)} mL emesis` : '';
+          ? `${formatLogVol(f.amountPO)} PO (${formatLogVol(f.carriedOverMl)} carried over)`
+          : oz
+            ? `${formatInputValFromMl(f.amountPO)}/${formatLogVol(f.bottleMl)}${pct !== null ? ` (${pct}% PO)` : ''}`
+            : `${formatNumberCompact(f.amountPO)}/${formatNumberCompact(f.bottleMl)} mL${pct !== null ? ` (${pct}% PO)` : ''}`;
+        const emesisTxt = f.emesisMl > 0 ? ` · ${formatLogVol(f.emesisMl)} emesis` : '';
         const editBtn = f.editUrl
           ? `<a class="log-recent-edit" href="${escapeHtml(f.editUrl)}" target="_blank" rel="noopener noreferrer">Edit ↗</a>`
           : '';
@@ -1256,6 +1526,7 @@
 
   function renderSettingsUI() {
     const s = state.settings;
+    const oz = isOzMode();
     const hasPending = hasPendingCarryOver();
     const carryActive = isCarryOverActive();
     const carryMl = hasPending ? state.sheetDefaults.pendingCarryOverMl : 0;
@@ -1268,7 +1539,9 @@
 
     const bottleUnitEl = document.getElementById('bottle-field-unit');
     if (bottleUnitEl) {
-      bottleUnitEl.textContent = carryActive ? '(carryover + fresh mL)' : '(mL, excl. primer)';
+      bottleUnitEl.textContent = oz
+        ? carryActive ? '(carryover + fresh oz)' : '(oz, excl. primer)'
+        : carryActive ? '(carryover + fresh mL)' : '(mL, excl. primer)';
     }
 
     const chipRow = document.getElementById('carryover-chip-row');
@@ -1281,30 +1554,37 @@
     if (inputPrefix) inputPrefix.classList.toggle('hidden', !carryActive);
     if (carryActive) {
       if (chipText) {
-        chipText.textContent = `↳ ${formatNumberCompact(carryMl)} mL carried over`;
+        chipText.textContent = `↳ ${formatLogVol(carryMl)} carried over`;
       }
       if (totalPill) {
-        totalPill.textContent = addedMl > 0
-          ? `${formatNumberCompact(carryMl)} + ${formatNumberCompact(addedMl)} = ${formatNumberCompact(totalBottle)} mL`
-          : `Total: ${formatNumberCompact(totalBottle)} mL`;
+        if (addedMl > 0) {
+          totalPill.textContent = oz
+            ? `${formatInputValFromMl(carryMl)} + ${formatInputValFromMl(addedMl)} = ${formatLogVolWithMl(totalBottle)}`
+            : `${formatNumberCompact(carryMl)} + ${formatNumberCompact(addedMl)} = ${formatNumberCompact(totalBottle)} mL`;
+        } else {
+          totalPill.textContent = `Total: ${formatLogVolWithMl(totalBottle)}`;
+        }
         totalPill.classList.toggle('has-topup', addedMl > 0);
       }
     }
 
     const bottleInput = document.getElementById('input-bottle-ml');
     if (bottleInput) {
-      bottleInput.min = carryActive ? '0' : '1';
+      bottleInput.min = carryActive ? '0' : oz ? '0.1' : '1';
       bottleInput.placeholder = carryActive
         ? '0'
         : normalBottle
-          ? formatNumberCompact(normalBottle)
-          : '95';
+          ? formatInputValFromMl(normalBottle)
+          : oz ? '3' : '95';
       bottleInput.classList.toggle('has-prefix', carryActive);
       if (document.activeElement !== bottleInput) {
         if (carryActive) {
-          bottleInput.value = addedMl > 0 ? formatNumberCompact(addedMl) : '';
+          syncInputDisplay(bottleInput, addedMl > 0 ? formatInputValFromMl(addedMl) : '');
         } else {
-          bottleInput.value = s.bottleAmount !== null && s.bottleAmount !== undefined ? formatNumberCompact(s.bottleAmount) : '';
+          syncInputDisplay(
+            bottleInput,
+            s.bottleAmount !== null && s.bottleAmount !== undefined ? formatInputValFromMl(s.bottleAmount) : ''
+          );
         }
       }
     }
@@ -1312,9 +1592,9 @@
     const bottlePill = document.getElementById('bottle-size-pill');
     if (bottlePill) {
       if (carryActive && addedMl > 0) {
-        bottlePill.textContent = `of ${formatNumberCompact(totalBottle)} mL total`;
+        bottlePill.textContent = `of ${formatLogVolWithMl(totalBottle)} total`;
       } else if (totalBottle) {
-        bottlePill.textContent = `of ${formatNumberCompact(totalBottle)} mL bottle`;
+        bottlePill.textContent = `of ${formatLogVolWithMl(totalBottle)} bottle`;
       } else {
         bottlePill.textContent = 'bottle size —';
       }
@@ -1328,7 +1608,7 @@
     if (!carryActive) {
       document.querySelectorAll('#bottle-ml-chips .log-chip').forEach((btn) => {
         const val = Number(btn.dataset.bottleMl);
-        btn.classList.toggle('active', s.bottleAmount === val);
+        btn.classList.toggle('active', s.bottleAmount !== null && Math.abs(s.bottleAmount - val) < 0.01);
       });
     } else {
       const diffToNormal =
@@ -1341,8 +1621,10 @@
         topToNormalBtn.classList.toggle('hidden', !showTopNormal);
         if (showTopNormal) {
           topToNormalBtn.dataset.topupMl = formatNumberCompact(diffToNormal);
-          topToNormalBtn.textContent = `Top to ${formatNumberCompact(normalBottle)} (+${formatNumberCompact(diffToNormal)})`;
-          topToNormalBtn.classList.toggle('active', addedMl === diffToNormal);
+          topToNormalBtn.textContent = oz
+            ? `Top to ${formatLogVol(normalBottle)} (+${formatInputValFromMl(diffToNormal)})`
+            : `Top to ${formatNumberCompact(normalBottle)} (+${formatNumberCompact(diffToNormal)})`;
+          topToNormalBtn.classList.toggle('active', Math.abs(addedMl - diffToNormal) < 0.01);
         } else {
           topToNormalBtn.classList.remove('active');
         }
@@ -1350,9 +1632,9 @@
       document.querySelectorAll('#topup-ml-chips .log-chip').forEach((btn) => {
         if (btn.id === 'topup-to-normal-btn') return;
         const val = Number(btn.dataset.topupMl);
-        const dupOfNormal = val > 0 && diffToNormal > 0 && val === diffToNormal;
+        const dupOfNormal = val > 0 && diffToNormal > 0 && Math.abs(val - diffToNormal) < 0.01;
         btn.classList.toggle('hidden', dupOfNormal);
-        btn.classList.toggle('active', !dupOfNormal && addedMl === val);
+        btn.classList.toggle('active', !dupOfNormal && Math.abs(addedMl - val) < 0.01);
       });
     }
 
@@ -1361,7 +1643,7 @@
     const showRestore = hasPending && state.carryOverDismissed;
     if (restoreBar) restoreBar.classList.toggle('hidden', !showRestore);
     if (showRestore && restoreText) {
-      restoreText.textContent = `${formatNumberCompact(carryMl)} mL carryover available from last feed`;
+      restoreText.textContent = `${formatLogVol(carryMl)} carryover available from last feed`;
     }
 
     document.querySelectorAll('.log-seg-btn[data-setting]').forEach((btn) => {
@@ -1377,7 +1659,7 @@
     if (bottleTagEl) {
       if (carryActive) {
         bottleTagEl.textContent = addedMl > 0
-          ? `Carry over +${formatNumberCompact(addedMl)}`
+          ? `Carry over +${formatInputValFromMl(addedMl)}${oz ? ' oz' : ''}`
           : 'Carry over';
         bottleTagEl.classList.add('is-changed');
       } else {
@@ -1432,14 +1714,15 @@
     const inlineHint = document.getElementById('leftover-inline-hint');
     if (!previewEl || !nfInput) return;
 
+    const oz = isOzMode();
     const rawNf = String(nfInput.value ?? '').trim();
-    const nf = parseNum(rawNf);
+    const nf = rawNf === '' ? null : readInputMl(nfInput, state.notFinishedMl);
     const bottle = state.settings.bottleAmount;
 
-    // Sync NF quick chips
+    // Sync NF quick chips (comparing canonical mL)
     document.querySelectorAll('#nf-chips .log-chip').forEach((btn) => {
-      const v = btn.dataset.nf;
-      btn.classList.toggle('active', rawNf !== '' && Number(v) === nf);
+      const v = Number(btn.dataset.nf);
+      btn.classList.toggle('active', rawNf !== '' && nf !== null && Math.abs(v - nf) < 0.01);
     });
 
     const hasValidLeftover = nf !== null && nf > 0 && (!bottle || nf <= bottle);
@@ -1458,11 +1741,11 @@
         });
         if (inlineHint) {
           if (activeLeftover === 'Carry Over') {
-            inlineHint.textContent = `Next feed starts with ${formatNumberCompact(nf)} mL carryover · won't count against Siena`;
+            inlineHint.textContent = `Next feed starts with ${formatLogVol(nf)} carryover · won't count against Siena`;
           } else if (activeLeftover === 'Tubed') {
-            inlineHint.textContent = `${formatNumberCompact(nf)} mL tubed counts toward digested intake`;
+            inlineHint.textContent = `${formatLogVol(nf)} tubed counts toward digested intake`;
           } else {
-            inlineHint.textContent = `Tap Carry Over if saving this ${formatNumberCompact(nf)} mL for later`;
+            inlineHint.textContent = `Tap Carry Over if saving this ${formatLogVol(nf)} for later`;
           }
         }
       }
@@ -1470,7 +1753,7 @@
 
     if (rawNf === '' || nf === null) {
       previewEl.className = 'log-preview';
-      previewEl.innerHTML = 'Tap <strong>0 · All Finished</strong> or enter mL left in bottle';
+      previewEl.innerHTML = `Tap <strong>0 · All Finished</strong> or enter ${oz ? 'oz' : 'mL'} left in bottle`;
       return;
     }
 
@@ -1482,42 +1765,46 @@
 
     if (!bottle || bottle <= 0) {
       previewEl.className = 'log-preview';
-      previewEl.textContent = `${formatNumberCompact(nf)} mL not finished`;
+      previewEl.textContent = `${formatLogVolWithMl(nf)} not finished`;
       return;
     }
 
     if (nf > bottle) {
       previewEl.className = 'log-preview is-warn';
-      previewEl.textContent = `Exceeds ${formatNumberCompact(bottle)} mL bottle — check leftover or update Amount in Bottle above`;
+      previewEl.textContent = `Exceeds ${formatLogVol(bottle)} bottle — check leftover or update Amount in Bottle above`;
       return;
     }
 
-    const emesis = Math.max(0, parseNum(emesisInput ? emesisInput.value : '') || 0);
-    const po = Math.max(0, bottle - nf);
+    const rawEmesis = String(emesisInput ? emesisInput.value ?? '' : '').trim();
+    const emesis = rawEmesis === '' ? 0 : Math.max(0, readInputMl(emesisInput, state.emesisMl) || 0);
+    const po = Math.max(0, Math.round((bottle - nf) * 100) / 100);
     const isCarryOver = nf > 0 && activeLeftover === 'Carry Over';
     const isDiscarded = nf > 0 && activeLeftover === 'Discarded';
-    const effectiveBottle = isCarryOver ? Math.max(0, bottle - nf) : bottle;
+    const effectiveBottle = isCarryOver ? Math.max(0, Math.round((bottle - nf) * 100) / 100) : bottle;
     const discarded = isDiscarded ? nf : 0;
-    const digested = Math.max(0, effectiveBottle - discarded - emesis);
+    const digested = Math.max(0, Math.round((effectiveBottle - discarded - emesis) * 100) / 100);
     const kcalPerOz = kcalPerOzFromFortOption(state.settings.fortification || 'None');
     const kcal = Math.round(digested * (kcalPerOz / ML_PER_OZ));
-    const emesisNote = emesis > 0 ? ` • −${formatNumberCompact(emesis)} mL emesis` : '';
+    const emesisNote = emesis > 0 ? ` • −${formatLogVol(emesis)} emesis` : '';
 
     if (isCarryOver) {
       const tone = emesis >= 15 ? 'is-warn' : po > 0 && emesis === 0 ? 'is-good' : 'is-active';
       previewEl.className = `log-preview ${tone}`;
       previewEl.innerHTML =
-        `<strong>${formatNumberCompact(po)} mL PO • ${formatNumberCompact(nf)} mL carried over</strong>` +
-        ` • ${formatNumberCompact(digested)} mL digested (~${kcal} kcal)${emesisNote}`;
+        `<strong>${formatLogVol(po)} PO • ${formatLogVol(nf)} carried over</strong>` +
+        ` • ${formatLogVolWithMl(digested)} digested (~${kcal} kcal)${emesisNote}`;
       return;
     }
 
     const pctPo = Math.round((po / bottle) * 100);
     const tone = pctPo >= 85 && emesis === 0 ? 'is-good' : pctPo < 60 || emesis >= 15 ? 'is-warn' : 'is-active';
     previewEl.className = `log-preview ${tone}`;
+    const poHeadline = oz
+      ? `${formatInputValFromMl(po)} / ${formatLogVol(bottle)} PO (${pctPo}%)`
+      : `${formatNumberCompact(po)} / ${formatNumberCompact(bottle)} mL PO (${pctPo}%)`;
     previewEl.innerHTML =
-      `<strong>${formatNumberCompact(po)} / ${formatNumberCompact(bottle)} mL PO (${pctPo}%)</strong>` +
-      ` • ${formatNumberCompact(digested)} mL digested (~${kcal} kcal)${emesisNote}`;
+      `<strong>${poHeadline}</strong>` +
+      ` • ${formatLogVolWithMl(digested)} digested (~${kcal} kcal)${emesisNote}`;
   }
 
   function renderTimerAndTimeUI() {
@@ -1690,13 +1977,13 @@
     const nfInput = document.getElementById('input-not-finished');
     const emesisInput = document.getElementById('input-emesis');
     const noteInput = document.getElementById('input-note');
-    if (nfInput) nfInput.value = '';
-    if (emesisInput) emesisInput.value = '';
+    state.notFinishedMl = null;
+    state.emesisMl = null;
+    syncInputDisplay(nfInput, '');
+    syncInputDisplay(emesisInput, '');
     if (noteInput) noteInput.value = '';
 
-    document.querySelectorAll('#emesis-chips .log-chip').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.emesis === '');
-    });
+    renderEmesisChips();
 
     state.selectedAdditions.clear();
     document.querySelectorAll('#additions-chips .log-chip').forEach((btn) => {
@@ -1734,11 +2021,20 @@
     const submitBtn = document.getElementById('log-submit-btn');
     const submitLabel = document.getElementById('log-submit-label');
 
+    // Always submit canonical mL to Google Forms, even when the form is in oz mode
+    const rawNf = nfInput ? String(nfInput.value ?? '').trim() : '';
+    const nfMl = rawNf === '' ? '' : readInputMl(nfInput, state.notFinishedMl);
+    const notFinishedForPayload = rawNf === '' ? '' : nfMl !== null ? nfMl : rawNf;
+
+    const rawEmesis = emesisInput ? String(emesisInput.value ?? '').trim() : '';
+    const emesisMl = rawEmesis === '' ? '' : readInputMl(emesisInput, state.emesisMl);
+    const emesisForPayload = rawEmesis === '' ? '' : emesisMl !== null ? emesisMl : rawEmesis;
+
     const carryActive = isCarryOverActive();
     const built = buildFormPayload(
       {
-        notFinished: nfInput ? nfInput.value : '',
-        emesis: emesisInput ? emesisInput.value : '',
+        notFinished: notFinishedForPayload,
+        emesis: emesisForPayload,
         note: noteInput ? noteInput.value : '',
         additions: Array.from(state.selectedAdditions),
         timeMode: state.timeMode,
@@ -1813,18 +2109,21 @@
       }
 
       const b = built.meta.bottleAmount;
-      const po = b ? Math.max(0, b - built.meta.notFinished) : null;
+      const po = b ? Math.max(0, Math.round((b - built.meta.notFinished) * 100) / 100) : null;
       const pct = b ? Math.round((po / b) * 100) : null;
+      const oz = isOzMode();
       const headline = built.meta.isCarryOver
-        ? `Feed logged — ${formatNumberCompact(po)} mL PO (${formatNumberCompact(built.meta.carriedOverMl)} mL carried over)`
+        ? `Feed logged — ${formatLogVol(po)} PO (${formatLogVol(built.meta.carriedOverMl)} carried over)`
         : b
-          ? `Feed logged — ${formatNumberCompact(po)} / ${formatNumberCompact(b)} mL (${pct}% PO)`
+          ? oz
+            ? `Feed logged — ${formatInputValFromMl(po)} / ${formatLogVol(b)} (${pct}% PO)`
+            : `Feed logged — ${formatNumberCompact(po)} / ${formatNumberCompact(b)} mL (${pct}% PO)`
           : 'Feed logged!';
       const topupSuffix = built.meta.usedCarryOver && built.meta.addedFreshMl > 0
-        ? ` • ${formatNumberCompact(built.meta.carryOverBaseMl)} mL carryover + ${formatNumberCompact(built.meta.addedFreshMl)} mL fresh`
+        ? ` • ${formatLogVol(built.meta.carryOverBaseMl)} carryover + ${formatLogVol(built.meta.addedFreshMl)} fresh`
         : '';
       const carrySuffix = built.meta.isCarryOver
-        ? ` • Next feed starts with ${formatNumberCompact(built.meta.carriedOverMl)} mL carryover`
+        ? ` • Next feed starts with ${formatLogVol(built.meta.carriedOverMl)} carryover`
         : '';
       const changedSuffix = !built.meta.isCarryOver && built.meta.sentSettings.length
         ? ` • Updated: ${built.meta.sentSettings.join(', ')}`
@@ -1866,6 +2165,8 @@
   }
 
   function initControls() {
+    state.volUnit = loadSavedLogVolUnit();
+
     // Load cached defaults immediately for zero-wait mobile UX
     const cached = loadCachedDefaults();
     if (cached) {
@@ -1892,6 +2193,13 @@
       state.timerStartMs = savedTimer;
       state.timeMode = 'timer';
     }
+
+    // On-the-fly mL | oz input converter toggle
+    document.querySelectorAll('#log-vol-unit-toggle .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setVolUnit(btn.dataset.volUnit);
+      });
+    });
 
     // Theme toggle (shared po-theme localStorage key with index.html)
     document.getElementById('log-theme-btn').addEventListener('click', () => {
@@ -1925,28 +2233,45 @@
       renderTimerAndTimeUI();
     });
 
-    // Amount Not Finished controls
+    // Amount Not Finished controls (stored in canonical mL; displayed in state.volUnit)
     const nfInput = document.getElementById('input-not-finished');
-    nfInput.addEventListener('input', () => renderFeedPreview());
+    nfInput.addEventListener('input', () => {
+      const raw = String(nfInput.value ?? '').trim();
+      if (raw === '') {
+        state.notFinishedMl = null;
+        if (nfInput.dataset) nfInput.dataset.syncedVal = '';
+      } else {
+        const parsed = parseNum(raw);
+        state.notFinishedMl = parsed !== null ? unitValToMl(parsed, state.volUnit) : null;
+        if (nfInput.dataset) nfInput.dataset.syncedVal = raw;
+      }
+      renderFeedPreview();
+    });
 
     document.getElementById('nf-minus-btn').addEventListener('click', () => {
-      const cur = parseNum(nfInput.value);
-      const next = Math.max(0, (cur === null ? 0 : cur) - 5);
-      nfInput.value = formatNumberCompact(next);
+      const stepMl = isOzMode() ? CLINICAL_ML_PER_OZ * 0.25 : 5;
+      const curMl = readInputMl(nfInput, state.notFinishedMl);
+      const nextMl = Math.max(0, Math.round(((curMl === null ? 0 : curMl) - stepMl) * 10) / 10);
+      state.notFinishedMl = nextMl;
+      syncInputDisplay(nfInput, formatInputValFromMl(nextMl));
       renderFeedPreview();
     });
 
     document.getElementById('nf-plus-btn').addEventListener('click', () => {
-      const cur = parseNum(nfInput.value);
-      const max = getEffectiveBottleAmount() || 300;
-      const next = Math.min(max, (cur === null ? 0 : cur) + 5);
-      nfInput.value = formatNumberCompact(next);
+      const stepMl = isOzMode() ? CLINICAL_ML_PER_OZ * 0.25 : 5;
+      const curMl = readInputMl(nfInput, state.notFinishedMl);
+      const maxMl = getEffectiveBottleAmount() || 300;
+      const nextMl = Math.min(maxMl, Math.round(((curMl === null ? 0 : curMl) + stepMl) * 10) / 10);
+      state.notFinishedMl = nextMl;
+      syncInputDisplay(nfInput, formatInputValFromMl(nextMl));
       renderFeedPreview();
     });
 
     document.querySelectorAll('#nf-chips .log-chip').forEach((btn) => {
       btn.addEventListener('click', () => {
-        nfInput.value = btn.dataset.nf;
+        const ml = parseNum(btn.dataset.nf);
+        state.notFinishedMl = ml !== null ? ml : 0;
+        syncInputDisplay(nfInput, formatInputValFromMl(state.notFinishedMl));
         renderFeedPreview();
       });
     });
@@ -1959,23 +2284,35 @@
       });
     });
 
-    // Emesis controls
+    // Emesis controls (stored in canonical mL; displayed in state.volUnit)
     const emesisInput = document.getElementById('input-emesis');
-    const syncEmesisChips = () => {
+    emesisInput.addEventListener('input', () => {
       const raw = String(emesisInput.value ?? '').trim();
-      document.querySelectorAll('#emesis-chips .log-chip').forEach((btn) => {
-        const v = btn.dataset.emesis;
-        if (v === '') btn.classList.toggle('active', raw === '' || Number(raw) === 0);
-        else btn.classList.toggle('active', raw !== '' && Number(raw) === Number(v));
-      });
+      if (raw === '') {
+        state.emesisMl = null;
+        if (emesisInput.dataset) emesisInput.dataset.syncedVal = '';
+      } else {
+        const parsed = parseNum(raw);
+        state.emesisMl = parsed !== null ? unitValToMl(parsed, state.volUnit) : null;
+        if (emesisInput.dataset) emesisInput.dataset.syncedVal = raw;
+      }
+      renderEmesisChips();
       renderFeedPreview();
-    };
-    emesisInput.addEventListener('input', syncEmesisChips);
+    });
 
     document.querySelectorAll('#emesis-chips .log-chip').forEach((btn) => {
       btn.addEventListener('click', () => {
-        emesisInput.value = btn.dataset.emesis;
-        syncEmesisChips();
+        const raw = btn.dataset.emesis;
+        if (raw === '') {
+          state.emesisMl = null;
+          syncInputDisplay(emesisInput, '');
+        } else {
+          const ml = parseNum(raw);
+          state.emesisMl = ml !== null ? ml : null;
+          syncInputDisplay(emesisInput, ml !== null ? formatInputValFromMl(ml) : '');
+        }
+        renderEmesisChips();
+        renderFeedPreview();
       });
     });
 
@@ -2040,84 +2377,93 @@
       if (settingsChevron) settingsChevron.textContent = state.settingsOpen ? '▴' : '▾';
     });
 
-    // Amount in Bottle (fresh bottle mode OR additive fresh top-up when carry-over chip is active)
+    // Amount in Bottle (fresh bottle mode OR additive fresh top-up when carry-over chip is active; canonical mL)
     const bottleInput = document.getElementById('input-bottle-ml');
-    const setFreshBottleAmount = (val, syncInput = false) => {
-      const raw = String(val ?? '').trim();
-      if (raw === '') {
+    const setFreshBottleMl = (mlVal, syncInput = false) => {
+      if (mlVal === null || mlVal === undefined || mlVal === '') {
         state.settings.bottleAmount = null;
         state.dirtySettings.add('bottleAmount');
-        if (syncInput && bottleInput) bottleInput.value = '';
+        if (syncInput && bottleInput) syncInputDisplay(bottleInput, '');
         renderSettingsUI();
         return;
       }
-      const n = parseNum(raw);
+      const n = typeof mlVal === 'number' ? mlVal : parseNum(mlVal);
       if (n !== null && n > 0) {
         state.settings.bottleAmount = n;
         state.dirtySettings.add('bottleAmount');
-        if (syncInput && bottleInput) bottleInput.value = formatNumberCompact(n);
+        if (syncInput && bottleInput) syncInputDisplay(bottleInput, formatInputValFromMl(n));
         renderSettingsUI();
       }
     };
-    const setAddedFreshAmount = (val, syncInput = false) => {
-      const raw = String(val ?? '').trim();
-      if (raw === '') {
+    const setAddedFreshMl = (mlVal, syncInput = false) => {
+      if (mlVal === null || mlVal === undefined || mlVal === '') {
         state.addedBottleMl = 0;
         state.settings.bottleAmount = getEffectiveBottleAmount();
         state.dirtySettings.add('bottleAmount');
-        if (syncInput && bottleInput) bottleInput.value = '';
+        if (syncInput && bottleInput) syncInputDisplay(bottleInput, '');
         renderSettingsUI();
         return;
       }
-      const n = parseNum(raw);
+      const n = typeof mlVal === 'number' ? mlVal : parseNum(mlVal);
       if (n !== null && n >= 0) {
         state.addedBottleMl = n;
         state.settings.bottleAmount = getEffectiveBottleAmount();
         state.dirtySettings.add('bottleAmount');
-        if (syncInput && bottleInput) bottleInput.value = n > 0 ? formatNumberCompact(n) : '';
+        if (syncInput && bottleInput) syncInputDisplay(bottleInput, n > 0 ? formatInputValFromMl(n) : '');
         renderSettingsUI();
       }
     };
 
     bottleInput.addEventListener('input', () => {
+      const raw = String(bottleInput.value ?? '').trim();
+      if (raw === '') {
+        if (bottleInput.dataset) bottleInput.dataset.syncedVal = '';
+        if (isCarryOverActive()) setAddedFreshMl(null, false);
+        else setFreshBottleMl(null, false);
+        return;
+      }
+      const parsed = parseNum(raw);
+      if (parsed === null) return;
+      const ml = unitValToMl(parsed, state.volUnit);
+      if (bottleInput.dataset) bottleInput.dataset.syncedVal = raw;
       if (isCarryOverActive()) {
-        setAddedFreshAmount(bottleInput.value, false);
+        setAddedFreshMl(ml, false);
       } else {
-        setFreshBottleAmount(bottleInput.value, false);
+        setFreshBottleMl(ml, false);
       }
     });
     document.getElementById('bottle-minus-btn').addEventListener('click', () => {
+      const stepMl = isOzMode() ? CLINICAL_ML_PER_OZ * 0.5 : 5;
       if (isCarryOverActive()) {
         const cur = state.addedBottleMl || 0;
-        setAddedFreshAmount(Math.max(0, cur - 5), true);
+        setAddedFreshMl(Math.max(0, Math.round((cur - stepMl) * 10) / 10), true);
       } else {
         const cur = state.settings.bottleAmount || state.sheetDefaults.bottleAmount || 95;
-        setFreshBottleAmount(Math.max(10, cur - 5), true);
+        setFreshBottleMl(Math.max(10, Math.round((cur - stepMl) * 10) / 10), true);
       }
     });
     document.getElementById('bottle-plus-btn').addEventListener('click', () => {
+      const stepMl = isOzMode() ? CLINICAL_ML_PER_OZ * 0.5 : 5;
       if (isCarryOverActive()) {
         const cur = state.addedBottleMl || 0;
-        setAddedFreshAmount(Math.min(300, cur + 5), true);
+        setAddedFreshMl(Math.min(300, Math.round((cur + stepMl) * 10) / 10), true);
       } else {
         const cur = state.settings.bottleAmount || state.sheetDefaults.bottleAmount || 95;
-        setFreshBottleAmount(Math.min(300, cur + 5), true);
+        setFreshBottleMl(Math.min(300, Math.round((cur + stepMl) * 10) / 10), true);
       }
     });
     document.querySelectorAll('#bottle-ml-chips .log-chip').forEach((btn) => {
-      btn.addEventListener('click', () => setFreshBottleAmount(btn.dataset.bottleMl, true));
+      btn.addEventListener('click', () => setFreshBottleMl(parseNum(btn.dataset.bottleMl), true));
     });
     document.querySelectorAll('#topup-ml-chips .log-chip').forEach((btn) => {
-      btn.addEventListener('click', () => setAddedFreshAmount(btn.dataset.topupMl, true));
+      btn.addEventListener('click', () => setAddedFreshMl(parseNum(btn.dataset.topupMl), true));
     });
     document.getElementById('dismiss-carryover-btn').addEventListener('click', () => {
       state.carryOverDismissed = true;
       state.addedBottleMl = 0;
       state.settings.bottleAmount = state.sheetDefaults.bottleAmount;
       state.dirtySettings.add('bottleAmount');
-      if (bottleInput) {
-        bottleInput.value = state.settings.bottleAmount ? formatNumberCompact(state.settings.bottleAmount) : '';
-      }
+      syncInputDisplay(bottleInput, state.settings.bottleAmount ? formatInputValFromMl(state.settings.bottleAmount) : '');
       renderSettingsUI();
     });
     document.getElementById('restore-carryover-btn').addEventListener('click', () => {
@@ -2125,7 +2471,7 @@
       state.addedBottleMl = 0;
       state.settings.bottleAmount = state.sheetDefaults.pendingCarryOverMl;
       state.dirtySettings.delete('bottleAmount');
-      if (bottleInput) bottleInput.value = '';
+      syncInputDisplay(bottleInput, '');
       renderSettingsUI();
     });
 
@@ -2158,7 +2504,9 @@
       renderTodaySummary();
     }, 15000);
 
+    renderUnitChrome();
     renderSettingsUI();
+    renderEmesisChips();
     renderTimerAndTimeUI();
     renderFeedPreview();
   }

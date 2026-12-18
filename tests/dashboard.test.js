@@ -1863,7 +1863,7 @@ describe('Charts, table & theme rendering invariants', () => {
   });
 });
 
-function createLogSandbox() {
+function createLogSandbox(opts = {}) {
   const LOG_HTML = fs.readFileSync(path.join(ROOT, 'log.html'), 'utf8');
   const LOG_JS = fs.readFileSync(path.join(ROOT, 'log.js'), 'utf8');
   const LOG_HTML_IDS = new Set([...LOG_HTML.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
@@ -1915,11 +1915,18 @@ function createLogSandbox() {
     return elements.get(id);
   }
 
+  const volUnitBtns = ['ml', 'oz'].map((v) => createMockNode('', { volUnit: v }));
   const topupPresetChips = ['0', '20', '30', '40', '50', '60'].map((v) =>
     createMockNode('', { topupMl: v })
   );
   const bottlePresetChips = ['85', '90', '95', '100', '105', '110'].map((v) =>
     createMockNode('', { bottleMl: v })
+  );
+  const nfPresetChips = ['0', '5', '10', '15', '20', '30', '40'].map((v) =>
+    createMockNode('', { nf: v })
+  );
+  const emesisPresetChips = ['', '2', '5', '10', '15', '25'].map((v) =>
+    createMockNode('', { emesis: v })
   );
   const timePresetChips = ['15', '20', '30', '40', 'auto45', '60', 'custom'].map((v) =>
     createMockNode('', { timeMode: v })
@@ -1939,11 +1946,12 @@ function createLogSandbox() {
     Error,
     Promise,
     URLSearchParams,
-    setTimeout,
+    setTimeout: opts.fastTimers ? (fn) => { fn(); return 0; } : setTimeout,
     clearTimeout,
     setInterval: () => 0,
     clearInterval: () => {},
     encodeURIComponent,
+    fetch: opts.fetchImpl || (async () => ({ ok: false, text: async () => '' })),
     localStorage: {
       getItem: (k) => (storage.has(k) ? storage.get(k) : null),
       setItem: (k, v) => storage.set(k, String(v)),
@@ -1964,11 +1972,20 @@ function createLogSandbox() {
       createElement: () => ({}),
       getElementById: (id) => makeEl(id),
       querySelectorAll: (sel) => {
+        if (sel === '#log-vol-unit-toggle .seg-btn') {
+          return volUnitBtns;
+        }
         if (sel === '#topup-ml-chips .log-chip') {
           return [...topupPresetChips, makeEl('topup-to-normal-btn')];
         }
         if (sel === '#bottle-ml-chips .log-chip') {
           return bottlePresetChips;
+        }
+        if (sel === '#nf-chips .log-chip') {
+          return nfPresetChips;
+        }
+        if (sel === '#emesis-chips .log-chip') {
+          return emesisPresetChips;
         }
         if (sel === '#time-chips .log-chip') {
           return timePresetChips;
@@ -1993,8 +2010,13 @@ function createLogSandbox() {
       mapLeftoverToFormOption,
       applySheetResult,
       renderSettingsUI,
+      renderFeedPreview,
       isCarryOverActive,
       getEffectiveBottleAmount,
+      setVolUnit,
+      mlToUnitVal,
+      unitValToMl,
+      handleSubmit,
       initControls,
       state,
     };`
@@ -2004,9 +2026,13 @@ function createLogSandbox() {
   return {
     logApp: sandbox.__exports,
     getEl: makeEl,
+    volUnitBtns,
     topupPresetChips,
     bottlePresetChips,
+    nfPresetChips,
+    emesisPresetChips,
     timePresetChips,
+    storage,
     LOG_HTML,
     LOG_JS,
     LOG_HTML_IDS,
@@ -2538,6 +2564,151 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     assert.equal(sliderWrap.classList.contains('hidden'), true);
     assert.equal(customPanel.classList.contains('hidden'), false);
     assert.ok(getEl('input-custom-time').value.length > 0);
+  });
+
+  it('converts form inputs on the fly between oz and mL without rounding drift and always submits canonical mL', async () => {
+    const submittedPayloads = [];
+    const {
+      logApp,
+      getEl,
+      volUnitBtns,
+      bottlePresetChips,
+      nfPresetChips,
+      emesisPresetChips,
+      storage,
+      LOG_HTML,
+    } = createLogSandbox({
+      fastTimers: true,
+      fetchImpl: async (url, init) => {
+        if (init && init.method === 'POST') {
+          submittedPayloads.push(init.body);
+          return { ok: true, text: async () => '' };
+        }
+        return { ok: false, text: async () => '' };
+      },
+    });
+
+    assert.ok(LOG_HTML.includes('id="log-vol-unit-toggle"'), 'Expected mL | oz toggle in log.html');
+    logApp.initControls();
+
+    const header = [
+      'Timestamp',
+      'Amount in Bottle ',
+      'Amount Not Finished',
+      'Time Started',
+      'Date to count feed for',
+      'Emesis (mL)',
+      'Additions',
+      'Bottle',
+      'Nipple',
+      'Note',
+      'What was done with the leftovers?',
+      'Milk Fortification',
+    ];
+    const baseRows = [
+      header,
+      ['12/18/2026 8:45:00', '95', '0', '', '', '0', '', 'Narrow', 'T', '', 'Discarded', 'None'],
+    ];
+    logApp.applySheetResult(logApp.extractLatestDefaults(baseRows, new Date(2026, 11, 18, 11, 0, 0)));
+
+    const mlBtn = volUnitBtns.find((b) => b.dataset.volUnit === 'ml');
+    const ozBtn = volUnitBtns.find((b) => b.dataset.volUnit === 'oz');
+    const bottleInput = getEl('input-bottle-ml');
+    const nfInput = getEl('input-not-finished');
+    const emesisInput = getEl('input-emesis');
+
+    // Exact user workflow: switch to oz -> enter 3.5 oz bottle -> flip back to mL -> bottle turns into 105 -> enter 23 mL remaining
+    ozBtn.dispatch('click');
+    assert.equal(logApp.state.volUnit, 'oz');
+    assert.equal(storage.get('po-log-vol-unit'), 'oz');
+    assert.equal(getEl('bottle-field-unit').textContent, '(oz, excl. primer)');
+    assert.equal(getEl('nf-field-unit').textContent, '(oz)');
+    assert.equal(getEl('emesis-field-unit').textContent, '(oz)');
+    assert.equal(getEl('bottle-minus-btn').textContent, '−0.5');
+    assert.equal(getEl('nf-plus-btn').textContent, '+0.25');
+    assert.equal(bottlePresetChips[2].textContent, '3.5');
+    assert.equal(bottlePresetChips[2].dataset.bottleMl, '105');
+
+    bottleInput.value = '3.5';
+    bottleInput.dispatch('input');
+    assert.equal(logApp.state.settings.bottleAmount, 105);
+    assert.equal(getEl('bottle-size-pill').textContent, 'of 3.5 oz (105 mL) bottle');
+
+    mlBtn.dispatch('click');
+    assert.equal(logApp.state.volUnit, 'ml');
+    assert.equal(bottleInput.value, '105');
+    assert.equal(getEl('bottle-field-unit').textContent, '(mL, excl. primer)');
+    assert.equal(getEl('bottle-minus-btn').textContent, '−5');
+    assert.equal(getEl('nf-plus-btn').textContent, '+5');
+
+    nfInput.value = '23';
+    nfInput.dispatch('input');
+    assert.equal(logApp.state.notFinishedMl, 23);
+    assert.ok(getEl('log-feed-preview').innerHTML.includes('82 / 105 mL PO (78%)'));
+    assert.ok(getEl('log-feed-preview').innerHTML.includes('82 mL digested'));
+
+    // Zero rounding drift round-trip: 23 mL -> 0.77 oz -> back to exact 23 mL (and 105 mL -> 3.5 oz -> 105 mL)
+    ozBtn.dispatch('click');
+    assert.equal(bottleInput.value, '3.5');
+    assert.equal(nfInput.value, '0.77');
+    assert.ok(getEl('log-feed-preview').innerHTML.includes('2.73 / 3.5 oz PO (78%)'));
+    assert.ok(getEl('log-feed-preview').innerHTML.includes('2.73 oz (82 mL) digested'));
+    mlBtn.dispatch('click');
+    assert.equal(bottleInput.value, '105');
+    assert.equal(nfInput.value, '23');
+    assert.equal(logApp.state.notFinishedMl, 23);
+
+    // Steppers and quick chips in oz mode: bottle ±0.5 oz (15 mL), leftover ±0.25 oz (7.5 mL), emesis 0.5 oz (15 mL)
+    ozBtn.dispatch('click');
+    getEl('bottle-plus-btn').dispatch('click'); // 3.5 -> 4 oz (120 mL)
+    assert.equal(bottleInput.value, '4');
+    assert.equal(logApp.state.settings.bottleAmount, 120);
+    getEl('bottle-minus-btn').dispatch('click'); // 4 -> 3.5 oz (105 mL)
+    assert.equal(bottleInput.value, '3.5');
+    assert.equal(logApp.state.settings.bottleAmount, 105);
+
+    nfPresetChips[0].dispatch('click'); // 0
+    assert.equal(nfInput.value, '0');
+    getEl('nf-plus-btn').dispatch('click'); // +0.25 oz (7.5 mL)
+    assert.equal(nfInput.value, '0.25');
+    assert.equal(logApp.state.notFinishedMl, 7.5);
+
+    const emesisHalfOzChip = emesisPresetChips.find((c) => c.textContent === '0.5');
+    assert.ok(emesisHalfOzChip);
+    assert.equal(emesisHalfOzChip.dataset.emesis, '15');
+    emesisHalfOzChip.dispatch('click');
+    assert.equal(emesisInput.value, '0.5');
+    assert.equal(logApp.state.emesisMl, 15);
+
+    // Submitting directly in oz mode posts exact canonical mL to Google Form
+    await logApp.handleSubmit({ preventDefault() {} });
+    assert.equal(submittedPayloads.length, 1);
+    const params = submittedPayloads[0];
+    assert.equal(params.get(logApp.ENTRIES.bottleAmount), '105');
+    assert.equal(params.get(logApp.ENTRIES.notFinished), '7.5');
+    assert.equal(params.get(logApp.ENTRIES.emesis), '15');
+
+    // Carry-over chip + fresh top-up conversion across oz <-> mL (27 mL carryover + 1 oz fresh = 57 mL)
+    const carryRows = [
+      header,
+      ['12/18/2026 9:00:00', '105', '27', '', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+    ];
+    logApp.applySheetResult(logApp.extractLatestDefaults(carryRows, new Date(2026, 11, 18, 11, 0, 0)));
+    assert.equal(logApp.state.volUnit, 'oz');
+    assert.equal(getEl('carryover-chip-text').textContent, '↳ 0.9 oz carried over');
+    assert.equal(getEl('bottle-field-unit').textContent, '(carryover + fresh oz)');
+    assert.equal(getEl('topup-to-normal-btn').textContent, 'Top to 3.5 oz (+2.6)');
+
+    bottleInput.value = '1';
+    bottleInput.dispatch('input');
+    assert.equal(logApp.state.addedBottleMl, 30);
+    assert.equal(logApp.getEffectiveBottleAmount(), 57);
+    assert.equal(getEl('carryover-total-pill').textContent, '0.9 + 1 = 1.9 oz (57 mL)');
+
+    mlBtn.dispatch('click');
+    assert.equal(bottleInput.value, '30');
+    assert.equal(getEl('carryover-chip-text').textContent, '↳ 27 mL carried over');
+    assert.equal(getEl('carryover-total-pill').textContent, '27 + 30 = 57 mL');
   });
 });
 

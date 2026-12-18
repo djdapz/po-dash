@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261217-5" />
+  <link rel="stylesheet" href="styles.css?v=20261218-1" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -37,6 +37,11 @@
       </div>
 
       <div class="topbar-controls">
+        <div class="segmented" id="log-vol-unit-toggle" role="group" aria-label="Input volume unit">
+          <button type="button" class="seg-btn active" data-vol-unit="ml">mL</button>
+          <button type="button" class="seg-btn" data-vol-unit="oz">oz</button>
+        </div>
+
         <a class="nav-pill-btn" href="index.html">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 3v18h18" />
@@ -173,7 +178,7 @@
         <!-- Amount Not Finished -->
         <div class="log-field">
           <div class="log-field-head">
-            <label class="log-label" for="input-not-finished">Amount Not Finished <span class="log-unit">(mL)</span></label>
+            <label class="log-label" for="input-not-finished">Amount Not Finished <span class="log-unit" id="nf-field-unit">(mL)</span></label>
             <span class="log-field-badge" id="bottle-size-pill">of — mL bottle</span>
           </div>
 
@@ -225,7 +230,7 @@
         <!-- Emesis -->
         <div class="log-field">
           <div class="log-field-head">
-            <label class="log-label" for="input-emesis">Emesis / Spit-up <span class="log-unit">(mL)</span></label>
+            <label class="log-label" for="input-emesis">Emesis / Spit-up <span class="log-unit" id="emesis-field-unit">(mL)</span></label>
             <span class="log-field-hint">Leave blank if none</span>
           </div>
 
@@ -432,6 +437,6 @@
     </footer>
   </div>
 
-  <script src="log.js?v=20261217-5"></script>
+  <script src="log.js?v=20261218-1"></script>
 </body>
 </html>
