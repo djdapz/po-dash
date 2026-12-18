@@ -1367,6 +1367,110 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(getEl('kpi-dream-section').innerHTML.includes('✓ ~4 AM'));
   });
 
+  it("computes and renders Lurie 800 mL/day gold pace and Yesterday's same-time pace across mL and oz modes", () => {
+    const { app, getEl } = createAppSandbox();
+    const header = [
+      'Timestamp',
+      'Amount in Bottle ',
+      'Amount Not Finished',
+      'Time Started',
+      'Date to count feed for',
+      'Emesis (mL)',
+      'Additions',
+      'Bottle',
+      'Nipple',
+      'Note',
+      'What was done with the leftovers?',
+      'Milk Fortification',
+    ];
+    const rows = [
+      header,
+      // Yesterday (Dec 14 7 AM cycle): 8:00 AM (100), 11:00 AM (110), 2:30 PM (95), 8:00 PM (120), 4:00 AM Dec 15 (105 -> rolls to Dec 14) = 530 mL total
+      ['12/14/2026 8:30:00', '100', '0', '8:00 AM', '12/14/2026', '0', '', 'Narrow', 'T', '', 'Discarded', 'None'],
+      ['12/14/2026 11:30:00', '110', '0', '11:00 AM', '12/14/2026', '0', '', '', '', '', '', ''],
+      ['12/14/2026 15:00:00', '95', '0', '2:30 PM', '12/14/2026', '0', '', '', '', '', '', ''],
+      ['12/14/2026 20:30:00', '120', '0', '8:00 PM', '12/14/2026', '0', '', '', '', '', '', ''],
+      ['12/15/2026 4:30:00', '105', '0', '4:00 AM', '12/15/2026', '0', '', '', '', '', '', ''],
+      // Today (Dec 15 7 AM cycle): 8:30 AM (120), 12:00 PM (115), 3:00 PM (115) = 350 mL so far
+      ['12/15/2026 9:00:00', '120', '0', '8:30 AM', '12/15/2026', '0', '', '', '', '', '', ''],
+      ['12/15/2026 12:30:00', '115', '0', '12:00 PM', '12/15/2026', '0', '', '', '', '', '', ''],
+      ['12/15/2026 15:30:00', '115', '0', '3:00 PM', '12/15/2026', '0', '', '', '', '', '', ''],
+    ];
+
+    const parsed = app.processRows(rows);
+    assert.equal(parsed.daily.length, 2);
+
+    // 1. Mid-day at 7:00 PM Dec 15 (12h elapsed -> 56.25% weighted pace -> Lurie = 450 mL; Yesterday by 7 PM = 100 + 110 + 95 = 305 mL, excluding 8 PM & 4 AM)
+    const at7pm = app.computeDailyCaloriePace(parsed.daily, 4624, new Date(2026, 11, 15, 19, 0, 0), 2);
+    assert.equal(at7pm.lurieDailyTargetMl, 800);
+    assert.equal(Math.round(at7pm.lurieExpectedByNowMl), 450);
+    assert.equal(Math.round(at7pm.luriePaceDeltaMl), 350 - 450);
+    assert.equal(at7pm.hasYesterdayPace, true);
+    assert.equal(at7pm.yesterdayByNowMl, 305);
+    assert.equal(at7pm.yesterdayByNowFeeds, 3);
+    assert.equal(at7pm.yesterdayTotalMl, 530);
+    assert.equal(at7pm.yesterdayPaceDeltaMl, 45);
+
+    // 2. Overnight at 2:00 AM Dec 16 (sleep plateau 87.5% -> Lurie = 700 mL; Yesterday by 2 AM includes 8 PM feed = 425 mL, still excluding 4 AM)
+    const at2am = app.computeDailyCaloriePace(parsed.daily, 4624, new Date(2026, 11, 16, 2, 0, 0), 2);
+    assert.equal(Math.round(at2am.lurieExpectedByNowMl), 700);
+    assert.equal(at2am.yesterdayByNowMl, 425);
+    assert.equal(at2am.yesterdayByNowFeeds, 4);
+
+    // 3. Early morning 7:15 AM Dec 15 (before yesterday's first 8 AM feed -> yesterdayByNowMl = 0)
+    const at715am = app.computeDailyCaloriePace(parsed.daily, 4624, new Date(2026, 11, 15, 7, 15, 0), 2);
+    assert.equal(at715am.hasYesterdayPace, true);
+    assert.equal(at715am.yesterdayByNowMl, 0);
+    assert.equal(at715am.yesterdayByNowFeeds, 0);
+
+    // 4. Fresh empty next-day morning cycle at 9:00 AM Dec 16 (Dec 15 becomes yesterday; 8:30 AM 120 mL feed included)
+    const freshDec16 = app.computeDailyCaloriePace(parsed.daily, 4624, new Date(2026, 11, 16, 9, 0, 0), 2);
+    assert.equal(freshDec16.isFreshCycleEmpty, true);
+    assert.equal(freshDec16.hasYesterdayPace, true);
+    assert.equal(freshDec16.yesterdayByNowMl, 120);
+    assert.equal(freshDec16.yesterdayTotalMl, 350);
+
+    // 5. Completed historical day (Dec 15 viewed days later -> Lurie = 800 mL, Yesterday = full 530 mL)
+    const completed = app.computeDailyCaloriePace(parsed.daily, 4624, new Date(2026, 11, 20, 12, 0, 0), 2);
+    assert.equal(completed.isComplete, true);
+    assert.equal(completed.lurieExpectedByNowMl, 800);
+    assert.equal(completed.hasYesterdayPace, true);
+    assert.equal(completed.yesterdayByNowMl, 530);
+
+    // 6. Missing yesterday (single day log -> hasYesterdayPace = false, Lurie still renders)
+    const singleDay = app.computeDailyCaloriePace([parsed.daily[0]], 4624, new Date(2026, 11, 14, 15, 0, 0), 2);
+    assert.equal(singleDay.hasYesterdayPace, false);
+    assert.equal(singleDay.yesterdayByNowMl, null);
+    assert.ok(singleDay.lurieExpectedByNowMl > 0);
+
+    // 7. Live DOM rendering in both mL and oz modes shows gold Lurie tick + Yesterday tick & legend items
+    const liveCycle = app.getCurrentCycleWindow(new Date());
+    const dToday = liveCycle.cycleDateInfo;
+    const todayStr = `${dToday.month}/${dToday.day}/${dToday.year}`;
+    const prevDt = new Date(dToday.year, dToday.month - 1, dToday.day - 1);
+    const prevStr = `${prevDt.getMonth() + 1}/${prevDt.getDate()}/${prevDt.getFullYear()}`;
+    const liveParsed = app.processRows([
+      header,
+      [`${prevStr} 7:30:00`, '150', '0', '7:05 AM', prevStr, '0', '', 'Narrow', 'T', '', 'Discarded', 'None'],
+      [`${todayStr} 7:30:00`, '180', '0', '7:05 AM', todayStr, '0', '', '', '', '', '', ''],
+    ]);
+    app.state.feeds = liveParsed.feeds;
+    app.state.daily = liveParsed.daily;
+    app.state.volUnit = 'ml';
+    app.renderKPIs();
+    const barMl = getEl('kpi-cal-bar').innerHTML;
+    assert.ok(barMl.includes('class="kpi-cal-marker is-lurie"'));
+    assert.ok(barMl.includes('Lurie (800):'));
+    assert.ok(barMl.includes('class="kpi-cal-marker is-yesterday"'));
+    assert.ok(barMl.includes('Yesterday: <strong>150 mL</strong>'));
+
+    app.state.volUnit = 'oz';
+    app.renderKPIs();
+    const barOz = getEl('kpi-cal-bar').innerHTML;
+    assert.ok(barOz.includes('Lurie (26.7):'));
+    assert.ok(barOz.includes('Yesterday: <strong>5.0 oz</strong>'));
+  });
+
   it('parses Google Form Edit URLs safely (non-carry-forward) and renders 1-tap Edit links in dashboard and log form', () => {
     const { app, getEl } = createAppSandbox();
     const editUrl1 = 'https://docs.google.com/forms/d/e/1FAIpQLSd7hI4/viewform?edit2=abc123';

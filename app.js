@@ -50,6 +50,7 @@
   const PRE_CUTOFF_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)']);
   const INFERRED_START_OFFSET_MIN = 45;
   const TARGET_FEEDS_PER_DAY = 8;
+  const LURIE_DAILY_TARGET_ML = 800; // NICU / Lurie Children's 800 mL/day target
   const DOUBLE_SUBMIT_WINDOW_MS = 5 * 60 * 1000;
 
   const OVERNIGHT_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)', '8 (11 PM)']);
@@ -1734,6 +1735,32 @@
     const mlPerRemainingNightFeed =
       overnightPlan.remainingCount > 0 && mlToMin > 0 ? mlToMin / overnightPlan.remainingCount : 0;
 
+    // Lurie NICU 800 mL/day pace (schedule-weighted on the same 7 AM cycle curve)
+    const lurieDailyTargetMl = LURIE_DAILY_TARGET_ML;
+    const lurieExpectedByNowMl = lurieDailyTargetMl * paceFraction;
+    const luriePaceDeltaMl = actualMl - lurieExpectedByNowMl;
+    const lurieToTargetMl = Math.max(0, lurieDailyTargetMl - actualMl);
+
+    // Yesterday's pace: actual cumulative digested on the immediately prior 7 AM cycle by this exact clock time
+    const yesterdayDay = daily.find((d) => d.serial === activeSerial - 1) || null;
+    const hasYesterdayPace = Boolean(yesterdayDay);
+    let yesterdayByNowMl = null;
+    let yesterdayByNowFeeds = 0;
+    let yesterdayTotalMl = null;
+    let yesterdayPaceDeltaMl = null;
+    if (yesterdayDay) {
+      yesterdayTotalMl = yesterdayDay.totalDigested;
+      if (isActiveCycle) {
+        const yFeeds = yesterdayDay.feeds.filter((f) => f.sortMinutes <= elapsedMinutes);
+        yesterdayByNowMl = yFeeds.reduce((s, f) => s + f.amountDigested, 0);
+        yesterdayByNowFeeds = yFeeds.length;
+      } else {
+        yesterdayByNowMl = yesterdayDay.totalDigested;
+        yesterdayByNowFeeds = yesterdayDay.feedCount;
+      }
+      yesterdayPaceDeltaMl = actualMl - yesterdayByNowMl;
+    }
+
     let volStatus;
     let volStatusLabel;
     if (isComplete) {
@@ -1802,6 +1829,15 @@
         remainingHours,
         expectedByNowMl,
         paceDeltaMl,
+        lurieDailyTargetMl,
+        lurieExpectedByNowMl,
+        luriePaceDeltaMl,
+        lurieToTargetMl,
+        hasYesterdayPace,
+        yesterdayByNowMl,
+        yesterdayByNowFeeds,
+        yesterdayTotalMl,
+        yesterdayPaceDeltaMl,
         mlToMin,
         mlToMax,
         mlPerHourForVolMin,
@@ -1873,6 +1909,15 @@
       feedCount,
       expectedByNowMl,
       paceDeltaMl,
+      lurieDailyTargetMl,
+      lurieExpectedByNowMl,
+      luriePaceDeltaMl,
+      lurieToTargetMl,
+      hasYesterdayPace,
+      yesterdayByNowMl,
+      yesterdayByNowFeeds,
+      yesterdayTotalMl,
+      yesterdayPaceDeltaMl,
       mlToMin,
       mlToMax,
       mlPerHourForVolMin,
@@ -2071,6 +2116,14 @@
         actualMl,
         expectedByNowMl,
         paceDeltaMl,
+        lurieDailyTargetMl,
+        lurieExpectedByNowMl,
+        luriePaceDeltaMl,
+        hasYesterdayPace,
+        yesterdayByNowMl,
+        yesterdayByNowFeeds,
+        yesterdayTotalMl,
+        yesterdayPaceDeltaMl,
         mlToMin,
         mlToMax,
         mlPerHourForVolMin,
@@ -2185,16 +2238,50 @@
         }
       }
       if (calBarEl) {
-        const scaleMax = Math.max(guideline.mlMax * 1.22, actualMl * 1.08, 700);
+        const scaleMax = Math.max(
+          guideline.mlMax * 1.22,
+          actualMl * 1.08,
+          lurieDailyTargetMl * 1.08,
+          hasYesterdayPace ? yesterdayByNowMl * 1.08 : 0,
+          700
+        );
         const winLeft = Math.max(0, Math.min(100, (guideline.mlMin / scaleMax) * 100));
         const winWidth = Math.max(2, Math.min(100 - winLeft, ((guideline.mlMax - guideline.mlMin) / scaleMax) * 100));
         const actualPct = Math.max(0, Math.min(100, (actualMl / scaleMax) * 100));
         const expectedPct = Math.max(1.5, Math.min(98.5, (expectedByNowMl / scaleMax) * 100));
+        const luriePct = Math.max(1.5, Math.min(98.5, (lurieExpectedByNowMl / scaleMax) * 100));
         const actualMet = mlToMin <= 0;
+
         const paceTitle = `Weighted ${nowTimeLabel} pace (${dayPct}% daytime + ${overnightPlan.summaryLabel}): ~${formatVol(expectedByNowMl)}`;
         const markerHtml = isActiveCycle
-          ? `<div class="kpi-cal-marker is-clock" style="left:${expectedPct.toFixed(1)}%" title="${paceTitle}"></div>`
+          ? `<div class="kpi-cal-marker is-clock" style="left:${expectedPct.toFixed(1)}%" title="${escapeHtml(paceTitle)}"></div>`
           : '';
+
+        const lurieTargetNum = formatVolNum(lurieDailyTargetMl);
+        const lurieTitle = isActiveCycle
+          ? `Lurie ${nowTimeLabel} pace (${formatVol(lurieDailyTargetMl)}/day): ~${formatVol(lurieExpectedByNowMl)} (${formatVol(luriePaceDeltaMl, { signed: true })} vs today)`
+          : `Lurie NICU daily target: ${formatVol(lurieDailyTargetMl)}/day (${formatVol(luriePaceDeltaMl, { signed: true })})`;
+        const lurieMarkerHtml = `<div class="kpi-cal-marker is-lurie" style="left:${luriePct.toFixed(1)}%" title="${escapeHtml(lurieTitle)}"></div>`;
+        const lurieLegendHtml = isActiveCycle
+          ? `<span class="kpi-cal-leg-item" title="${escapeHtml(lurieTitle)}"><span class="kpi-cal-swatch is-lurie"></span>Lurie (${lurieTargetNum}): <strong>~${formatVol(lurieExpectedByNowMl)}</strong></span>`
+          : `<span class="kpi-cal-leg-item" title="${escapeHtml(lurieTitle)}"><span class="kpi-cal-swatch is-lurie"></span>Lurie goal: <strong>${formatVol(lurieDailyTargetMl)}</strong></span>`;
+        const lurieAxisTickHtml = !isActiveCycle && luriePct - (winLeft + winWidth) > 7
+          ? `<span class="kpi-cal-tick is-lurie" style="left:${luriePct.toFixed(1)}%">${lurieTargetNum}</span>`
+          : '';
+
+        let yestMarkerHtml = '';
+        let yestLegendHtml = '';
+        if (hasYesterdayPace) {
+          const yestPct = Math.max(1.5, Math.min(98.5, (yesterdayByNowMl / scaleMax) * 100));
+          const yestTitle = isActiveCycle
+            ? `Yesterday by ${nowTimeLabel}: ${formatVol(yesterdayByNowMl)} (${yesterdayByNowFeeds} feed${yesterdayByNowFeeds === 1 ? '' : 's'} • ${formatVol(yesterdayPaceDeltaMl, { signed: true })} vs today • ${formatVol(yesterdayTotalMl)} day total)`
+            : `Yesterday final: ${formatVol(yesterdayTotalMl)} (${formatVol(yesterdayPaceDeltaMl, { signed: true })} vs today)`;
+          if (yesterdayByNowMl > 0) {
+            yestMarkerHtml = `<div class="kpi-cal-marker is-yesterday" style="left:${yestPct.toFixed(1)}%" title="${escapeHtml(yestTitle)}"></div>`;
+          }
+          yestLegendHtml = `<span class="kpi-cal-leg-item" title="${escapeHtml(yestTitle)}"><span class="kpi-cal-swatch is-yesterday"></span>Yesterday: <strong>${formatVol(yesterdayByNowMl)}</strong></span>`;
+        }
+
         const clockTickPct = Math.max(10, Math.min(88, expectedPct));
         const clockTickHtml = isActiveCycle && Math.abs(expectedPct - winLeft) > 12
           ? `<span class="kpi-cal-tick is-clock" style="left:${clockTickPct.toFixed(1)}%">${nowTimeLabel} pace</span>`
@@ -2206,17 +2293,22 @@
           <div class="kpi-cal-legend">
             <span class="kpi-cal-leg-item"><span class="kpi-cal-swatch is-actual${actualMet ? ' is-met' : ''}"></span>${isActiveCycle ? 'Digested' : 'Final'}: <strong>${formatVol(actualMl)}</strong></span>
             ${paceLegendHtml}
+            ${lurieLegendHtml}
+            ${yestLegendHtml}
             <span class="kpi-cal-leg-item"><span class="kpi-cal-swatch is-goal"></span>24h goal: <strong>${formatVolRange(guideline.mlMin, guideline.mlMax)}</strong> (${guideline.kcalMin}–${guideline.kcalMax} kcal)</span>
           </div>
           <div class="kpi-cal-track">
             <div class="kpi-cal-window" style="left:${winLeft.toFixed(1)}%;width:${winWidth.toFixed(1)}%"></div>
             <div class="kpi-cal-actual${actualMet ? ' is-met' : ''}" style="width:${actualPct.toFixed(1)}%"></div>
+            ${yestMarkerHtml}
             ${markerHtml}
+            ${lurieMarkerHtml}
           </div>
           <div class="kpi-cal-ticks">
             ${clockTickHtml}
             <span class="kpi-cal-tick is-goal" style="left:${winLeft.toFixed(1)}%">${formatVolNum(guideline.mlMin)}</span>
             <span class="kpi-cal-tick is-goal" style="left:${(winLeft + winWidth).toFixed(1)}%">${formatVolNum(guideline.mlMax)}</span>
+            ${lurieAxisTickHtml}
           </div>
         `;
       }

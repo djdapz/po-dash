@@ -16,6 +16,7 @@
   --good-soft: rgba(45, 116, 83, 0.1);
   --mid: #b47a1e;
   --mid-soft: rgba(180, 122, 30, 0.11);
+  --gold: #c48a1a;
   --warn: #b84b36;
   --warn-soft: rgba(184, 75, 54, 0.1);
   --purple: #526485;
@@ -56,6 +57,7 @@
     --good-soft: rgba(94, 189, 142, 0.14);
     --mid: #dfaa4c;
     --mid-soft: rgba(223, 170, 76, 0.15);
+    --gold: #e3b34c;
     --warn: #e07b66;
     --warn-soft: rgba(224, 123, 102, 0.14);
     --purple: #93a9cf;
@@ -90,6 +92,7 @@
   --good-soft: rgba(94, 189, 142, 0.14);
   --mid: #dfaa4c;
   --mid-soft: rgba(223, 170, 76, 0.15);
+  --gold: #e3b34c;
   --warn: #e07b66;
   --warn-soft: rgba(224, 123, 102, 0.14);
   --purple: #93a9cf;
@@ -649,6 +652,20 @@ h1 {
   background: var(--text);
 }
 
+.kpi-cal-swatch.is-lurie {
+  width: 2.5px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--gold);
+}
+
+.kpi-cal-swatch.is-yesterday {
+  width: 2.5px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--purple);
+}
+
 .kpi-cal-swatch.is-goal {
   width: 12px;
   height: 8px;
@@ -712,6 +729,27 @@ h1 {
   border: none;
   background: var(--text);
   box-shadow: 0 0 0 1.5px var(--surface);
+  z-index: 3;
+}
+
+.kpi-cal-marker.is-lurie {
+  width: 2.5px;
+  height: 17px;
+  border-radius: 2px;
+  border: none;
+  background: var(--gold);
+  box-shadow: 0 0 0 1.5px var(--surface);
+  z-index: 4;
+}
+
+.kpi-cal-marker.is-yesterday {
+  width: 2.5px;
+  height: 14px;
+  border-radius: 2px;
+  border: none;
+  background: var(--purple);
+  box-shadow: 0 0 0 1.5px var(--surface);
+  z-index: 2;
 }
 
 .kpi-cal-ticks {
@@ -733,6 +771,10 @@ h1 {
 
 .kpi-cal-tick.is-goal {
   color: var(--good);
+}
+
+.kpi-cal-tick.is-lurie {
+  color: var(--gold);
 }
 
 .kpi-cal-tick.is-clock {
