@@ -1546,7 +1546,7 @@
       } else {
         title.textContent = 'Starting a feed?';
         sub.textContent = 'Optional — tap when you pick up the bottle';
-        startBtn.textContent = '▶ Start Feed';
+        startBtn.textContent = 'Start timer';
         startBtn.classList.remove('is-active');
         clearBtn.classList.add('hidden');
       }

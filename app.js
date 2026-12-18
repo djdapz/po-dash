@@ -359,42 +359,42 @@
   function getPalette() {
     const dark = isDarkMode();
     return {
-      text: dark ? '#e8f1f4' : '#15252b',
-      muted: dark ? '#93aab4' : '#5a7079',
-      grid: dark ? 'rgba(147, 170, 180, 0.13)' : 'rgba(21, 37, 43, 0.08)',
-      crosshair: dark ? 'rgba(147, 170, 180, 0.45)' : 'rgba(21, 37, 43, 0.28)',
-      tooltipBg: dark ? 'rgba(19, 30, 35, 0.96)' : 'rgba(21, 37, 43, 0.94)',
-      tooltipBorder: dark ? '#2d4550' : '#2c414a',
-      primary: dark ? '#3ab4c9' : '#006879',
-      best: dark ? '#43d398' : '#3EC08A',
-      worst: dark ? '#f08269' : '#E57259',
-      rangeFill: dark ? 'rgba(58, 180, 201, 0.13)' : 'rgba(0, 104, 121, 0.10)',
-      targetBandFill: dark ? 'rgba(67, 211, 152, 0.14)' : 'rgba(62, 192, 138, 0.14)',
-      targetBandBorder: dark ? 'rgba(67, 211, 152, 0.58)' : 'rgba(26, 143, 98, 0.55)',
-      trend: dark ? '#b47aff' : '#7226BF',
-      emesis: dark ? '#e3876e' : '#334951',
-      emesisHover: dark ? '#f09a82' : '#1f3238',
-      emesisBar: dark ? 'rgba(240, 130, 105, 0.36)' : 'rgba(229, 114, 89, 0.32)',
-      emesisBarHover: dark ? 'rgba(240, 130, 105, 0.58)' : 'rgba(229, 114, 89, 0.52)',
-      emesisBarBorder: dark ? '#f08269' : '#d45d42',
-      digestedPoBar: dark ? 'rgba(58, 180, 201, 0.85)' : 'rgba(0, 104, 121, 0.85)',
-      digestedPoHover: dark ? '#3ab4c9' : '#006879',
-      digestedTubeBar: dark ? 'rgba(125, 211, 252, 0.52)' : 'rgba(104, 182, 201, 0.52)',
-      digestedTubeHover: dark ? 'rgba(125, 211, 252, 0.78)' : 'rgba(104, 182, 201, 0.78)',
-      digestedEmesisBar: dark ? 'rgba(181, 191, 72, 0.82)' : 'rgba(154, 163, 46, 0.85)',
-      digestedEmesisHover: dark ? '#c7d457' : '#858f1f',
-      betweenFeedEmesisBar: dark ? 'rgba(218, 175, 76, 0.78)' : 'rgba(210, 164, 58, 0.82)',
-      betweenFeedEmesisHover: dark ? '#eab84e' : '#c29124',
-      discardedBar: dark ? 'rgba(148, 163, 173, 0.42)' : 'rgba(196, 206, 212, 0.82)',
-      discardedHover: dark ? 'rgba(168, 183, 193, 0.62)' : 'rgba(170, 184, 192, 0.95)',
-      kcalBar: dark ? 'rgba(180, 122, 255, 0.38)' : 'rgba(114, 38, 191, 0.30)',
-      kcalBarHover: dark ? 'rgba(180, 122, 255, 0.62)' : 'rgba(114, 38, 191, 0.52)',
-      kcalBarBorder: dark ? '#b47aff' : '#7226BF',
-      surfaceHalo: dark ? '#131e23' : '#ffffff',
-      pillBg: dark ? 'rgba(19, 30, 35, 0.90)' : 'rgba(255, 255, 255, 0.92)',
+      text: dark ? '#eeeae2' : '#1c1a17',
+      muted: dark ? '#a19a8f' : '#635d53',
+      grid: dark ? 'rgba(238, 234, 226, 0.09)' : 'rgba(28, 26, 23, 0.07)',
+      crosshair: dark ? 'rgba(161, 154, 143, 0.42)' : 'rgba(99, 93, 83, 0.28)',
+      tooltipBg: dark ? 'rgba(28, 26, 23, 0.96)' : 'rgba(28, 26, 23, 0.94)',
+      tooltipBorder: dark ? '#413b33' : '#35312b',
+      primary: dark ? '#6bb59c' : '#275a4c',
+      best: dark ? '#5ebd8e' : '#2d7453',
+      worst: dark ? '#e07b66' : '#b84b36',
+      rangeFill: dark ? 'rgba(107, 181, 156, 0.14)' : 'rgba(39, 90, 76, 0.09)',
+      targetBandFill: dark ? 'rgba(94, 189, 142, 0.13)' : 'rgba(45, 116, 83, 0.10)',
+      targetBandBorder: dark ? 'rgba(94, 189, 142, 0.50)' : 'rgba(45, 116, 83, 0.46)',
+      trend: dark ? '#93a9cf' : '#526485',
+      emesis: dark ? '#e07b66' : '#4a453e',
+      emesisHover: dark ? '#eb9481' : '#2b2824',
+      emesisBar: dark ? 'rgba(224, 123, 102, 0.36)' : 'rgba(184, 75, 54, 0.28)',
+      emesisBarHover: dark ? 'rgba(224, 123, 102, 0.58)' : 'rgba(184, 75, 54, 0.48)',
+      emesisBarBorder: dark ? '#e07b66' : '#b84b36',
+      digestedPoBar: dark ? 'rgba(107, 181, 156, 0.85)' : 'rgba(39, 90, 76, 0.84)',
+      digestedPoHover: dark ? '#6bb59c' : '#275a4c',
+      digestedTubeBar: dark ? 'rgba(147, 169, 207, 0.58)' : 'rgba(107, 134, 168, 0.55)',
+      digestedTubeHover: dark ? 'rgba(147, 169, 207, 0.82)' : 'rgba(107, 134, 168, 0.80)',
+      digestedEmesisBar: dark ? 'rgba(216, 154, 78, 0.84)' : 'rgba(196, 134, 62, 0.82)',
+      digestedEmesisHover: dark ? '#e6ad63' : '#ad722c',
+      betweenFeedEmesisBar: dark ? 'rgba(222, 182, 102, 0.78)' : 'rgba(212, 165, 84, 0.78)',
+      betweenFeedEmesisHover: dark ? '#ebc67c' : '#bd8e3a',
+      discardedBar: dark ? 'rgba(161, 154, 143, 0.36)' : 'rgba(191, 184, 173, 0.78)',
+      discardedHover: dark ? 'rgba(181, 174, 163, 0.55)' : 'rgba(166, 158, 146, 0.92)',
+      kcalBar: dark ? 'rgba(147, 169, 207, 0.38)' : 'rgba(82, 100, 133, 0.28)',
+      kcalBarHover: dark ? 'rgba(147, 169, 207, 0.62)' : 'rgba(82, 100, 133, 0.48)',
+      kcalBarBorder: dark ? '#93a9cf' : '#526485',
+      surfaceHalo: dark ? '#1c1a17' : '#fdfcfa',
+      pillBg: dark ? 'rgba(28, 26, 23, 0.92)' : 'rgba(253, 252, 250, 0.94)',
       series: dark
-        ? ['#3ab4c9', '#7dd3fc', '#43d398', '#fbbf77', '#b47aff', '#f08269', '#94a3b8', '#facc15', '#2dd4bf', '#c084fc', '#fb7185', '#60a5fa', '#a3e635', '#f472b6']
-        : ['#006879', '#334951', '#68B6C9', '#3D4564', '#3EC08A', '#F29D63', '#8CA6B0', '#7226BF', '#E57259', '#2E8B8B', '#5C6F84', '#4EA87E', '#C97B5D', '#6D7F99'],
+        ? ['#6bb59c', '#93a9cf', '#d89a4e', '#e07b66', '#5ebd8e', '#b59bc7', '#a19a8f', '#d8bd6a', '#6eb8b8', '#c98a7c', '#829fc2', '#8db87c', '#c7a47c', '#9c8db8']
+        : ['#275a4c', '#526485', '#c4863e', '#b84b36', '#4a7c66', '#7b6b8d', '#7a7368', '#a3893c', '#3c7a7a', '#9c5a4b', '#4d6a87', '#5e7d52', '#9c7853', '#6b6285'],
     };
   }
 
@@ -1312,7 +1312,7 @@
 
       if (cfg.label) {
         ctx.globalAlpha = 0.9;
-        ctx.font = '600 10px Inter, -apple-system, sans-serif';
+        ctx.font = '600 10px Plus Jakarta Sans, -apple-system, sans-serif';
         const textW = ctx.measureText(cfg.label).width;
         const padX = 5;
         const boxW = textW + padX * 2;
@@ -1344,7 +1344,7 @@
       const palette = getPalette();
 
       ctx.save();
-      ctx.font = '600 10px Inter, -apple-system, sans-serif';
+      ctx.font = '600 10px Plus Jakarta Sans, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
 
@@ -1385,10 +1385,10 @@
           const midY = (digBar.y + digBar.base) / 2;
           ctx.fillStyle = '#ffffff';
           ctx.textBaseline = 'middle';
-          ctx.font = '700 12px Inter, -apple-system, sans-serif';
+          ctx.font = '700 12px Plus Jakarta Sans, -apple-system, sans-serif';
           if (barH >= 48 && item.subLabel) {
             ctx.fillText(item.digLabel, digBar.x, midY - 7);
-            ctx.font = '600 10px Inter, -apple-system, sans-serif';
+            ctx.font = '600 10px Plus Jakarta Sans, -apple-system, sans-serif';
             ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
             ctx.fillText(item.subLabel, digBar.x, midY + 8);
           } else {
@@ -1406,7 +1406,7 @@
         }
         if (item.topLabel) {
           const y = Math.max(chartArea.top + 12, topY - 6);
-          ctx.font = '600 10.5px Inter, -apple-system, sans-serif';
+          ctx.font = '600 10.5px Plus Jakarta Sans, -apple-system, sans-serif';
           ctx.fillStyle = palette.muted;
           ctx.textBaseline = 'bottom';
           ctx.fillText(item.topLabel, digBar.x, y);
@@ -1466,7 +1466,7 @@
       const palette = getPalette();
 
       ctx.save();
-      ctx.font = '600 10px Inter, -apple-system, sans-serif';
+      ctx.font = '600 10px Plus Jakarta Sans, -apple-system, sans-serif';
       const textW = ctx.measureText(cfg.label).width;
       const padX = 6;
       const boxW = textW + padX * 2;
@@ -2570,18 +2570,18 @@
     let pill = '';
     if (expiry.isExpired) {
       const agoStr = expiry.expiredAgoMs < 60000 ? 'just now' : `${formatDurationHoursMins(expiry.expiredAgoMs)} ago`;
-      headline = `⚠ ${volText} carryover · Expired at ${expClock}`;
-      sub = `${startPrefix} ${startClock}${approxNote} • Past 2h limit — discard leftover`;
+      headline = `${volText} carryover · Expired at ${expClock}`;
+      sub = `${startPrefix} ${startClock}${approxNote} · Past 2h limit — discard leftover`;
       pill = expiry.expiredAgoMs < 60000 ? 'Expired' : `Expired ${agoStr}`;
     } else if (expiry.status === 'soon') {
       const leftStr = formatDurationHoursMins(expiry.remainingMs);
-      headline = `⏱ ${volText} carryover · Expires ${expClock}`;
-      sub = `${startPrefix} ${startClock}${approxNote} • Use soon (2h bottle limit)`;
+      headline = `${volText} carryover · Expires ${expClock}`;
+      sub = `${startPrefix} ${startClock}${approxNote} · Use soon (2h limit)`;
       pill = `${leftStr} left`;
     } else {
       const leftStr = formatDurationHoursMins(expiry.remainingMs);
-      headline = `⏱ ${volText} carryover · Good until ${expClock}`;
-      sub = `${startPrefix} ${startClock}${approxNote} • 2h bottle limit`;
+      headline = `${volText} carryover · Good until ${expClock}`;
+      sub = `${startPrefix} ${startClock}${approxNote} · 2h limit`;
       pill = `${leftStr} left`;
     }
 
@@ -3134,9 +3134,9 @@
       cornerRadius: 10,
       boxPadding: 5,
       usePointStyle: true,
-      titleFont: { family: 'Inter, sans-serif', size: 12, weight: '700' },
-      bodyFont: { family: 'Inter, sans-serif', size: 12, weight: '500' },
-      footerFont: { family: 'Inter, sans-serif', size: 11, weight: '500' },
+      titleFont: { family: 'Plus Jakarta Sans, sans-serif', size: 12, weight: '700' },
+      bodyFont: { family: 'Plus Jakarta Sans, sans-serif', size: 12, weight: '500' },
+      footerFont: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '500' },
     };
   }
 
@@ -3241,7 +3241,7 @@
               boxWidth: 8,
               boxHeight: 8,
               padding: 14,
-              font: { family: 'Inter, sans-serif', size: 11.5, weight: '600' },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11.5, weight: '600' },
             },
           },
           tooltip: {
@@ -3272,7 +3272,7 @@
             grid: { display: false },
             ticks: {
               color: palette.muted,
-              font: { family: 'Inter, sans-serif', size: 11 },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11 },
               maxRotation: 0,
               autoSkip: true,
             },
@@ -3285,7 +3285,7 @@
             ticks: {
               stepSize: 20,
               color: palette.muted,
-              font: { family: 'Inter, sans-serif', size: 11 },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11 },
               callback: (v) => `${v}%`,
             },
           },
@@ -3435,7 +3435,7 @@
               boxWidth: 8,
               boxHeight: 8,
               padding: 12,
-              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
             },
           },
           tooltip: {
@@ -3480,7 +3480,7 @@
           x: {
             stacked: true,
             grid: { display: false },
-            ticks: { color: palette.muted, font: { family: 'Inter, sans-serif', size: 11 } },
+            ticks: { color: palette.muted, font: { family: 'Plus Jakarta Sans, sans-serif', size: 11 } },
           },
           y: {
             type: 'linear',
@@ -3492,7 +3492,7 @@
             border: { display: false },
             ticks: {
               color: palette.primary,
-              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
               callback: (v) => `${v} ${unitStr}`,
             },
           },
@@ -3854,7 +3854,7 @@
               boxWidth: 8,
               boxHeight: 8,
               padding: 12,
-              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
             },
           },
           tooltip: {
@@ -3915,7 +3915,7 @@
             grid: { display: false },
             ticks: {
               color: palette.muted,
-              font: { family: 'Inter, sans-serif', size: 11.5, weight: '600' },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11.5, weight: '600' },
             },
           },
           y: {
@@ -3926,7 +3926,7 @@
             border: { display: false },
             ticks: {
               color: palette.muted,
-              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
               callback: (v) => (useKcal ? `${v} kcal` : v <= 100 ? `${v}%` : ''),
             },
           },
@@ -4097,7 +4097,7 @@
               boxWidth: 8,
               boxHeight: 8,
               padding: 14,
-              font: { family: 'Inter, sans-serif', size: 11.5, weight: '600' },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11.5, weight: '600' },
             },
           },
           tooltip: {
@@ -4126,7 +4126,7 @@
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: palette.muted, font: { family: 'Inter, sans-serif', size: 11 } },
+            ticks: { color: palette.muted, font: { family: 'Plus Jakarta Sans, sans-serif', size: 11 } },
           },
           yHeld: {
             type: 'linear',
@@ -4137,7 +4137,7 @@
             border: { display: false },
             ticks: {
               color: palette.primary,
-              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
               callback: (v) => `${v}%`,
             },
           },
@@ -4150,7 +4150,7 @@
             border: { display: false },
             ticks: {
               color: palette.emesisBarBorder,
-              font: { family: 'Inter, sans-serif', size: 11, weight: '600' },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
               callback: (v) => `${v} ${unitStr}`,
             },
           },
@@ -4264,7 +4264,7 @@
             grid: { display: false },
             ticks: {
               color: palette.muted,
-              font: { family: 'Inter, sans-serif', size: 10.5 },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 10.5 },
               maxRotation: 35,
               minRotation: 0,
             },
@@ -4276,7 +4276,7 @@
             border: { display: false },
             ticks: {
               color: palette.muted,
-              font: { family: 'Inter, sans-serif', size: 11 },
+              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11 },
               callback: (v) => `${v} ${unitStr}`,
             },
           },
