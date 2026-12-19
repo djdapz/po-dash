@@ -13,6 +13,7 @@
     notFinished: 'entry.1618481668', // required (Short answer)
     timeStarted: 'entry.119176846', // Short answer
     leftoverAction: 'entry.282581093', // Radio: Tubed | Discarded | Carry Over
+    usedCarryOver: 'entry.224661610', // Radio: Yes | No (one-off event)
     bottleAmount: 'entry.321561029', // Short answer (mL)
     fortification: 'entry.2072098879', // Radio: None | 22cal | 24cal
     additions: 'entry.2027744043', // Checkboxes: Reflux Meds | Veg Oil | Multivitamin
@@ -25,6 +26,7 @@
 
   const FORM_OPTIONS = {
     leftoverAction: ['Tubed', 'Discarded', 'Carry Over'],
+    usedCarryOver: ['Yes', 'No'],
     fortification: ['None', '22cal', '24cal'],
     additions: ['Reflux Meds', 'Veg Oil', 'Multivitamin'],
     bottleType: ['Wide', 'Narrow'],
@@ -43,7 +45,18 @@
   const ML_PER_OZ = 29.5735; // Volumetric US fl oz
   const DREAM_FEED_CLINICAL_ML_PER_OZ = 30; // Clinical 30 mL/oz strictly for 9A-12A 10 oz = 300 mL check
   const INFERRED_START_OFFSET_MIN = 45;
+  const CARRYOVER_WINDOW_MS = 2 * 60 * 60 * 1000;
+  const CARRYOVER_EXACT_GRACE_MS = 150 * 60 * 1000; // 2h 30m grace strictly for exact-volume historical continuations
+  const CARRYOVER_STALE_MS = 12 * 60 * 60 * 1000;
   const MAX_TIMER_AGE_MS = 6 * 60 * 60 * 1000; // ignore stale timers older than 6 hours
+
+  function parseUsedCarryOver(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return '';
+    if (s.startsWith('y') || s === 'true' || s === '1') return 'yes';
+    if (s.startsWith('n') || s === 'false' || s === '0') return 'no';
+    return '';
+  }
 
   const BOTTLE_PRESETS = {
     ml: [85, 90, 95, 100, 105, 110],
@@ -132,6 +145,9 @@
       bottleType: '',
       nipple: '',
       pendingCarryOverMl: null,
+      pendingCarryOverOriginMs: null,
+      pendingCarryOverOriginApprox: false,
+      pendingCarryOverTimeLabel: '',
       sheetLastBottleAmount: null,
       sheetLastLeftoverAction: '',
     },
@@ -145,8 +161,9 @@
     },
     // Per-feed leftover disposition override ('Discarded' | 'Carry Over' | 'Tubed' | null)
     feedLeftoverAction: null,
-    // Carry-over chip state (active automatically when sheetDefaults.pendingCarryOverMl > 0)
-    carryOverDismissed: false,
+    // Carry-over chip state (NEVER auto-attaches; parent explicitly opts in when using a leftover)
+    carryOverAttached: false,
+    carryOverExpiredConfirmed: false,
     addedBottleMl: 0,
     dirtySettings: new Set(),
     sheetRowCount: 0,
@@ -554,10 +571,28 @@
         const rawDateInfo = explicitDateInfo || tsInfo;
         const dateInfo = applyMorningCycleDay(rawDateInfo, clock.totalMinutes);
         const slot = slotFromMinutes(clock.totalMinutes);
+        let startTimeMs = null;
+        let clockLabel = '';
+        if (rawDateInfo) {
+          const startObj = new Date(
+            rawDateInfo.year,
+            rawDateInfo.month - 1,
+            rawDateInfo.day,
+            clock.hour,
+            clock.minute,
+            0,
+            0
+          );
+          startTimeMs = startObj.getTime();
+          clockLabel = formatClock12h(startObj);
+        }
         return {
           dateInfo,
           slotOrder: getSlotOrder(slot),
           sortMinutes: minutesToCycleMinutes(clock.totalMinutes),
+          startTimeMs,
+          startTimeApprox: false,
+          clockLabel,
         };
       }
       const slot = normalizeSlot(trimmed);
@@ -571,6 +606,9 @@
         dateInfo,
         slotOrder,
         sortMinutes: centerMin < 1440 ? minutesToCycleMinutes(centerMin) : 9999,
+        startTimeMs: tsInfo && tsInfo.hasTime ? tsInfo.dateObj.getTime() : null,
+        startTimeApprox: true,
+        clockLabel: slot,
       };
     }
 
@@ -592,6 +630,9 @@
         dateInfo,
         slotOrder: getSlotOrder(slotFromMinutes(minutesOfDay)),
         sortMinutes: minutesToCycleMinutes(minutesOfDay),
+        startTimeMs: inferredObj.getTime(),
+        startTimeApprox: true,
+        clockLabel: `~${formatClock12h(inferredObj)}`,
       };
     }
 
@@ -599,6 +640,9 @@
       dateInfo: explicitDateInfo || tsInfo,
       slotOrder: 99,
       sortMinutes: 9999,
+      startTimeMs: null,
+      startTimeApprox: false,
+      clockLabel: '',
     };
   }
 
@@ -684,6 +728,9 @@
           bottleType: '',
           nipple: '',
           pendingCarryOverMl: null,
+          pendingCarryOverOriginMs: null,
+          pendingCarryOverOriginApprox: false,
+          pendingCarryOverTimeLabel: '',
           sheetLastBottleAmount: null,
           sheetLastLeftoverAction: '',
         },
@@ -704,6 +751,7 @@
       bottleType: headers.findIndex((h) => h === 'bottle'),
       nipple: headers.findIndex((h) => h === 'nipple'),
       leftoverAction: headers.findIndex((h) => h.includes('leftover')),
+      usedCarryOver: headers.findIndex((h) => h.includes('used carry')),
       fortification: headers.findIndex((h) => h.includes('fortification')),
       editUrl: headers.findIndex(
         (h) => h.includes('edit url') || h.includes('edit link') || h.includes('edit response') || h === 'edit'
@@ -734,10 +782,14 @@
         sortMinutes: resolved.sortMinutes,
         timestamp: tsInfo ? tsInfo.dateObj : resolved.dateInfo.dateObj,
         hasTimestampTime: tsInfo ? tsInfo.hasTime : false,
+        startTimeMs: resolved.startTimeMs,
+        startTimeApprox: resolved.startTimeApprox,
+        clockLabel: resolved.clockLabel,
         rawBottleAmount: idx.bottle >= 0 ? parseNum(r[idx.bottle]) : null,
         rawNotFinished: idx.notFinished >= 0 ? parseNum(r[idx.notFinished]) : null,
         rawEmesis: idx.emesis >= 0 ? parseNum(r[idx.emesis]) : null,
         rawLeftoverAction: idx.leftoverAction >= 0 ? String(r[idx.leftoverAction] || '').trim() : '',
+        usedCarryOver: idx.usedCarryOver >= 0 ? parseUsedCarryOver(r[idx.usedCarryOver]) : '',
         rawFortification: idx.fortification >= 0 ? String(r[idx.fortification] || '').trim() : '',
         rawBottleType: idx.bottleType >= 0 ? String(r[idx.bottleType] || '').trim() : '',
         rawNipple: idx.nipple >= 0 ? String(r[idx.nipple] || '').trim() : '',
@@ -762,16 +814,62 @@
     let carryBottleType = '';
     let carryNipple = '';
     let prevCarryOverMl = 0;
+    let prevCarryOriginMs = null;
+    let prevCarryOriginApprox = false;
+    let prevCarryFeedTimeLabel = '';
+    let prevCarryDateKey = '';
 
     const cycle = getCurrentCycleWindow(now);
     const today = { feeds: 0, digestedMl: 0, digestedKcal: 0, totalFedMl: 0, totalPoMl: 0, dreamDigestedMl: 0 };
     const processed = [];
 
     for (const rf of rawFeeds) {
+      const candidateBottle = rf.rawBottleAmount !== null && rf.rawBottleAmount > 0
+        ? rf.rawBottleAmount
+        : sheetLastBottleAmount;
+
+      // Determine strictly whether this row actually used the prior row's carryover
+      let usedPrevCarry = false;
+      if (prevCarryOverMl > 0) {
+        const currStartMs = rf.startTimeMs !== null
+          ? rf.startTimeMs
+          : rf.hasTimestampTime
+            ? rf.timestamp.getTime()
+            : null;
+        const elapsedMs = prevCarryOriginMs !== null && currStartMs !== null ? currStartMs - prevCarryOriginMs : null;
+
+        if (rf.usedCarryOver === 'yes') {
+          usedPrevCarry = true;
+        } else if (rf.usedCarryOver === 'no') {
+          usedPrevCarry = false;
+        } else if (candidateBottle !== null && candidateBottle + 0.01 < prevCarryOverMl) {
+          usedPrevCarry = false;
+        } else if (elapsedMs !== null) {
+          const isExactMatch = candidateBottle !== null && Math.abs(candidateBottle - prevCarryOverMl) < 0.01;
+          const maxMs = isExactMatch ? CARRYOVER_EXACT_GRACE_MS : CARRYOVER_WINDOW_MS;
+          usedPrevCarry = elapsedMs >= -5 * 60 * 1000 && elapsedMs <= maxMs;
+        } else {
+          usedPrevCarry = prevCarryDateKey === rf.dateKey;
+        }
+
+        // Retroactively reclassify prior row's unused/expired carryover as discarded
+        if (!usedPrevCarry && processed.length > 0) {
+          const prevProc = processed[processed.length - 1];
+          if (prevProc && prevProc.carriedOverMl > 0) {
+            const unused = prevProc.carriedOverMl;
+            prevProc.carriedOverMl = 0;
+            prevProc.effectiveBottleMl = prevProc.bottleMl;
+            if (prevProc.isTodayCycle) {
+              today.totalFedMl += unused;
+            }
+          }
+        }
+      }
+
       if (rf.rawBottleAmount !== null && rf.rawBottleAmount > 0) {
         sheetLastBottleAmount = rf.rawBottleAmount;
-        // Preserve normal sticky bottle size across carry-over continuations (leftover-only or topped-up)
-        if (!(prevCarryOverMl > 0 && normalBottleAmount !== null)) {
+        // Preserve normal sticky bottle size ONLY across confirmed/linked carry-over continuations
+        if (!(usedPrevCarry && normalBottleAmount !== null)) {
           normalBottleAmount = rf.rawBottleAmount;
         }
       }
@@ -848,7 +946,29 @@
         });
       }
 
-      prevCarryOverMl = isCarryOver && notFinished > 0 ? notFinished : 0;
+      if (isCarryOver && notFinished > 0) {
+        const thisStartMs = rf.startTimeMs !== null
+          ? rf.startTimeMs
+          : rf.hasTimestampTime
+            ? rf.timestamp.getTime()
+            : null;
+        if (usedPrevCarry && prevCarryOriginMs !== null) {
+          // Chained carry-over keeps the original bottle start clock
+          prevCarryOriginMs = prevCarryOriginMs;
+        } else {
+          prevCarryOriginMs = thisStartMs;
+          prevCarryOriginApprox = Boolean(rf.startTimeApprox);
+          prevCarryFeedTimeLabel = rf.clockLabel || '';
+        }
+        prevCarryOverMl = notFinished;
+        prevCarryDateKey = rf.dateKey;
+      } else {
+        prevCarryOverMl = 0;
+        prevCarryOriginMs = null;
+        prevCarryOriginApprox = false;
+        prevCarryFeedTimeLabel = '';
+        prevCarryDateKey = '';
+      }
     }
 
     const recentFeeds = processed.slice(-5).reverse();
@@ -861,6 +981,9 @@
         bottleType: carryBottleType,
         nipple: carryNipple,
         pendingCarryOverMl: prevCarryOverMl > 0 ? prevCarryOverMl : null,
+        pendingCarryOverOriginMs: prevCarryOverMl > 0 ? prevCarryOriginMs : null,
+        pendingCarryOverOriginApprox: Boolean(prevCarryOverMl > 0 && prevCarryOriginApprox),
+        pendingCarryOverTimeLabel: prevCarryOverMl > 0 ? prevCarryFeedTimeLabel : '',
         sheetLastBottleAmount,
         sheetLastLeftoverAction,
       },
@@ -911,10 +1034,12 @@
     const todayYmd = formatDateYmd(now);
 
     if (timeMode === 'auto45') {
+      const startDateMs = now.getTime() - INFERRED_START_OFFSET_MIN * 60000;
       return {
         timeStartedStr: '',
         feedDateParts: null,
-        previewLabel: `~45m ago (auto · ${formatClock12h(new Date(now.getTime() - INFERRED_START_OFFSET_MIN * 60000))})`,
+        startDateMs,
+        previewLabel: `~45m ago (auto · ${formatClock12h(new Date(startDateMs))})`,
       };
     }
 
@@ -928,6 +1053,7 @@
         feedDateParts: crossedDay
           ? { year: startObj.getFullYear(), month: startObj.getMonth() + 1, day: startObj.getDate() }
           : null,
+        startDateMs: startObj.getTime(),
         previewLabel: crossedDay
           ? `Timer: ${clockStr} (${startObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`
           : `Timer: ${clockStr} (${formatElapsed(now.getTime() - timerStartMs)} ago)`,
@@ -936,26 +1062,40 @@
 
     if (timeMode === 'custom') {
       let timeStartedStr = '';
+      let parsedTime = null;
       if (customTime) {
         const m = String(customTime).match(/^(\d{1,2}):(\d{2})$/);
         if (m) {
-          const tmp = new Date(now.getFullYear(), now.getMonth(), now.getDate(), Number(m[1]), Number(m[2]), 0);
+          parsedTime = { hour: Number(m[1]), minute: Number(m[2]) };
+          const tmp = new Date(now.getFullYear(), now.getMonth(), now.getDate(), parsedTime.hour, parsedTime.minute, 0);
           timeStartedStr = formatClock12h(tmp);
         }
       }
       let feedDateParts = null;
       let dateSuffix = '';
-      if (customDate && customDate !== todayYmd) {
+      let dateYear = now.getFullYear();
+      let dateMonth = now.getMonth() + 1;
+      let dateDay = now.getDate();
+      if (customDate) {
         const dm = String(customDate).match(/^(\d{4})-(\d{2})-(\d{2})$/);
         if (dm) {
-          feedDateParts = { year: Number(dm[1]), month: Number(dm[2]), day: Number(dm[3]) };
-          const dObj = new Date(feedDateParts.year, feedDateParts.month - 1, feedDateParts.day);
-          dateSuffix = ` · ${dObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+          dateYear = Number(dm[1]);
+          dateMonth = Number(dm[2]);
+          dateDay = Number(dm[3]);
+          if (customDate !== todayYmd) {
+            feedDateParts = { year: dateYear, month: dateMonth, day: dateDay };
+            const dObj = new Date(dateYear, dateMonth - 1, dateDay);
+            dateSuffix = ` · ${dObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+          }
         }
       }
+      const startDateMs = parsedTime
+        ? new Date(dateYear, dateMonth - 1, dateDay, parsedTime.hour, parsedTime.minute, 0, 0).getTime()
+        : null;
       return {
         timeStartedStr,
         feedDateParts,
+        startDateMs,
         previewLabel: timeStartedStr ? `${timeStartedStr}${dateSuffix}` : `Custom${dateSuffix}`,
       };
     }
@@ -972,6 +1112,7 @@
         feedDateParts: crossedDay
           ? { year: startObj.getFullYear(), month: startObj.getMonth() + 1, day: startObj.getDate() }
           : null,
+        startDateMs: startObj.getTime(),
         previewLabel: crossedDay
           ? `${clockStr} (${relStr} · ${startObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`
           : `${clockStr} (${relStr})`,
@@ -981,6 +1122,7 @@
     return {
       timeStartedStr: '',
       feedDateParts: null,
+      startDateMs: now.getTime() - INFERRED_START_OFFSET_MIN * 60000,
       previewLabel: '~45m ago (auto)',
     };
   }
@@ -1110,6 +1252,11 @@
     if (cur.nipple && FORM_OPTIONS.nipple.includes(cur.nipple) && cur.nipple !== base.nipple) {
       params.append(ENTRIES.nipple, cur.nipple);
       sentSettings.push(`${cur.nipple} nipple`);
+    }
+
+    // 7. Record explicit "Used Carryover" (Yes/No) whenever the prior feed had pending carryover
+    if (Number.isFinite(Number(base.pendingCarryOverMl)) && Number(base.pendingCarryOverMl) > 0) {
+      params.append(ENTRIES.usedCarryOver, hasCarryOverAdd ? 'Yes' : 'No');
     }
 
     return {
@@ -1751,7 +1898,107 @@
   }
 
   function isCarryOverActive() {
-    return hasPendingCarryOver() && !state.carryOverDismissed;
+    return hasPendingCarryOver() && state.carryOverAttached;
+  }
+
+  function evaluatePendingCarryOverTiming(now = new Date()) {
+    const originMs = state.sheetDefaults.pendingCarryOverOriginMs;
+    if (!Number.isFinite(originMs)) {
+      return { hasOrigin: false, isExpired: false, expiredByMs: 0, isBeforeOrigin: false, isStale: false, expiresAtMs: null, selectedStartMs: null, originMs: null };
+    }
+    const customTimeEl = document.getElementById('input-custom-time');
+    const customDateEl = document.getElementById('input-custom-date');
+    const resolved = resolveSubmissionTime({
+      timeMode: state.timeMode,
+      timerStartMs: state.timerStartMs,
+      customTime: customTimeEl ? customTimeEl.value : '',
+      customDate: customDateEl ? customDateEl.value : '',
+      now,
+    });
+    const selectedStartMs = Number.isFinite(resolved.startDateMs) ? resolved.startDateMs : now.getTime();
+    const expiresAtMs = originMs + CARRYOVER_WINDOW_MS;
+    const isExpired = selectedStartMs > expiresAtMs;
+    const expiredByMs = isExpired ? selectedStartMs - expiresAtMs : 0;
+    const isBeforeOrigin = selectedStartMs < originMs - 5 * 60 * 1000;
+    const isStale = isExpired && now.getTime() - expiresAtMs > CARRYOVER_STALE_MS;
+    return { hasOrigin: true, originMs, expiresAtMs, selectedStartMs, isExpired, expiredByMs, isBeforeOrigin, isStale };
+  }
+
+  function renderCarryOverOfferAndGuard(now = new Date()) {
+    const hasPending = hasPendingCarryOver();
+    const carryActive = isCarryOverActive();
+    const carryMl = hasPending ? state.sheetDefaults.pendingCarryOverMl : 0;
+    const approxPrefix = state.sheetDefaults.pendingCarryOverOriginApprox ? '~' : '';
+    const timing = hasPending ? evaluatePendingCarryOverTiming(now) : null;
+
+    const restoreBar = document.getElementById('carryover-restore-bar');
+    const restoreText = document.getElementById('carryover-restore-text');
+    const restoreBtn = document.getElementById('restore-carryover-btn');
+    const chipRow = document.getElementById('carryover-chip-row');
+    const warnBox = document.getElementById('carryover-expired-warn');
+    const warnText = document.getElementById('carryover-expired-warn-text');
+    const confirmBtn = document.getElementById('carryover-expired-confirm-btn');
+
+    // Offer (when NOT attached): offer valid leftovers for opt-in, NEVER offer expired/earlier leftovers
+    if (restoreBar) {
+      if (!hasPending || carryActive) {
+        restoreBar.classList.add('hidden');
+        restoreBar.classList.remove('is-expired');
+      } else if (timing && timing.hasOrigin && timing.isExpired) {
+        if (timing.isStale) {
+          restoreBar.classList.add('hidden');
+          restoreBar.classList.remove('is-expired');
+        } else {
+          const expClock = `${approxPrefix}${formatClock12h(new Date(timing.expiresAtMs))}`;
+          restoreBar.classList.remove('hidden');
+          restoreBar.classList.add('is-expired');
+          if (restoreText) {
+            restoreText.textContent = `${formatLogVol(carryMl)} leftover expired at ${expClock} for this start time`;
+          }
+          if (restoreBtn) restoreBtn.classList.add('hidden');
+        }
+      } else if (timing && timing.hasOrigin && timing.isBeforeOrigin) {
+        restoreBar.classList.remove('hidden');
+        restoreBar.classList.add('is-expired');
+        if (restoreText) {
+          restoreText.textContent = 'Leftover is from a later feed — using fresh bottle';
+        }
+        if (restoreBtn) restoreBtn.classList.add('hidden');
+      } else {
+        restoreBar.classList.remove('hidden');
+        restoreBar.classList.remove('is-expired');
+        if (restoreText) {
+          restoreText.textContent =
+            timing && timing.hasOrigin
+              ? `${formatLogVol(carryMl)} leftover available (good until ${approxPrefix}${formatClock12h(new Date(timing.expiresAtMs))})`
+              : `${formatLogVol(carryMl)} leftover available from last feed`;
+        }
+        if (restoreBtn) {
+          restoreBtn.classList.remove('hidden');
+          restoreBtn.textContent = `+ Use ${formatLogVol(carryMl)} carryover`;
+        }
+      }
+    }
+
+    // Expiration / ordering guard (when ALREADY attached)
+    const showWarn = Boolean(carryActive && timing && timing.hasOrigin && (timing.isExpired || timing.isBeforeOrigin));
+    if (chipRow) chipRow.classList.toggle('is-expired-warn', showWarn);
+    if (warnBox) {
+      warnBox.classList.toggle('hidden', !showWarn);
+      if (showWarn && warnText) {
+        if (timing.isExpired) {
+          const expClock = `${approxPrefix}${formatClock12h(new Date(timing.expiresAtMs))}`;
+          warnText.textContent = `Expired at ${expClock} (${formatElapsed(timing.expiredByMs)} past 2h limit for selected time) — are you sure you used it?`;
+        } else {
+          const originLabel = state.sheetDefaults.pendingCarryOverTimeLabel || `${approxPrefix}${formatClock12h(new Date(timing.originMs))}`;
+          warnText.textContent = `Selected time is before the ${originLabel} carryover — are you sure you used it?`;
+        }
+      }
+      if (confirmBtn) {
+        confirmBtn.classList.toggle('is-confirmed', state.carryOverExpiredConfirmed);
+        confirmBtn.textContent = state.carryOverExpiredConfirmed ? 'Confirmed · Using anyway ✓' : 'Yes, I used it';
+      }
+    }
   }
 
   function getEffectiveBottleAmount() {
@@ -1882,13 +2129,7 @@
       });
     }
 
-    const restoreBar = document.getElementById('carryover-restore-bar');
-    const restoreText = document.getElementById('carryover-restore-text');
-    const showRestore = hasPending && state.carryOverDismissed;
-    if (restoreBar) restoreBar.classList.toggle('hidden', !showRestore);
-    if (showRestore && restoreText) {
-      restoreText.textContent = `${formatLogVol(carryMl)} carryover available from last feed`;
-    }
+    renderCarryOverOfferAndGuard();
 
     document.querySelectorAll('.log-seg-btn[data-setting]').forEach((btn) => {
       const key = btn.dataset.setting;
@@ -2144,6 +2385,7 @@
     if (preview) {
       preview.textContent = resolved.previewLabel;
     }
+    renderCarryOverOfferAndGuard(now);
   }
 
   function showBanner(type, title, detail, editUrl = '') {
@@ -2200,17 +2442,18 @@
     }
     const nextPending = state.sheetDefaults.pendingCarryOverMl || 0;
     if (!state.dirtySettings.has('bottleAmount')) {
-      state.carryOverDismissed = false;
+      state.carryOverAttached = false;
+      state.carryOverExpiredConfirmed = false;
       state.addedBottleMl = 0;
-      if (nextPending > 0) {
-        state.settings.bottleAmount = nextPending;
-      } else if (state.sheetDefaults.bottleAmount !== null && state.sheetDefaults.bottleAmount !== '') {
+      if (state.sheetDefaults.bottleAmount !== null && state.sheetDefaults.bottleAmount !== '') {
         state.settings.bottleAmount = state.sheetDefaults.bottleAmount;
       }
     } else if (isCarryOverActive()) {
       state.settings.bottleAmount = getEffectiveBottleAmount();
-    } else if (prevPending > 0 && nextPending === 0 && !state.carryOverDismissed) {
+    } else if (prevPending > 0 && nextPending === 0 && state.carryOverAttached) {
       // Stale cached carry-over was already consumed on another device; reset to live normal bottle
+      state.carryOverAttached = false;
+      state.carryOverExpiredConfirmed = false;
       state.addedBottleMl = 0;
       state.dirtySettings.delete('bottleAmount');
       if (state.sheetDefaults.bottleAmount !== null && state.sheetDefaults.bottleAmount !== '') {
@@ -2289,7 +2532,8 @@
 
     // Clear per-feed leftover override, carry-over edits, active timer & reset time mode to default auto-45m
     state.feedLeftoverAction = null;
-    state.carryOverDismissed = false;
+    state.carryOverAttached = false;
+    state.carryOverExpiredConfirmed = false;
     state.addedBottleMl = 0;
     state.timerStartMs = null;
     saveTimer(null);
@@ -2350,6 +2594,18 @@
     const emesisForPayload = rawEmesis === '' ? '' : emesisMl !== null ? emesisMl : rawEmesis;
 
     const carryActive = isCarryOverActive();
+    const submitNow = new Date();
+    if (carryActive) {
+      const timing = evaluatePendingCarryOverTiming(submitNow);
+      if (timing.hasOrigin && (timing.isExpired || timing.isBeforeOrigin) && !state.carryOverExpiredConfirmed) {
+        renderCarryOverOfferAndGuard(submitNow);
+        const detail = timing.isExpired
+          ? `That carryover expired ${formatElapsed(timing.expiredByMs)} before your selected start time. Tap "Yes, I used it" to confirm or switch to a fresh bottle.`
+          : 'Your selected start time is before that carryover was logged. Tap "Yes, I used it" to confirm or switch to a fresh bottle.';
+        showBanner('error', 'Are you sure you used this carryover?', detail);
+        return;
+      }
+    }
     const built = buildFormPayload(
       {
         notFinished: notFinishedForPayload,
@@ -2366,7 +2622,7 @@
         sheetDefaults: state.sheetDefaults,
         settings: state.settings,
       },
-      new Date()
+      submitNow
     );
 
     if (built.error) {
@@ -2407,6 +2663,23 @@
         bottleType: state.settings.bottleType || state.sheetDefaults.bottleType,
         nipple: state.settings.nipple || state.sheetDefaults.nipple,
         pendingCarryOverMl: nextPendingCarryOver,
+        pendingCarryOverOriginMs: nextPendingCarryOver
+          ? (built.meta.usedCarryOver && Number.isFinite(state.sheetDefaults.pendingCarryOverOriginMs)
+              ? state.sheetDefaults.pendingCarryOverOriginMs
+              : resolveSubmissionTime({
+                  timeMode: state.timeMode,
+                  timerStartMs: state.timerStartMs,
+                  customTime: customTimeEl ? customTimeEl.value : '',
+                  customDate: customDateEl ? customDateEl.value : '',
+                  now: submitNow,
+                }).startDateMs)
+          : null,
+        pendingCarryOverOriginApprox: nextPendingCarryOver
+          ? (built.meta.usedCarryOver ? Boolean(state.sheetDefaults.pendingCarryOverOriginApprox) : state.timeMode === 'auto45')
+          : false,
+        pendingCarryOverTimeLabel: nextPendingCarryOver
+          ? (built.meta.usedCarryOver ? state.sheetDefaults.pendingCarryOverTimeLabel : (built.meta.timeStartedStr || ''))
+          : '',
         sheetLastBottleAmount: submittedBottle,
         sheetLastLeftoverAction: built.meta.effectiveLeftoverAction || state.sheetDefaults.sheetLastLeftoverAction,
       };
@@ -2455,9 +2728,7 @@
       // Keep newly submitted settings & carry-over state sticky even if gviz cache lags
       state.sheetDefaults = confirmed && refreshed ? { ...state.sheetDefaults, ...refreshed.defaults } : { ...updatedDefaults };
       state.settings = {
-        bottleAmount: state.sheetDefaults.pendingCarryOverMl > 0
-          ? state.sheetDefaults.pendingCarryOverMl
-          : state.sheetDefaults.bottleAmount,
+        bottleAmount: state.sheetDefaults.bottleAmount,
         leftoverAction: state.sheetDefaults.leftoverAction,
         fortification: state.sheetDefaults.fortification,
         bottleType: state.sheetDefaults.bottleType,
@@ -2496,15 +2767,14 @@
     const cached = loadCachedDefaults();
     if (cached) {
       state.sheetDefaults = { ...state.sheetDefaults, ...cached };
-      state.carryOverDismissed = false;
+      state.carryOverAttached = false;
+      state.carryOverExpiredConfirmed = false;
       state.addedBottleMl = 0;
       state.settings = {
         bottleAmount:
-          cached.pendingCarryOverMl > 0
-            ? cached.pendingCarryOverMl
-            : cached.bottleAmount !== undefined
-              ? cached.bottleAmount
-              : state.settings.bottleAmount,
+          cached.bottleAmount !== undefined
+            ? cached.bottleAmount
+            : state.settings.bottleAmount,
         leftoverAction: cached.leftoverAction || state.settings.leftoverAction,
         fortification: cached.fortification || state.settings.fortification,
         bottleType: cached.bottleType || state.settings.bottleType,
@@ -2548,6 +2818,7 @@
         saveTimer(state.timerStartMs);
       }
       state.timeMode = 'timer';
+      state.carryOverExpiredConfirmed = false;
       renderTimerAndTimeUI();
     });
 
@@ -2555,6 +2826,7 @@
       state.timerStartMs = null;
       saveTimer(null);
       if (state.timeMode === 'timer') state.timeMode = 'auto45';
+      state.carryOverExpiredConfirmed = false;
       renderTimerAndTimeUI();
     });
 
@@ -2728,6 +3000,7 @@
         const prevOffset = Number(state.timeMode);
         const mode = btn.dataset.timeMode;
         state.timeMode = mode;
+        state.carryOverExpiredConfirmed = false;
         if (mode === 'custom' && customTimeEl && customDateEl && !customTimeEl.value) {
           const offsetMins = Number.isFinite(prevOffset) && prevOffset > 0 ? prevOffset : INFERRED_START_OFFSET_MIN;
           const fallback = new Date(Date.now() - offsetMins * 60000);
@@ -2743,13 +3016,24 @@
         const mins = Number(timeSliderEl.value);
         if (Number.isFinite(mins) && mins > 0) {
           state.timeMode = String(mins);
+          state.carryOverExpiredConfirmed = false;
           renderTimerAndTimeUI();
         }
       });
     }
 
-    if (customTimeEl) customTimeEl.addEventListener('input', renderTimerAndTimeUI);
-    if (customDateEl) customDateEl.addEventListener('input', renderTimerAndTimeUI);
+    if (customTimeEl) {
+      customTimeEl.addEventListener('input', () => {
+        state.carryOverExpiredConfirmed = false;
+        renderTimerAndTimeUI();
+      });
+    }
+    if (customDateEl) {
+      customDateEl.addEventListener('input', () => {
+        state.carryOverExpiredConfirmed = false;
+        renderTimerAndTimeUI();
+      });
+    }
 
     // Collapsible Additions & Note drawer
     const extrasToggle = document.getElementById('extras-toggle-btn');
@@ -2884,16 +3168,25 @@
     document.querySelectorAll('#topup-ml-chips .log-chip').forEach((btn) => {
       btn.addEventListener('click', () => setAddedFreshMl(parseNum(btn.dataset.topupMl), true));
     });
-    document.getElementById('dismiss-carryover-btn').addEventListener('click', () => {
-      state.carryOverDismissed = true;
+    const detachCarryOver = () => {
+      state.carryOverAttached = false;
+      state.carryOverExpiredConfirmed = false;
       state.addedBottleMl = 0;
       state.settings.bottleAmount = state.sheetDefaults.bottleAmount;
       state.dirtySettings.add('bottleAmount');
       syncInputDisplay(bottleInput, state.settings.bottleAmount ? formatInputValFromMl(state.settings.bottleAmount) : '');
       renderSettingsUI();
+    };
+    document.getElementById('dismiss-carryover-btn').addEventListener('click', detachCarryOver);
+    document.getElementById('carryover-expired-switch-btn').addEventListener('click', detachCarryOver);
+    document.getElementById('carryover-expired-confirm-btn').addEventListener('click', () => {
+      state.carryOverExpiredConfirmed = true;
+      renderCarryOverOfferAndGuard();
+      showBanner('none');
     });
     document.getElementById('restore-carryover-btn').addEventListener('click', () => {
-      state.carryOverDismissed = false;
+      state.carryOverAttached = true;
+      state.carryOverExpiredConfirmed = false;
       state.addedBottleMl = 0;
       state.settings.bottleAmount = state.sheetDefaults.pendingCarryOverMl;
       state.dirtySettings.delete('bottleAmount');

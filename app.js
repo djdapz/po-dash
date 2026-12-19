@@ -52,6 +52,25 @@
   const TARGET_FEEDS_PER_DAY = 8;
   const LURIE_DAILY_TARGET_ML = 800; // NICU / Lurie Children's 800 mL/day target
   const DOUBLE_SUBMIT_WINDOW_MS = 5 * 60 * 1000;
+  const CARRYOVER_WINDOW_MS = 2 * 60 * 60 * 1000;
+  const CARRYOVER_EXACT_GRACE_MS = 150 * 60 * 1000; // 2h 30m grace strictly for exact-volume historical continuations
+  const CARRYOVER_SOON_MS = 30 * 60 * 1000;
+  const CARRYOVER_STALE_EXPIRED_MS = 12 * 60 * 60 * 1000;
+
+  function parseUsedCarryOver(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return '';
+    if (s.startsWith('y') || s === 'true' || s === '1') return 'yes';
+    if (s.startsWith('n') || s === 'false' || s === '0') return 'no';
+    return '';
+  }
+
+  function getFeedStartMs(f) {
+    if (!f) return null;
+    if (f.hasStartTime && f.startTime) return f.startTime.getTime();
+    if (f.hasTimestampTime && f.timestamp) return f.timestamp.getTime();
+    return null;
+  }
 
   const OVERNIGHT_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)', '8 (11 PM)']);
   const TRIAL_START_SERIAL = Math.floor(Date.UTC(2026, 11, 12) / 86400000); // Dec 12, 2026
@@ -867,6 +886,7 @@
       nipple: headers.findIndex((h) => h === 'nipple'),
       note: headers.findIndex((h) => h === 'note'),
       leftoverAction: headers.findIndex((h) => h.includes('leftover')),
+      usedCarryOver: headers.findIndex((h) => h.includes('used carry')),
       fortification: headers.findIndex((h) => h.includes('fortification')),
       editUrl: headers.findIndex(
         (h) => h.includes('edit url') || h.includes('edit link') || h.includes('edit response') || h === 'edit'
@@ -918,6 +938,7 @@
         rawNipple: idx.nipple >= 0 ? (r[idx.nipple] || '').trim() : '',
         note: idx.note >= 0 ? (r[idx.note] || '').trim() : '',
         rawLeftoverAction: idx.leftoverAction >= 0 ? (r[idx.leftoverAction] || '').trim() : '',
+        usedCarryOver: idx.usedCarryOver >= 0 ? parseUsedCarryOver(r[idx.usedCarryOver]) : '',
         rawFortification: idx.fortification >= 0 ? (r[idx.fortification] || '').trim() : '',
         editUrl: idx.editUrl >= 0 ? sanitizeEditUrl(r[idx.editUrl]) : '',
       });
@@ -1032,6 +1053,7 @@
         leftoverAction,
         isCarryOver,
         isDiscarded,
+        usedCarryOver: f.usedCarryOver,
         fortification,
         fortInfo,
         digestedKcal,
@@ -1039,6 +1061,10 @@
         editUrl: f.editUrl,
         carriedInAmount: 0,
         carriedInFromPriorDay: false,
+        carryOverUnused: false,
+        carryOverExpired: false,
+        amountCarryOverUnused: 0,
+        carryOriginStartMs: getFeedStartMs(f),
       });
     }
 
@@ -1046,12 +1072,65 @@
       throw new Error('No valid feeding records found in the sheet.');
     }
 
-    // Link consecutive feeds where milk was carried over from one feed into the next
+    // Link carry-over chains strictly: trust explicit "Used Carryover" (Yes/No) first;
+    // for blank historical rows, require bottle >= carryover AND elapsed time from origin <= 2h
+    // (2h 30m grace strictly for exact-volume leftover-only continuations).
+    // If the leftover was NOT used, retroactively reclassify it as expired/unused discarded volume.
     for (let i = 1; i < feeds.length; i++) {
       const prev = feeds[i - 1];
-      if (prev.amountCarriedOver > 0) {
-        feeds[i].carriedInAmount = prev.amountCarriedOver;
-        feeds[i].carriedInFromPriorDay = prev.dateKey !== feeds[i].dateKey;
+      const curr = feeds[i];
+      if (!(prev.amountCarriedOver > 0)) continue;
+
+      const originMs = prev.carryOriginStartMs !== null ? prev.carryOriginStartMs : getFeedStartMs(prev);
+      const currMs = getFeedStartMs(curr);
+      const elapsedMs = originMs !== null && currMs !== null ? currMs - originMs : null;
+
+      let usedPrevCarry;
+      if (curr.usedCarryOver === 'yes') {
+        usedPrevCarry = true;
+      } else if (curr.usedCarryOver === 'no') {
+        usedPrevCarry = false;
+      } else if (curr.amountBottle + 0.01 < prev.amountCarriedOver) {
+        usedPrevCarry = false;
+      } else if (elapsedMs !== null) {
+        const isExactMatch = Math.abs(curr.amountBottle - prev.amountCarriedOver) < 0.01;
+        const maxMs = isExactMatch ? CARRYOVER_EXACT_GRACE_MS : CARRYOVER_WINDOW_MS;
+        usedPrevCarry = elapsedMs >= -5 * 60 * 1000 && elapsedMs <= maxMs;
+      } else {
+        usedPrevCarry = prev.dateKey === curr.dateKey;
+      }
+
+      if (usedPrevCarry) {
+        curr.carriedInAmount = prev.amountCarriedOver;
+        curr.carriedInFromPriorDay = prev.dateKey !== curr.dateKey;
+        curr.carryOriginStartMs = originMs;
+      } else {
+        prev.carryOverUnused = true;
+        prev.carryOverExpired = Boolean(elapsedMs !== null && elapsedMs > CARRYOVER_WINDOW_MS);
+        prev.amountCarryOverUnused = prev.amountCarriedOver;
+        prev.amountCarriedOver = 0;
+        prev.amountDiscarded += prev.amountCarryOverUnused;
+        prev.amountEffectiveBottle = prev.amountBottle;
+        prev.pctPO = prev.amountEffectiveBottle > 0 ? prev.amountPO / prev.amountEffectiveBottle : null;
+        prev.amountEntered = Math.max(0, prev.amountEffectiveBottle - prev.amountDiscarded);
+        prev.amountDigested = Math.max(0, prev.amountEffectiveBottle - prev.amountDiscarded - prev.emesis);
+        prev.pctTargetDigested =
+          prev.amountEffectiveBottle > 0 ? prev.amountDigested / prev.amountEffectiveBottle : null;
+        prev.pctHeldDown =
+          prev.amountEntered > 0 ? Math.max(0, prev.amountEntered - prev.emesis) / prev.amountEntered : 1;
+        let digestedPO = 0;
+        let digestedTubed = 0;
+        if (prev.amountEntered > 0) {
+          digestedPO = prev.amountDigested * (Math.max(0, prev.amountPO) / prev.amountEntered);
+          digestedTubed = prev.amountDigested - digestedPO;
+        }
+        prev.digestedPO = digestedPO;
+        prev.digestedTubed = digestedTubed;
+        prev.amountHeldDown = prev.amountDigested;
+        prev.digestedKcal =
+          prev.fortInfo && prev.fortInfo.kcalPerOz !== null
+            ? prev.amountDigested * (prev.fortInfo.kcalPerOz / ML_PER_OZ)
+            : null;
       }
     }
 
@@ -2552,16 +2631,14 @@
     return sortedFeeds.map((f, idx) => {
       const prev = idx > 0 ? sortedFeeds[idx - 1] : null;
       const next = idx < sortedFeeds.length - 1 ? sortedFeeds[idx + 1] : null;
-      const isSameDayChild = Boolean(prev && prev.amountCarriedOver > 0);
+      const isSameDayChild = Boolean(prev && f.carriedInAmount > 0 && !f.carriedInFromPriorDay);
       const carriedInFromPriorDay =
         !isSameDayChild && Boolean(f.carriedInFromPriorDay && f.carriedInAmount > 0);
-      const carriedInAmount = isSameDayChild
-        ? prev.amountCarriedOver
-        : carriedInFromPriorDay
-          ? f.carriedInAmount
-          : 0;
+      const carriedInAmount = isSameDayChild || carriedInFromPriorDay ? f.carriedInAmount : 0;
       const isCarryParent = f.amountCarriedOver > 0;
-      const hasSameDayNext = Boolean(isCarryParent && next);
+      const hasSameDayNext = Boolean(
+        isCarryParent && next && next.carriedInAmount > 0 && !next.carriedInFromPriorDay
+      );
 
       if (isSameDayChild) {
         chainDigested += f.amountDigested;
@@ -2589,14 +2666,10 @@
     });
   }
 
-  const CARRYOVER_WINDOW_MS = 2 * 60 * 60 * 1000;
-  const CARRYOVER_SOON_MS = 30 * 60 * 1000;
-  const CARRYOVER_STALE_EXPIRED_MS = 12 * 60 * 60 * 1000;
-
   /**
    * Computes the 2-hour expiration window for an active (unconsumed) carried-over bottle.
-   * Walks backward across chained carry-over feeds so the 2-hour clock always starts from
-   * when Siena first began drinking from that bottle — even if logged later or chained.
+   * Walks backward strictly across linked carry-over feeds so a fresh bottle after an
+   * expired/unused carry-over never inherits the expired bottle's clock.
    */
   function computeCarryOverExpiry(feeds, now = new Date()) {
     if (!Array.isArray(feeds) || !feeds.length) return null;
@@ -2605,7 +2678,7 @@
     if (!latestFeed || !(latestFeed.amountCarriedOver > 0)) return null;
 
     let originIdx = latestIdx;
-    while (originIdx > 0 && feeds[originIdx - 1] && feeds[originIdx - 1].amountCarriedOver > 0) {
+    while (originIdx > 0 && feeds[originIdx] && feeds[originIdx].carriedInAmount > 0) {
       originIdx -= 1;
     }
     const originFeed = feeds[originIdx];
@@ -2781,9 +2854,15 @@
         const chainTotalHtml = meta.isChainEnd
           ? `<span class="feed-carry-total" title="Combined digested across linked feeds">${formatVol(meta.chainDigested)} combined</span>`
           : '';
+        const unusedCarryMl = f.carryOverUnused && f.amountCarryOverUnused > 0 ? f.amountCarryOverUnused : 0;
+        const otherDiscMl = Math.max(0, f.amountDiscarded - unusedCarryMl);
+        const unusedCarryHtml =
+          unusedCarryMl > 0
+            ? `<span class="feed-disc-tag">${formatVol(unusedCarryMl)} ${f.carryOverExpired ? 'expired' : 'unused'}</span>`
+            : '';
         const discHtml =
-          f.amountDiscarded > 0
-            ? `<span class="feed-disc-tag">${formatVol(f.amountDiscarded)} left</span>`
+          otherDiscMl > 0
+            ? `<span class="feed-disc-tag">${formatVol(otherDiscMl)} left</span>`
             : '';
         const tubedHtml =
           f.amountTubed > 0
@@ -2845,7 +2924,7 @@
                   ${editHtml}
                 </div>
                 <div class="today-feed-tags">
-                  ${carryHtml}${expiryTagHtml}${chainTotalHtml}${discHtml}${tubedHtml}${emesisHtml}
+                  ${carryHtml}${unusedCarryHtml}${expiryTagHtml}${chainTotalHtml}${discHtml}${tubedHtml}${emesisHtml}
                 </div>
               </div>
             </div>
@@ -4555,9 +4634,15 @@
           : meta.carriedInFromPriorDay
             ? `<span class="feed-carry-in-tag">From prior day (${formatVol(meta.carriedInAmount)})</span>`
             : '';
+        const unusedCarryMl = f.carryOverUnused && f.amountCarryOverUnused > 0 ? f.amountCarryOverUnused : 0;
+        const otherDiscMl = Math.max(0, f.amountDiscarded - unusedCarryMl);
+        const unusedCarryHtml =
+          unusedCarryMl > 0
+            ? `<span class="feed-disc-tag">${formatVol(unusedCarryMl)} ${f.carryOverExpired ? 'expired' : 'unused'}</span>`
+            : '';
         const discHtml =
-          f.amountDiscarded > 0
-            ? `<span class="feed-disc-tag">${formatVol(f.amountDiscarded)} disc.</span>`
+          otherDiscMl > 0
+            ? `<span class="feed-disc-tag">${formatVol(otherDiscMl)} disc.</span>`
             : '';
         const tubedStr = f.amountTubed > 0 ? ` (${formatVol(f.amountTubed)} tubed)` : '';
         const emesisHtml =
@@ -4604,6 +4689,7 @@
                 <span class="po-pill">${formatPct(f.pctPO)}</span>
                 <span class="feed-po-vol">${poVolText}</span>
                 ${carryHtml}
+                ${unusedCarryHtml}
                 ${chainTotalHtml}
                 ${discHtml}
                 ${emesisHtml}
@@ -4711,6 +4797,7 @@
     if (Math.round(prev.amountNotFinished) !== Math.round(curr.amountNotFinished)) return false;
     if (Boolean(prev.isCarryOver) !== Boolean(curr.isCarryOver)) return false;
     if (Boolean(prev.isDiscarded) !== Boolean(curr.isDiscarded)) return false;
+    if ((prev.usedCarryOver || '') !== (curr.usedCarryOver || '')) return false;
     if (Math.round(prev.emesis) !== Math.round(curr.emesis)) return false;
     if (normalizeCompareText(prev.additions) !== normalizeCompareText(curr.additions)) return false;
     if (normalizeCompareText(prev.note) !== normalizeCompareText(curr.note)) return false;

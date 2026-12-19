@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#f5f6f7" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)" />
   <title>Log Feed — Siena PO</title>
-  <link rel="stylesheet" href="styles.css?v=20261218-4" />
+  <link rel="stylesheet" href="styles.css?v=20261219-1" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -109,7 +109,13 @@
             <span class="log-sticky-badge" id="tag-bottle-ml">Default</span>
           </div>
 
-          <!-- Active carry-over chip bar (shown when last feed carried over milk and not dismissed) -->
+          <!-- Opt-in carry-over offer / expired notice (never auto-attaches) -->
+          <div class="log-carryover-restore hidden" id="carryover-restore-bar">
+            <span id="carryover-restore-text">Leftover available from last feed</span>
+            <button type="button" class="log-carryover-reset" id="restore-carryover-btn">+ Use carryover</button>
+          </div>
+
+          <!-- Active carry-over chip bar (shown only when parent explicitly opts in) -->
           <div class="log-carryover-bar hidden" id="carryover-chip-row">
             <span class="log-carryover-chip">
               <span class="log-carryover-chip-text" id="carryover-chip-text">↳ 0 mL carried over</span>
@@ -117,11 +123,20 @@
                 type="button"
                 class="log-carryover-dismiss"
                 id="dismiss-carryover-btn"
-                aria-label="Dismiss carried-over milk and use a fresh bottle"
+                aria-label="Remove carried-over milk and use a fresh bottle"
                 title="Use fresh bottle instead"
               >&times;</button>
             </span>
             <span class="log-carryover-total" id="carryover-total-pill">Total: 0 mL</span>
+          </div>
+
+          <!-- Time-aware expiration / ordering guard when carry-over is attached -->
+          <div class="log-carryover-warn hidden" id="carryover-expired-warn" role="alert">
+            <span class="log-carryover-warn-text" id="carryover-expired-warn-text"></span>
+            <div class="log-carryover-warn-actions">
+              <button type="button" class="log-carryover-warn-btn" id="carryover-expired-switch-btn">Use fresh bottle</button>
+              <button type="button" class="log-carryover-warn-btn is-confirm" id="carryover-expired-confirm-btn">Yes, I used it</button>
+            </div>
           </div>
 
           <div class="log-topup-hint hidden" id="carryover-input-hint">
@@ -163,11 +178,6 @@
             <button type="button" class="log-chip" data-topup-ml="50">+50</button>
             <button type="button" class="log-chip" data-topup-ml="60">+60</button>
             <button type="button" class="log-chip log-chip-accent hidden" id="topup-to-normal-btn" data-topup-ml="0">Top to 100</button>
-          </div>
-
-          <div class="log-carryover-restore hidden" id="carryover-restore-bar">
-            <span id="carryover-restore-text">Leftover available from last feed</span>
-            <button type="button" class="log-carryover-reset" id="restore-carryover-btn">+ Attach carryover</button>
           </div>
         </div>
 
@@ -484,6 +494,6 @@
     </footer>
   </div>
 
-  <script src="log.js?v=20261218-4"></script>
+  <script src="log.js?v=20261219-1"></script>
 </body>
 </html>

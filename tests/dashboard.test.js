@@ -1687,8 +1687,8 @@ describe('Charts, table & theme rendering invariants', () => {
     const todayStr = fmtDate(todayD);
 
     const csv = makeCSV([
-      // Prior day ends with 30 mL Carry Over -> feeds into today's first feed (cross-day carry-over)
-      [`${prevStr} 22:00:00`, 90, 30, '9:30 PM', prevStr, 0, '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      // Prior day ends with 30 mL Carry Over at 6:15 AM (still prior 7 AM cycle, 1h 15m before 7:30 AM -> valid cross-day carryover!)
+      [`${todayStr} 6:30:00`, 90, 30, '6:15 AM', todayStr, 0, '', 'Narrow', 'T', '', 'Carry Over', 'None'],
       // Today Feed 1 (7:30 AM): finishes prior day's 30 mL (cross-day -> is-carry-prior, NOT indented child)
       [`${todayStr} 7:45:00`, 30, 0, '7:30 AM', todayStr, 0, '', '', '', '', 'Discarded', 'None'],
       // Today Feed 2 (10:00 AM): 100 mL bottle, 50 mL Carry Over -> starts 3-step chain
@@ -2015,6 +2015,7 @@ function createLogSandbox(opts = {}) {
       renderSettingsUI,
       renderFeedPreview,
       isCarryOverActive,
+      evaluatePendingCarryOverTiming,
       getEffectiveBottleAmount,
       setVolUnit,
       mlToUnitVal,
@@ -2095,6 +2096,9 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
       bottleType: 'Narrow',
       nipple: 'T',
       pendingCarryOverMl: null,
+      pendingCarryOverOriginMs: null,
+      pendingCarryOverOriginApprox: false,
+      pendingCarryOverTimeLabel: '',
       sheetLastBottleAmount: 95,
       sheetLastLeftoverAction: 'Discarded',
     });
@@ -2128,6 +2132,9 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
       bottleType: 'Narrow',
       nipple: 'T',
       pendingCarryOverMl: null,
+      pendingCarryOverOriginMs: null,
+      pendingCarryOverOriginApprox: false,
+      pendingCarryOverTimeLabel: '',
       sheetLastBottleAmount: 95,
       sheetLastLeftoverAction: 'Discarded',
     };
@@ -2352,15 +2359,52 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
       'Milk Fortification',
     ];
 
-    // Feed 1: 100 mL normal bottle, 27 mL left -> Carry Over
+    // Feed 1: 100 mL normal bottle, 27 mL left -> Carry Over (use current live clock so it is fresh, not expired)
+    const now = new Date();
+    const recentStart = new Date(now.getTime() - 90 * 60 * 1000);
+    const fmtTs = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}:00`;
+    const fmtClock = (d) => {
+      let h = d.getHours();
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12 || 12;
+      return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${ampm}`;
+    };
     const rowsAfterFeed1 = [
       header,
-      ['12/13/2026 8:45:00', '100', '27', '', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      [fmtTs(now), '100', '27', fmtClock(recentStart), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
     ];
-    const res1 = logApp.extractLatestDefaults(rowsAfterFeed1, new Date(2026, 11, 13, 10, 0, 0));
+    const res1 = logApp.extractLatestDefaults(rowsAfterFeed1, now);
     logApp.applySheetResult(res1);
 
-    // Carry-over chip is active, input starts empty (0 fresh), total is 27 mL, Top to 100 (+73) is shown
+    // Default MUST be opt-in (NOT auto-attached!), normal 100 mL bottle stays ready, and offer bar is visible
+    assert.equal(logApp.isCarryOverActive(), false);
+    assert.equal(logApp.getEffectiveBottleAmount(), 100);
+    assert.equal(getEl('carryover-chip-row').classList.contains('hidden'), true);
+    assert.equal(getEl('carryover-restore-bar').classList.contains('hidden'), false);
+    assert.equal(getEl('restore-carryover-btn').classList.contains('hidden'), false);
+    assert.equal(getEl('input-bottle-ml').value, '100');
+    assert.equal(getEl('tag-bottle-ml').textContent, 'Default');
+
+    // Submitting fresh bottle without opting in sends Used Carryover = No
+    const declinedCarry = logApp.buildFormPayload(
+      {
+        notFinished: '0',
+        emesis: '',
+        note: '',
+        additions: [],
+        timeMode: 'auto45',
+        carryOverBaseMl: null,
+        addedBottleMl: 0,
+        sheetDefaults: logApp.state.sheetDefaults,
+        settings: logApp.state.settings,
+      },
+      now
+    );
+    assert.equal(declinedCarry.error, null);
+    assert.equal(declinedCarry.params.get(logApp.ENTRIES.usedCarryOver), 'No');
+
+    // Parent explicitly taps "+ Use 27 mL carryover" -> chip activates, input starts empty (0 fresh), Top to 100 (+73) shows
+    getEl('restore-carryover-btn').dispatch('click');
     assert.equal(logApp.isCarryOverActive(), true);
     assert.equal(logApp.getEffectiveBottleAmount(), 27);
     assert.equal(getEl('carryover-chip-row').classList.contains('hidden'), false);
@@ -2375,7 +2419,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     assert.equal(getEl('tag-bottle-ml').textContent, 'Carry over');
     assert.equal(getEl('bottle-size-pill').textContent, 'of 27 mL bottle');
 
-    // Leftover-only submission (0 added fresh) submits 27 mL
+    // Leftover-only submission (0 added fresh) submits 27 mL and Used Carryover = Yes
     const leftoverOnly = logApp.buildFormPayload(
       {
         notFinished: '0',
@@ -2388,10 +2432,11 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
         sheetDefaults: logApp.state.sheetDefaults,
         settings: logApp.state.settings,
       },
-      new Date(2026, 11, 13, 10, 15, 0)
+      now
     );
     assert.equal(leftoverOnly.error, null);
     assert.equal(leftoverOnly.params.get(logApp.ENTRIES.bottleAmount), '27');
+    assert.equal(leftoverOnly.params.get(logApp.ENTRIES.usedCarryOver), 'Yes');
     assert.equal(leftoverOnly.meta.bottleAmount, 27);
     assert.equal(leftoverOnly.meta.usedCarryOver, true);
     assert.equal(leftoverOnly.meta.addedFreshMl, 0);
@@ -2472,19 +2517,21 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     // When diff-to-normal equals a preset chip (40 carryover -> diff 60 to 100), duplicate plain +60 chip hides
     const rowsDiff60 = [
       header,
-      ['12/13/2026 8:45:00', '100', '40', '', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      [fmtTs(now), '100', '40', fmtClock(recentStart), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
     ];
-    logApp.applySheetResult(logApp.extractLatestDefaults(rowsDiff60, new Date(2026, 11, 13, 10, 0, 0)));
+    logApp.applySheetResult(logApp.extractLatestDefaults(rowsDiff60, now));
+    getEl('restore-carryover-btn').dispatch('click');
     assert.equal(getEl('topup-to-normal-btn').textContent, 'Top to 100 (+60)');
     const plain60Chip = topupPresetChips.find((c) => c.dataset.topupMl === '60');
     assert.equal(plain60Chip.classList.contains('hidden'), true);
 
-    // Sheet extraction after topped-up carry-over (27 + 60 = 87 mL) preserves normal 100 mL sticky bottle
+    // Sheet extraction after topped-up carry-over (27 + 60 = 87 mL) within 2h preserves normal 100 mL sticky bottle
+    const followUp = new Date(recentStart.getTime() + 60 * 60 * 1000);
     const rowsAfterTopUp = [
       ...rowsAfterFeed1,
-      ['12/13/2026 10:15:00', '87', '0', '', '', '0', '', '', '', '', '', ''],
+      [fmtTs(followUp), '87', '0', fmtClock(followUp), '', '0', '', '', '', '', '', ''],
     ];
-    const afterTopUp = logApp.extractLatestDefaults(rowsAfterTopUp, new Date(2026, 11, 13, 12, 0, 0));
+    const afterTopUp = logApp.extractLatestDefaults(rowsAfterTopUp, followUp);
     assert.equal(afterTopUp.defaults.bottleAmount, 100);
     assert.equal(afterTopUp.defaults.sheetLastBottleAmount, 87);
     assert.equal(afterTopUp.defaults.pendingCarryOverMl, null);
@@ -2494,9 +2541,9 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     // Chained carry-over after top-up (87 mL with 20 mL Carry Over) keeps normal 100 mL and sets pending 20 mL
     const rowsAfterChainedTopUp = [
       ...rowsAfterFeed1,
-      ['12/13/2026 10:15:00', '87', '20', '', '', '0', '', '', '', '', 'Carry Over', ''],
+      [fmtTs(followUp), '87', '20', fmtClock(followUp), '', '0', '', '', '', '', 'Carry Over', ''],
     ];
-    const afterChainedTopUp = logApp.extractLatestDefaults(rowsAfterChainedTopUp, new Date(2026, 11, 13, 12, 0, 0));
+    const afterChainedTopUp = logApp.extractLatestDefaults(rowsAfterChainedTopUp, followUp);
     assert.equal(afterChainedTopUp.defaults.bottleAmount, 100);
     assert.equal(afterChainedTopUp.defaults.pendingCarryOverMl, 20);
     assert.equal(afterChainedTopUp.today.totalFedMl, 140); // 73 + (87 - 20) = 140
@@ -2695,11 +2742,22 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     assert.equal(params.get(logApp.ENTRIES.emesis), '14.8');
 
     // Carry-over chip + fresh top-up conversion across volumetric oz <-> mL (27 mL carryover + 1 oz fresh = 56.6 mL)
+    const nowCarry = new Date();
+    const recentCarryStart = new Date(nowCarry.getTime() - 90 * 60 * 1000);
+    const fmtTsC = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}:00`;
+    const fmtClockC = (d) => {
+      let h = d.getHours();
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12 || 12;
+      return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${ampm}`;
+    };
     const carryRows = [
       header,
-      ['12/18/2026 9:00:00', '103.5', '27', '', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      [fmtTsC(nowCarry), '103.5', '27', fmtClockC(recentCarryStart), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
     ];
-    logApp.applySheetResult(logApp.extractLatestDefaults(carryRows, new Date(2026, 11, 18, 11, 0, 0)));
+    logApp.applySheetResult(logApp.extractLatestDefaults(carryRows, nowCarry));
+    assert.equal(logApp.isCarryOverActive(), false);
+    getEl('restore-carryover-btn').dispatch('click');
     assert.equal(logApp.state.volUnit, 'oz');
     assert.equal(getEl('carryover-chip-text').textContent, '↳ 0.91 oz carried over');
     assert.equal(getEl('bottle-field-unit').textContent, '(carryover + fresh oz)');
@@ -2901,15 +2959,22 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
       'Milk Fortification',
     ];
     const now = new Date();
-    const mm = now.getMonth() + 1;
-    const dd = now.getDate();
-    const yyyy = now.getFullYear();
+    const origin = new Date(now.getTime() - 90 * 60 * 1000);
+    const fmtTsL = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}:00`;
+    const fmtClockL = (d) => {
+      let h = d.getHours();
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12 || 12;
+      return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${ampm}`;
+    };
     const rows = [
       header,
-      [`${mm}/${dd}/${yyyy} 8:45:00`, '100', '27', '8:00 AM', `${mm}/${dd}/${yyyy}`, '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      [fmtTsL(now), '100', '27', fmtClockL(origin), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
     ];
     logApp.applySheetResult(logApp.extractLatestDefaults(rows, now));
 
+    assert.equal(getEl('bottle-field-title').textContent, 'Amount in Bottle');
+    getEl('restore-carryover-btn').dispatch('click');
     assert.equal(getEl('bottle-field-title').textContent, 'Fresh Milk Added');
     assert.ok(getEl('log-today-summary').textContent.startsWith('Today: '), `Expected volume-first Today summary, got: ${getEl('log-today-summary').textContent}`);
     assert.ok(!getEl('log-today-summary').textContent.includes('kcal'), 'Expected volume-first summary without kcal');
@@ -2917,6 +2982,176 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     await logApp.handleSubmit({ preventDefault() {} });
     assert.ok(scrollCalls.length > 0, 'Expected validation error to scroll to top so error banner is visible');
     assert.equal(scrollCalls[0].top, 0);
+  });
+
+  it('breaks expired/unused carry-overs strictly, respects explicit Used Carryover Yes/No, and reclassifies unused leftovers', () => {
+    const { app, getEl } = createAppSandbox();
+    const header = [
+      'Timestamp',
+      'Amount in Bottle ',
+      'Amount Not Finished',
+      'Time Started',
+      'Date to count feed for',
+      'Emesis (mL)',
+      'Additions',
+      'Bottle',
+      'Nipple',
+      'Note',
+      'What was done with the leftovers?',
+      'Milk Fortification',
+      'Used Carryover',
+    ];
+
+    // Reproduces real 12/18 & 12/19 patterns:
+    // - 8:35 AM (120 mL, 16 Carry Over) -> 11:27 AM (100 mL fresh, 2h 52m later, blank Used Carryover) => MUST UNLINK & reclassify 16 mL expired!
+    // - 11:27 AM (78 Carry Over) -> ~11:53 AM (138 mL, 33 Carry Over) -> 1:28 PM (33/33 mL exact match, 2h 01m from 11:27 AM) => MUST LINK via exact-match grace!
+    // - 2:58 PM (110 mL, 20 Carry Over) -> 3:40 PM (100 mL, Used Carryover = No) => explicit No unlinks even within 2h!
+    // - 3:40 PM (100 mL, 15 Carry Over) -> 5:45 PM (100 mL, Used Carryover = Yes) => explicit Yes links even past 2h!
+    const rows = [
+      header,
+      ['12/18/2026 9:57:00', '120', '16', '8:35 AM', '12/18/2026', '0', '', 'Narrow', '1', '', 'Carry Over', 'None', ''],
+      ['12/18/2026 12:39:00', '100', '78', '11:27 AM', '12/18/2026', '0', '', '', '', '', 'Carry Over', '', ''],
+      ['12/18/2026 12:38:00', '138', '33', '', '12/18/2026', '0', '', '', '', '', 'Carry Over', '', ''],
+      ['12/18/2026 13:38:00', '33', '0', '1:28 PM', '12/18/2026', '0', '', '', '', '', '', '', ''],
+      ['12/18/2026 16:02:00', '110', '20', '2:58 PM', '12/18/2026', '0', '', '', '', '', 'Carry Over', '', ''],
+      ['12/18/2026 16:25:00', '100', '15', '3:40 PM', '12/18/2026', '0', '', '', '', '', 'Carry Over', '', 'No'],
+      ['12/18/2026 18:10:00', '100', '0', '5:45 PM', '12/18/2026', '0', '', '', '', '', '', '', 'Yes'],
+    ];
+
+    const { feeds, daily } = app.processRows(rows);
+    assert.equal(feeds.length, 7);
+
+    // 1. 8:35 AM expired carryover (16 mL) reclassified as discarded/expired, NOT chained into 11:27 AM
+    assert.equal(feeds[0].carryOverUnused, true);
+    assert.equal(feeds[0].carryOverExpired, true);
+    assert.equal(feeds[0].amountCarriedOver, 0);
+    assert.equal(feeds[0].amountDiscarded, 16);
+    assert.equal(feeds[0].amountEffectiveBottle, 120);
+    assert.ok(Math.abs(feeds[0].pctPO - 104 / 120) < 1e-6);
+    assert.equal(feeds[1].carriedInAmount, 0);
+
+    // 2. 11:27 AM -> ~11:53 AM -> 1:28 PM (33/33 mL exact match at 2h 01m) stays linked as one 3-step chain
+    assert.equal(feeds[2].carriedInAmount, 78);
+    assert.equal(feeds[3].carriedInAmount, 33);
+
+    // 3. Explicit Used Carryover = No breaks 2:58 PM -> 3:40 PM even within 2h
+    assert.equal(feeds[4].carryOverUnused, true);
+    assert.equal(feeds[4].carryOverExpired, false);
+    assert.equal(feeds[4].amountDiscarded, 20);
+    assert.equal(feeds[5].carriedInAmount, 0);
+
+    // 4. Explicit Used Carryover = Yes links 3:40 PM -> 5:45 PM even past 2h
+    assert.equal(feeds[5].carryOverUnused, false);
+    assert.equal(feeds[5].amountCarriedOver, 15);
+    assert.equal(feeds[6].carriedInAmount, 15);
+
+    // 5. Expiry clock on a fresh bottle (11:27 AM) after expired 8:35 AM stays anchored to 11:27 AM (NOT 8:35 AM!)
+    const freshAfterExpired = app.processRows(rows.slice(0, 3));
+    const exp = app.computeCarryOverExpiry(freshAfterExpired.feeds, new Date(2026, 11, 18, 12, 0, 0));
+    assert.equal(exp.isChained, false);
+    assert.equal(exp.originStartTime.getHours(), 11);
+    assert.equal(exp.originStartTime.getMinutes(), 27);
+    assert.equal(exp.expiresAt.getHours(), 13);
+    assert.equal(exp.expiresAt.getMinutes(), 27);
+
+    // 6. Expanded summary renders "16 mL expired" and "20 mL unused" without duplicating "disc."
+    app.state.feeds = feeds;
+    app.state.daily = daily;
+    app.state.expandedDays.add('2026-12-18');
+    app.renderTable();
+    const tableHtml = getEl('summary-tbody').innerHTML;
+    assert.ok(tableHtml.includes('16 mL expired'));
+    assert.ok(tableHtml.includes('20 mL unused'));
+    assert.ok(!tableHtml.includes('16 mL disc.'));
+    assert.ok(!tableHtml.includes('20 mL disc.'));
+  });
+
+  it('guards log.html against expired carryover on opt-in and asks Are you sure if start time changes to expired', async () => {
+    const submitted = [];
+    const { logApp, getEl, timePresetChips } = createLogSandbox({
+      fastTimers: true,
+      fetchImpl: async (url, init) => {
+        if (init && init.method === 'POST') {
+          submitted.push(init.body);
+          return { ok: true, text: async () => '' };
+        }
+        return { ok: false, text: async () => '' };
+      },
+    });
+    logApp.initControls();
+
+    const header = [
+      'Timestamp',
+      'Amount in Bottle ',
+      'Amount Not Finished',
+      'Time Started',
+      'Date to count feed for',
+      'Emesis (mL)',
+      'Additions',
+      'Bottle',
+      'Nipple',
+      'Note',
+      'What was done with the leftovers?',
+      'Milk Fortification',
+      'Used Carryover',
+    ];
+    const fmtTs = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}:00`;
+    const fmtClock = (d) => {
+      let h = d.getHours();
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12 || 12;
+      return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${ampm}`;
+    };
+
+    const now = new Date();
+    // 1. Expired carryover (started 3h ago) -> offer bar says expired and hides "+ Use carryover" button
+    const threeHoursAgo = new Date(now.getTime() - 3 * 60 * 60 * 1000);
+    logApp.applySheetResult(
+      logApp.extractLatestDefaults(
+        [header, [fmtTs(threeHoursAgo), '100', '20', fmtClock(threeHoursAgo), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None', '']],
+        now
+      )
+    );
+    assert.equal(logApp.isCarryOverActive(), false);
+    assert.equal(getEl('carryover-restore-bar').classList.contains('hidden'), false);
+    assert.equal(getEl('carryover-restore-bar').classList.contains('is-expired'), true);
+    assert.equal(getEl('restore-carryover-btn').classList.contains('hidden'), true);
+
+    // 2. Carryover started 1h 45m ago -> valid for default ~45m ago (1h after origin), so offer button IS shown
+    const borderStart = new Date(now.getTime() - 105 * 60 * 1000);
+    logApp.applySheetResult(
+      logApp.extractLatestDefaults(
+        [header, [fmtTs(borderStart), '100', '20', fmtClock(borderStart), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None', '']],
+        now
+      )
+    );
+    assert.equal(getEl('restore-carryover-btn').classList.contains('hidden'), false);
+    getEl('restore-carryover-btn').dispatch('click');
+    assert.equal(logApp.isCarryOverActive(), true);
+    assert.equal(getEl('carryover-expired-warn').classList.contains('hidden'), true);
+
+    // Change Time Started to a custom time 3h AFTER origin -> warning shows & submit blocks with "Are you sure..."
+    const customTimeEl = getEl('input-custom-time');
+    const customDateEl = getEl('input-custom-date');
+    const expiredChoice = new Date(borderStart.getTime() + 180 * 60 * 1000);
+    customTimeEl.value = `${String(expiredChoice.getHours()).padStart(2, '0')}:${String(expiredChoice.getMinutes()).padStart(2, '0')}`;
+    customDateEl.value = `${expiredChoice.getFullYear()}-${String(expiredChoice.getMonth() + 1).padStart(2, '0')}-${String(expiredChoice.getDate()).padStart(2, '0')}`;
+    timePresetChips.find((c) => c.dataset.timeMode === 'custom').dispatch('click');
+
+    assert.equal(getEl('carryover-expired-warn').classList.contains('hidden'), false);
+    assert.ok(getEl('carryover-expired-warn-text').textContent.includes('are you sure'));
+
+    getEl('input-not-finished').value = '0';
+    getEl('input-not-finished').dispatch('input');
+    await logApp.handleSubmit({ preventDefault() {} });
+    assert.equal(submitted.length, 0);
+    assert.ok(getEl('log-error-title').textContent.includes('Are you sure'));
+
+    // Clicking "Yes, I used it" lets the parent override intentionally and posts Used Carryover = Yes
+    getEl('carryover-expired-confirm-btn').dispatch('click');
+    await logApp.handleSubmit({ preventDefault() {} });
+    assert.equal(submitted.length, 1);
+    assert.equal(submitted[0].get(logApp.ENTRIES.usedCarryOver), 'Yes');
   });
 });
 
