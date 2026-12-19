@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261218-1" />
+  <link rel="stylesheet" href="styles.css?v=20261218-2" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -178,8 +178,14 @@
         <!-- Amount Not Finished -->
         <div class="log-field">
           <div class="log-field-head">
-            <label class="log-label" for="input-not-finished">Amount Not Finished <span class="log-unit" id="nf-field-unit">(mL)</span></label>
-            <span class="log-field-badge" id="bottle-size-pill">of — mL bottle</span>
+            <label class="log-label" for="input-not-finished">
+              <span id="nf-field-title">Amount Not Finished</span>
+              <span class="log-unit" id="nf-field-unit">(mL)</span>
+            </label>
+            <div class="log-nf-head-right">
+              <span class="log-field-badge" id="bottle-size-pill">of — mL bottle</span>
+              <button type="button" class="log-scale-toggle" id="nf-scale-toggle" aria-pressed="false" title="Calculate leftover from bottle scale weight">Scale (g)</button>
+            </div>
           </div>
 
           <div class="log-num-row">
@@ -205,6 +211,31 @@
             <button type="button" class="log-chip" data-nf="20">20</button>
             <button type="button" class="log-chip" data-nf="30">30</button>
             <button type="button" class="log-chip" data-nf="40">40</button>
+          </div>
+
+          <!-- Scale weight tare bar (off by default; swaps cleanly in place of quick chips when Scale mode is toggled on) -->
+          <div class="log-scale-bar hidden" id="scale-tare-bar">
+            <div class="log-seg-group" id="scale-tare-seg" role="group" aria-label="Empty bottle tare weight">
+              <button type="button" class="log-seg-btn" id="tare-glass-btn" data-tare="glass" aria-pressed="false">Glass · 160g</button>
+              <button type="button" class="log-seg-btn" id="tare-plastic-btn" data-tare="plastic" aria-pressed="false">Plastic · 54.54g</button>
+            </div>
+            <div class="log-scale-meta">
+              <span class="log-scale-readout" id="scale-calc-readout">Enter scale weight (g) &amp; tap Glass or Plastic</span>
+              <button type="button" class="log-scale-edit-btn" id="scale-edit-tares-btn" aria-expanded="false">Edit tares</button>
+            </div>
+            <div class="log-scale-editor hidden" id="scale-tare-editor">
+              <div class="log-scale-editor-row">
+                <label class="log-scale-editor-field" for="input-tare-glass">
+                  <span>Glass (g)</span>
+                  <input type="number" id="input-tare-glass" class="log-text-input log-scale-num" inputmode="decimal" step="any" min="1" value="160" />
+                </label>
+                <label class="log-scale-editor-field" for="input-tare-plastic">
+                  <span>Plastic (g)</span>
+                  <input type="number" id="input-tare-plastic" class="log-text-input log-scale-num" inputmode="decimal" step="any" min="1" value="54.54" />
+                </label>
+              </div>
+              <button type="button" class="log-scale-reset-btn hidden" id="scale-reset-tares-btn">Reset defaults</button>
+            </div>
           </div>
 
           <!-- Inline leftover disposition (shown whenever Amount Not Finished > 0) -->
@@ -437,6 +468,6 @@
     </footer>
   </div>
 
-  <script src="log.js?v=20261218-1"></script>
+  <script src="log.js?v=20261218-2"></script>
 </body>
 </html>

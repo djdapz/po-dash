@@ -35,10 +35,13 @@
   const TIMER_STORAGE_KEY = 'po-active-feed-start';
   const WEIGHT_STORAGE_KEY = 'po-weight-g';
   const LOG_VOL_UNIT_STORAGE_KEY = 'po-log-vol-unit';
+  const TARES_STORAGE_KEY = 'po-bottle-tares';
+  const DEFAULT_BOTTLE_TARES = { glass: 160, plastic: 54.54 };
+  const SCALE_EMPTY_TOLERANCE_G = 1; // Within 1 g of empty tare clamps cleanly to 0 mL left
   const DEFAULT_WEIGHT_GRAMS = 4624;
   const SIENA_DOB = { year: 2026, month: 10, day: 1 };
-  const ML_PER_OZ = 29.5735;
-  const CLINICAL_ML_PER_OZ = 30; // Clinical 30 mL/oz (matches dashboard mL|oz toggle & 9A-12A check)
+  const ML_PER_OZ = 29.5735; // Volumetric US fl oz
+  const DREAM_FEED_CLINICAL_ML_PER_OZ = 30; // Clinical 30 mL/oz strictly for 9A-12A 10 oz = 300 mL check
   const INFERRED_START_OFFSET_MIN = 45;
   const MAX_TIMER_AGE_MS = 6 * 60 * 60 * 1000; // ignore stale timers older than 6 hours
 
@@ -65,7 +68,7 @@
   const DREAM_FEED_END_HOUR = 24;
   const DREAM_FEED_START_CYCLE_MIN = (DREAM_FEED_START_HOUR - DAY_START_HOUR) * 60; // 120
   const DREAM_FEED_END_CYCLE_MIN = (DREAM_FEED_END_HOUR - DAY_START_HOUR) * 60; // 1020
-  const DREAM_FEED_ML_PER_OZ = CLINICAL_ML_PER_OZ; // Clinical 30 mL/oz
+  const DREAM_FEED_ML_PER_OZ = DREAM_FEED_CLINICAL_ML_PER_OZ; // Clinical 30 mL/oz
   const DREAM_FEED_TARGET_OZ = 10;
   const DREAM_FEED_TARGET_ML = DREAM_FEED_TARGET_OZ * DREAM_FEED_ML_PER_OZ; // 300 mL
   const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -110,11 +113,17 @@
   const PRE_CUTOFF_SLOTS = new Set(['1 (12/2 AM)', '2 (4/5 AM)']);
 
   const state = {
-    // Active input unit ('ml' | 'oz'); inputs convert on the fly while Google Form always submits mL
+    // Active input unit ('ml' | 'oz'); inputs convert on the fly (volumetric 29.5735 mL/oz) while Google Form always submits mL
     volUnit: 'ml',
     // Canonical mL backing values for event inputs (prevents rounding drift when toggling mL <-> oz)
     notFinishedMl: null,
     emesisMl: null,
+    // Optional scale weight mode for Amount Not Finished (NEVER on by default; resets off after submit)
+    scaleMode: false,
+    scaleBottle: null, // 'glass' | 'plastic' | null
+    scaleWeightG: null,
+    scaleEditOpen: false,
+    bottleTares: { ...DEFAULT_BOTTLE_TARES },
     // Baseline carried-forward settings from the live Google Sheet
     sheetDefaults: {
       bottleAmount: null,
@@ -169,6 +178,33 @@
     }
   }
 
+  function loadSavedBottleTares() {
+    const out = { ...DEFAULT_BOTTLE_TARES };
+    try {
+      const raw = localStorage.getItem(TARES_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Number.isFinite(parsed.glass) && parsed.glass > 0) {
+          out.glass = Math.round(parsed.glass * 100) / 100;
+        }
+        if (parsed && Number.isFinite(parsed.plastic) && parsed.plastic > 0) {
+          out.plastic = Math.round(parsed.plastic * 100) / 100;
+        }
+      }
+    } catch (_) {
+      // ignore
+    }
+    return out;
+  }
+
+  function saveBottleTares(tares) {
+    try {
+      localStorage.setItem(TARES_STORAGE_KEY, JSON.stringify({ glass: tares.glass, plastic: tares.plastic }));
+    } catch (_) {
+      // ignore
+    }
+  }
+
   function isOzMode() {
     return state.volUnit === 'oz';
   }
@@ -176,7 +212,7 @@
   function mlToUnitVal(ml, unit = state.volUnit) {
     if (ml === null || ml === undefined || !Number.isFinite(ml)) return null;
     if (unit === 'oz') {
-      return Math.round((ml / CLINICAL_ML_PER_OZ) * 100) / 100;
+      return Math.round((ml / ML_PER_OZ) * 100) / 100;
     }
     return Math.round(ml * 10) / 10;
   }
@@ -184,11 +220,7 @@
   function unitValToMl(val, unit = state.volUnit) {
     if (val === null || val === undefined || !Number.isFinite(val)) return null;
     if (unit === 'oz') {
-      const raw = val * CLINICAL_ML_PER_OZ;
-      // Snap repeating-decimal oz values (e.g. 3.33 -> 99.9, 0.77 -> 23.1) cleanly to whole mL;
-      // preserve exact 0.5 mL increments for quarter-oz values (0.25 oz = 7.5 mL, 0.75 oz = 22.5 mL).
-      if (Math.abs(raw - Math.round(raw)) <= 0.15) return Math.round(raw);
-      return Math.round(raw * 2) / 2;
+      return Math.round(val * ML_PER_OZ * 10) / 10;
     }
     return Math.round(val * 10) / 10;
   }
@@ -1242,6 +1274,191 @@
     txt.textContent = text;
   }
 
+  function computeScaleLeftover() {
+    const nfInput = document.getElementById('input-not-finished');
+    const raw = nfInput ? String(nfInput.value ?? '').trim() : '';
+    const weightG = state.scaleMode
+      ? (raw === '' ? null : parseNum(raw))
+      : state.scaleWeightG;
+    const bottleKey = state.scaleBottle;
+    const tareG = bottleKey ? state.bottleTares[bottleKey] : null;
+    const bottleLabel = bottleKey === 'glass' ? 'Glass' : bottleKey === 'plastic' ? 'Plastic' : '';
+
+    if (weightG === null && tareG === null) {
+      return { status: 'need-both', weightG: null, tareG: null, bottleLabel: '', leftoverMl: null, clampedEmpty: false };
+    }
+    if (weightG !== null && tareG === null) {
+      return { status: 'need-tare', weightG, tareG: null, bottleLabel: '', leftoverMl: null, clampedEmpty: false };
+    }
+    if (weightG === null && tareG !== null) {
+      return { status: 'need-weight', weightG: null, tareG, bottleLabel, leftoverMl: null, clampedEmpty: false };
+    }
+    const diff = weightG - tareG;
+    if (diff < -SCALE_EMPTY_TOLERANCE_G) {
+      return { status: 'below-tare', weightG, tareG, bottleLabel, leftoverMl: null, clampedEmpty: false };
+    }
+    if (diff <= 0) {
+      return { status: 'ok', weightG, tareG, bottleLabel, leftoverMl: 0, clampedEmpty: diff < 0 };
+    }
+    return {
+      status: 'ok',
+      weightG,
+      tareG,
+      bottleLabel,
+      leftoverMl: Math.round(diff * 10) / 10,
+      clampedEmpty: false,
+    };
+  }
+
+  function renderScaleUI() {
+    const scaleOn = state.scaleMode;
+    const oz = isOzMode();
+    const tares = state.bottleTares;
+
+    const toggleBtn = document.getElementById('nf-scale-toggle');
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('active', scaleOn);
+      toggleBtn.setAttribute('aria-pressed', scaleOn ? 'true' : 'false');
+      toggleBtn.textContent = scaleOn ? 'Scale (g) ×' : 'Scale (g)';
+    }
+
+    const nfTitleEl = document.getElementById('nf-field-title');
+    if (nfTitleEl) nfTitleEl.textContent = scaleOn ? 'Scale Weight' : 'Amount Not Finished';
+
+    const nfUnitEl = document.getElementById('nf-field-unit');
+    if (nfUnitEl) nfUnitEl.textContent = scaleOn ? '(g)' : oz ? '(oz)' : '(mL)';
+
+    const nfMinusBtn = document.getElementById('nf-minus-btn');
+    const nfPlusBtn = document.getElementById('nf-plus-btn');
+    if (nfMinusBtn) {
+      nfMinusBtn.textContent = scaleOn ? '−1' : oz ? '−0.25' : '−5';
+      nfMinusBtn.setAttribute(
+        'aria-label',
+        scaleOn ? 'Decrease scale weight by 1 g' : oz ? 'Decrease leftover by 0.25 oz' : 'Decrease leftover by 5 mL'
+      );
+    }
+    if (nfPlusBtn) {
+      nfPlusBtn.textContent = scaleOn ? '+1' : oz ? '+0.25' : '+5';
+      nfPlusBtn.setAttribute(
+        'aria-label',
+        scaleOn ? 'Increase scale weight by 1 g' : oz ? 'Increase leftover by 0.25 oz' : 'Increase leftover by 5 mL'
+      );
+    }
+
+    const nfInput = document.getElementById('input-not-finished');
+    if (nfInput) {
+      nfInput.placeholder = scaleOn ? 'e.g. 178' : '0';
+    }
+
+    const nfChipsEl = document.getElementById('nf-chips');
+    const scaleBar = document.getElementById('scale-tare-bar');
+    if (nfChipsEl) nfChipsEl.classList.toggle('hidden', scaleOn);
+    if (scaleBar) scaleBar.classList.toggle('hidden', !scaleOn);
+
+    const glassBtn = document.getElementById('tare-glass-btn');
+    const plasticBtn = document.getElementById('tare-plastic-btn');
+    if (glassBtn) {
+      const active = scaleOn && state.scaleBottle === 'glass';
+      glassBtn.textContent = `Glass · ${formatNumberCompact(tares.glass)}g`;
+      glassBtn.classList.toggle('active', active);
+      glassBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    if (plasticBtn) {
+      const active = scaleOn && state.scaleBottle === 'plastic';
+      plasticBtn.textContent = `Plastic · ${formatNumberCompact(tares.plastic)}g`;
+      plasticBtn.classList.toggle('active', active);
+      plasticBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+
+    const editBtn = document.getElementById('scale-edit-tares-btn');
+    const editorEl = document.getElementById('scale-tare-editor');
+    const resetBtn = document.getElementById('scale-reset-tares-btn');
+    const glassInput = document.getElementById('input-tare-glass');
+    const plasticInput = document.getElementById('input-tare-plastic');
+    if (editBtn) {
+      editBtn.textContent = state.scaleEditOpen ? 'Done' : 'Edit tares';
+      editBtn.setAttribute('aria-expanded', state.scaleEditOpen ? 'true' : 'false');
+    }
+    if (editorEl) editorEl.classList.toggle('hidden', !state.scaleEditOpen);
+    if (glassInput && document.activeElement !== glassInput) {
+      glassInput.value = formatNumberCompact(tares.glass);
+    }
+    if (plasticInput && document.activeElement !== plasticInput) {
+      plasticInput.value = formatNumberCompact(tares.plastic);
+    }
+    const isCustomTares =
+      Math.abs(tares.glass - DEFAULT_BOTTLE_TARES.glass) > 0.001 ||
+      Math.abs(tares.plastic - DEFAULT_BOTTLE_TARES.plastic) > 0.001;
+    if (resetBtn) resetBtn.classList.toggle('hidden', !isCustomTares);
+
+    if (!scaleOn) return null;
+
+    const calc = computeScaleLeftover();
+    const readoutEl = document.getElementById('scale-calc-readout');
+    if (scaleBar) scaleBar.classList.toggle('is-warn', calc.status === 'below-tare');
+    if (readoutEl) {
+      if (calc.status === 'need-both') {
+        readoutEl.textContent = 'Enter scale weight (g) & tap Glass or Plastic';
+      } else if (calc.status === 'need-tare') {
+        readoutEl.innerHTML =
+          `<strong>${formatNumberCompact(calc.weightG)} g</strong> on scale — tap Glass (${formatNumberCompact(tares.glass)}g) or Plastic (${formatNumberCompact(tares.plastic)}g)`;
+      } else if (calc.status === 'need-weight') {
+        readoutEl.textContent = `${calc.bottleLabel} tare: ${formatNumberCompact(calc.tareG)} g — enter scale weight above`;
+      } else if (calc.status === 'below-tare') {
+        readoutEl.textContent = `${formatNumberCompact(calc.weightG)} g is below ${calc.bottleLabel} tare (${formatNumberCompact(calc.tareG)} g) — check bottle`;
+      } else if (calc.clampedEmpty) {
+        readoutEl.innerHTML =
+          `${formatNumberCompact(calc.weightG)} g − ${formatNumberCompact(calc.tareG)} g ${calc.bottleLabel.toLowerCase()} ≈ <strong>0 ${oz ? 'oz' : 'mL'} left</strong> (empty bottle)`;
+      } else {
+        readoutEl.innerHTML =
+          `${formatNumberCompact(calc.weightG)} g − ${formatNumberCompact(calc.tareG)} g ${calc.bottleLabel.toLowerCase()} = <strong>${formatLogVolWithMl(calc.leftoverMl)} left</strong>`;
+      }
+    }
+    return calc;
+  }
+
+  function setScaleMode(enabled) {
+    const next = Boolean(enabled);
+    const nfInput = document.getElementById('input-not-finished');
+    if (next === state.scaleMode) return;
+
+    if (next) {
+      // If parent already typed a positive weight (e.g. 178) before tapping Scale (g), adopt it smoothly
+      const raw = nfInput ? String(nfInput.value ?? '').trim() : '';
+      const existing = parseNum(raw);
+      state.scaleMode = true;
+      state.scaleEditOpen = false;
+      if (existing !== null && existing > 0) {
+        state.scaleWeightG = existing;
+      } else {
+        state.scaleWeightG = null;
+        if (nfInput) syncInputDisplay(nfInput, '');
+      }
+      renderScaleUI();
+      renderFeedPreview();
+      return;
+    }
+
+    // Exiting scale mode: if a valid leftover was calculated, carry it into normal leftover mode cleanly
+    const calc = computeScaleLeftover();
+    state.scaleMode = false;
+    state.scaleBottle = null;
+    state.scaleWeightG = null;
+    state.scaleEditOpen = false;
+
+    if (calc.status === 'ok' && calc.leftoverMl !== null) {
+      state.notFinishedMl = calc.leftoverMl;
+      syncInputDisplay(nfInput, formatInputValFromMl(calc.leftoverMl));
+    } else {
+      state.notFinishedMl = null;
+      syncInputDisplay(nfInput, '');
+    }
+
+    renderUnitChrome();
+    renderScaleUI();
+    renderFeedPreview();
+  }
+
   function renderUnitChrome() {
     const unit = state.volUnit;
     const oz = unit === 'oz';
@@ -1251,9 +1468,6 @@
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
-
-    const nfUnitEl = document.getElementById('nf-field-unit');
-    if (nfUnitEl) nfUnitEl.textContent = oz ? '(oz)' : '(mL)';
 
     const emesisUnitEl = document.getElementById('emesis-field-unit');
     if (emesisUnitEl) emesisUnitEl.textContent = oz ? '(oz)' : '(mL)';
@@ -1272,17 +1486,6 @@
     if (bottlePlusBtn) {
       bottlePlusBtn.textContent = oz ? '+0.5' : '+5';
       bottlePlusBtn.setAttribute('aria-label', oz ? 'Increase bottle volume by 0.5 oz' : 'Increase bottle volume by 5 mL');
-    }
-
-    const nfMinusBtn = document.getElementById('nf-minus-btn');
-    const nfPlusBtn = document.getElementById('nf-plus-btn');
-    if (nfMinusBtn) {
-      nfMinusBtn.textContent = oz ? '−0.25' : '−5';
-      nfMinusBtn.setAttribute('aria-label', oz ? 'Decrease leftover by 0.25 oz' : 'Decrease leftover by 5 mL');
-    }
-    if (nfPlusBtn) {
-      nfPlusBtn.textContent = oz ? '+0.25' : '+5';
-      nfPlusBtn.setAttribute('aria-label', oz ? 'Increase leftover by 0.25 oz' : 'Increase leftover by 5 mL');
     }
 
     const bottlePresets = BOTTLE_PRESETS[unit];
@@ -1323,6 +1526,9 @@
         btn.textContent = formatNumberCompact(presetVal);
       }
     });
+
+    // Keep Amount Not Finished / Scale Weight label & steppers synced cleanly
+    renderScaleUI();
   }
 
   function renderEmesisChips() {
@@ -1365,7 +1571,7 @@
         }
       }
     }
-    if (nfInput) {
+    if (nfInput && !state.scaleMode) {
       const rawNf = String(nfInput.value ?? '').trim();
       state.notFinishedMl = rawNf === '' ? null : readInputMl(nfInput, state.notFinishedMl);
     }
@@ -1377,7 +1583,7 @@
     state.volUnit = unit;
     saveLogVolUnit(unit);
 
-    // Immediately convert displayed input values on the fly
+    // Immediately convert displayed input values on the fly (leaving scale weight in grams untouched)
     if (bottleInput) {
       if (isCarryOverActive()) {
         syncInputDisplay(bottleInput, state.addedBottleMl > 0 ? formatInputValFromMl(state.addedBottleMl, unit) : '');
@@ -1386,7 +1592,7 @@
         syncInputDisplay(bottleInput, b !== null && b !== undefined ? formatInputValFromMl(b, unit) : '');
       }
     }
-    if (nfInput) {
+    if (nfInput && !state.scaleMode) {
       syncInputDisplay(nfInput, state.notFinishedMl !== null ? formatInputValFromMl(state.notFinishedMl, unit) : '');
     }
     if (emesisInput) {
@@ -1715,15 +1921,22 @@
     if (!previewEl || !nfInput) return;
 
     const oz = isOzMode();
-    const rawNf = String(nfInput.value ?? '').trim();
-    const nf = rawNf === '' ? null : readInputMl(nfInput, state.notFinishedMl);
     const bottle = state.settings.bottleAmount;
+    const rawNf = String(nfInput.value ?? '').trim();
 
-    // Sync NF quick chips (comparing canonical mL)
-    document.querySelectorAll('#nf-chips .log-chip').forEach((btn) => {
-      const v = Number(btn.dataset.nf);
-      btn.classList.toggle('active', rawNf !== '' && nf !== null && Math.abs(v - nf) < 0.01);
-    });
+    let scaleCalc = null;
+    let nf = null;
+    if (state.scaleMode) {
+      scaleCalc = renderScaleUI();
+      nf = scaleCalc && scaleCalc.status === 'ok' ? scaleCalc.leftoverMl : null;
+    } else {
+      nf = rawNf === '' ? null : readInputMl(nfInput, state.notFinishedMl);
+      // Sync NF quick chips (comparing canonical mL)
+      document.querySelectorAll('#nf-chips .log-chip').forEach((btn) => {
+        const v = Number(btn.dataset.nf);
+        btn.classList.toggle('active', rawNf !== '' && nf !== null && Math.abs(v - nf) < 0.01);
+      });
+    }
 
     const hasValidLeftover = nf !== null && nf > 0 && (!bottle || nf <= bottle);
     if (!hasValidLeftover && nf === 0) {
@@ -1749,6 +1962,21 @@
           }
         }
       }
+    }
+
+    if (state.scaleMode && scaleCalc && scaleCalc.status !== 'ok') {
+      if (scaleCalc.status === 'below-tare') {
+        previewEl.className = 'log-preview is-warn';
+        previewEl.textContent = `Scale weight (${formatNumberCompact(scaleCalc.weightG)} g) is below ${scaleCalc.bottleLabel} tare (${formatNumberCompact(scaleCalc.tareG)} g)`;
+      } else if (scaleCalc.status === 'need-tare') {
+        previewEl.className = 'log-preview';
+        previewEl.innerHTML =
+          `Tap <strong>Glass (${formatNumberCompact(state.bottleTares.glass)}g)</strong> or <strong>Plastic (${formatNumberCompact(state.bottleTares.plastic)}g)</strong> above to calculate leftover`;
+      } else {
+        previewEl.className = 'log-preview';
+        previewEl.textContent = 'Enter bottle weight on scale (g) above';
+      }
+      return;
     }
 
     if (rawNf === '' || nf === null) {
@@ -1979,10 +2207,15 @@
     const noteInput = document.getElementById('input-note');
     state.notFinishedMl = null;
     state.emesisMl = null;
+    state.scaleMode = false;
+    state.scaleBottle = null;
+    state.scaleWeightG = null;
+    state.scaleEditOpen = false;
     syncInputDisplay(nfInput, '');
     syncInputDisplay(emesisInput, '');
     if (noteInput) noteInput.value = '';
 
+    renderUnitChrome();
     renderEmesisChips();
 
     state.selectedAdditions.clear();
@@ -2021,10 +2254,33 @@
     const submitBtn = document.getElementById('log-submit-btn');
     const submitLabel = document.getElementById('log-submit-label');
 
-    // Always submit canonical mL to Google Forms, even when the form is in oz mode
-    const rawNf = nfInput ? String(nfInput.value ?? '').trim() : '';
-    const nfMl = rawNf === '' ? '' : readInputMl(nfInput, state.notFinishedMl);
-    const notFinishedForPayload = rawNf === '' ? '' : nfMl !== null ? nfMl : rawNf;
+    // Always submit canonical mL to Google Forms, whether entered in mL, volumetric oz, or scale weight (g)
+    let notFinishedForPayload = '';
+    if (state.scaleMode) {
+      const calc = computeScaleLeftover();
+      if (calc.status === 'need-tare') {
+        showBanner('error', 'Select bottle type', 'Tap Glass or Plastic to subtract the empty bottle weight.');
+        return;
+      }
+      if (calc.status === 'below-tare') {
+        showBanner(
+          'error',
+          'Check scale weight',
+          `Scale weight (${formatNumberCompact(calc.weightG)} g) is below ${calc.bottleLabel} bottle tare (${formatNumberCompact(calc.tareG)} g).`
+        );
+        return;
+      }
+      if (calc.status !== 'ok') {
+        showBanner('error', 'Check entry', 'Enter the bottle weight in grams (g) on the scale.');
+        if (nfInput) nfInput.focus();
+        return;
+      }
+      notFinishedForPayload = calc.leftoverMl;
+    } else {
+      const rawNf = nfInput ? String(nfInput.value ?? '').trim() : '';
+      const nfMl = rawNf === '' ? '' : readInputMl(nfInput, state.notFinishedMl);
+      notFinishedForPayload = rawNf === '' ? '' : nfMl !== null ? nfMl : rawNf;
+    }
 
     const rawEmesis = emesisInput ? String(emesisInput.value ?? '').trim() : '';
     const emesisMl = rawEmesis === '' ? '' : readInputMl(emesisInput, state.emesisMl);
@@ -2166,6 +2422,12 @@
 
   function initControls() {
     state.volUnit = loadSavedLogVolUnit();
+    state.bottleTares = loadSavedBottleTares();
+    // Scale mode is NEVER enabled by default
+    state.scaleMode = false;
+    state.scaleBottle = null;
+    state.scaleWeightG = null;
+    state.scaleEditOpen = false;
 
     // Load cached defaults immediately for zero-wait mobile UX
     const cached = loadCachedDefaults();
@@ -2233,10 +2495,15 @@
       renderTimerAndTimeUI();
     });
 
-    // Amount Not Finished controls (stored in canonical mL; displayed in state.volUnit)
+    // Amount Not Finished / optional Scale Weight controls
     const nfInput = document.getElementById('input-not-finished');
     nfInput.addEventListener('input', () => {
       const raw = String(nfInput.value ?? '').trim();
+      if (state.scaleMode) {
+        state.scaleWeightG = raw === '' ? null : parseNum(raw);
+        renderFeedPreview();
+        return;
+      }
       if (raw === '') {
         state.notFinishedMl = null;
         if (nfInput.dataset) nfInput.dataset.syncedVal = '';
@@ -2248,20 +2515,92 @@
       renderFeedPreview();
     });
 
+    document.getElementById('nf-scale-toggle').addEventListener('click', () => {
+      setScaleMode(!state.scaleMode);
+    });
+
+    const selectTareBottle = (bottleKey) => {
+      state.scaleBottle = bottleKey;
+      renderFeedPreview();
+    };
+    document.getElementById('tare-glass-btn').addEventListener('click', () => selectTareBottle('glass'));
+    document.getElementById('tare-plastic-btn').addEventListener('click', () => selectTareBottle('plastic'));
+
+    document.getElementById('scale-edit-tares-btn').addEventListener('click', () => {
+      state.scaleEditOpen = !state.scaleEditOpen;
+      renderScaleUI();
+    });
+
+    const tareGlassInput = document.getElementById('input-tare-glass');
+    const tarePlasticInput = document.getElementById('input-tare-plastic');
+    tareGlassInput.addEventListener('input', () => {
+      const n = parseNum(tareGlassInput.value);
+      if (n !== null && n > 0) {
+        state.bottleTares.glass = Math.round(n * 100) / 100;
+        saveBottleTares(state.bottleTares);
+        renderFeedPreview();
+      }
+    });
+    tarePlasticInput.addEventListener('input', () => {
+      const n = parseNum(tarePlasticInput.value);
+      if (n !== null && n > 0) {
+        state.bottleTares.plastic = Math.round(n * 100) / 100;
+        saveBottleTares(state.bottleTares);
+        renderFeedPreview();
+      }
+    });
+    document.getElementById('scale-reset-tares-btn').addEventListener('click', () => {
+      state.bottleTares = { ...DEFAULT_BOTTLE_TARES };
+      saveBottleTares(state.bottleTares);
+      if (tareGlassInput) tareGlassInput.value = formatNumberCompact(state.bottleTares.glass);
+      if (tarePlasticInput) tarePlasticInput.value = formatNumberCompact(state.bottleTares.plastic);
+      renderFeedPreview();
+    });
+
     document.getElementById('nf-minus-btn').addEventListener('click', () => {
-      const stepMl = isOzMode() ? CLINICAL_ML_PER_OZ * 0.25 : 5;
+      if (state.scaleMode) {
+        const curG = parseNum(nfInput.value);
+        const baseG = curG !== null ? curG : state.scaleBottle ? state.bottleTares[state.scaleBottle] : 0;
+        const nextG = Math.max(0, Math.round((baseG - 1) * 100) / 100);
+        state.scaleWeightG = nextG;
+        syncInputDisplay(nfInput, formatNumberCompact(nextG));
+        renderFeedPreview();
+        return;
+      }
       const curMl = readInputMl(nfInput, state.notFinishedMl);
-      const nextMl = Math.max(0, Math.round(((curMl === null ? 0 : curMl) - stepMl) * 10) / 10);
+      let nextMl;
+      if (isOzMode()) {
+        const curOz = curMl === null ? 0 : mlToUnitVal(curMl, 'oz');
+        const nextOz = Math.max(0, Math.round((curOz - 0.25) * 100) / 100);
+        nextMl = unitValToMl(nextOz, 'oz');
+      } else {
+        nextMl = Math.max(0, Math.round(((curMl === null ? 0 : curMl) - 5) * 10) / 10);
+      }
       state.notFinishedMl = nextMl;
       syncInputDisplay(nfInput, formatInputValFromMl(nextMl));
       renderFeedPreview();
     });
 
     document.getElementById('nf-plus-btn').addEventListener('click', () => {
-      const stepMl = isOzMode() ? CLINICAL_ML_PER_OZ * 0.25 : 5;
+      if (state.scaleMode) {
+        const curG = parseNum(nfInput.value);
+        const baseG = curG !== null ? curG : state.scaleBottle ? state.bottleTares[state.scaleBottle] : 0;
+        const nextG = Math.min(1000, Math.round((baseG + 1) * 100) / 100);
+        state.scaleWeightG = nextG;
+        syncInputDisplay(nfInput, formatNumberCompact(nextG));
+        renderFeedPreview();
+        return;
+      }
       const curMl = readInputMl(nfInput, state.notFinishedMl);
       const maxMl = getEffectiveBottleAmount() || 300;
-      const nextMl = Math.min(maxMl, Math.round(((curMl === null ? 0 : curMl) + stepMl) * 10) / 10);
+      let nextMl;
+      if (isOzMode()) {
+        const curOz = curMl === null ? 0 : mlToUnitVal(curMl, 'oz');
+        const nextOz = Math.round((curOz + 0.25) * 100) / 100;
+        nextMl = Math.min(maxMl, unitValToMl(nextOz, 'oz'));
+      } else {
+        nextMl = Math.min(maxMl, Math.round(((curMl === null ? 0 : curMl) + 5) * 10) / 10);
+      }
       state.notFinishedMl = nextMl;
       syncInputDisplay(nfInput, formatInputValFromMl(nextMl));
       renderFeedPreview();
@@ -2432,24 +2771,30 @@
         setFreshBottleMl(ml, false);
       }
     });
+    const stepBottleMl = (curMl, dir, minMl, maxMl) => {
+      if (isOzMode()) {
+        const curOz = mlToUnitVal(curMl, 'oz') || 0;
+        const nextOz = Math.max(0, Math.round((curOz + dir * 0.5) * 100) / 100);
+        return Math.max(minMl, Math.min(maxMl, unitValToMl(nextOz, 'oz')));
+      }
+      return Math.max(minMl, Math.min(maxMl, Math.round((curMl + dir * 5) * 10) / 10));
+    };
     document.getElementById('bottle-minus-btn').addEventListener('click', () => {
-      const stepMl = isOzMode() ? CLINICAL_ML_PER_OZ * 0.5 : 5;
       if (isCarryOverActive()) {
         const cur = state.addedBottleMl || 0;
-        setAddedFreshMl(Math.max(0, Math.round((cur - stepMl) * 10) / 10), true);
+        setAddedFreshMl(stepBottleMl(cur, -1, 0, 300), true);
       } else {
         const cur = state.settings.bottleAmount || state.sheetDefaults.bottleAmount || 95;
-        setFreshBottleMl(Math.max(10, Math.round((cur - stepMl) * 10) / 10), true);
+        setFreshBottleMl(stepBottleMl(cur, -1, 10, 300), true);
       }
     });
     document.getElementById('bottle-plus-btn').addEventListener('click', () => {
-      const stepMl = isOzMode() ? CLINICAL_ML_PER_OZ * 0.5 : 5;
       if (isCarryOverActive()) {
         const cur = state.addedBottleMl || 0;
-        setAddedFreshMl(Math.min(300, Math.round((cur + stepMl) * 10) / 10), true);
+        setAddedFreshMl(stepBottleMl(cur, 1, 0, 300), true);
       } else {
         const cur = state.settings.bottleAmount || state.sheetDefaults.bottleAmount || 95;
-        setFreshBottleMl(Math.min(300, Math.round((cur + stepMl) * 10) / 10), true);
+        setFreshBottleMl(stepBottleMl(cur, 1, 10, 300), true);
       }
     });
     document.querySelectorAll('#bottle-ml-chips .log-chip').forEach((btn) => {

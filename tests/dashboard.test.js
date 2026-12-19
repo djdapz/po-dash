@@ -2016,6 +2016,8 @@ function createLogSandbox(opts = {}) {
       setVolUnit,
       mlToUnitVal,
       unitValToMl,
+      setScaleMode,
+      computeScaleLeftover,
       handleSubmit,
       initControls,
       state,
@@ -2617,7 +2619,8 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     const nfInput = getEl('input-not-finished');
     const emesisInput = getEl('input-emesis');
 
-    // Exact user workflow: switch to oz -> enter 3.5 oz bottle -> flip back to mL -> bottle turns into 105 -> enter 23 mL remaining
+    // Exact user workflow with volumetric US fl oz (29.5735 mL/oz):
+    // switch to oz -> enter 3.5 oz bottle -> flip back to mL -> bottle turns into 103.5 -> enter 23 mL remaining
     ozBtn.dispatch('click');
     assert.equal(logApp.state.volUnit, 'oz');
     assert.equal(storage.get('po-log-vol-unit'), 'oz');
@@ -2627,16 +2630,16 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     assert.equal(getEl('bottle-minus-btn').textContent, '−0.5');
     assert.equal(getEl('nf-plus-btn').textContent, '+0.25');
     assert.equal(bottlePresetChips[2].textContent, '3.5');
-    assert.equal(bottlePresetChips[2].dataset.bottleMl, '105');
+    assert.equal(bottlePresetChips[2].dataset.bottleMl, '103.5');
 
     bottleInput.value = '3.5';
     bottleInput.dispatch('input');
-    assert.equal(logApp.state.settings.bottleAmount, 105);
-    assert.equal(getEl('bottle-size-pill').textContent, 'of 3.5 oz (105 mL) bottle');
+    assert.equal(logApp.state.settings.bottleAmount, 103.5);
+    assert.equal(getEl('bottle-size-pill').textContent, 'of 3.5 oz (103.5 mL) bottle');
 
     mlBtn.dispatch('click');
     assert.equal(logApp.state.volUnit, 'ml');
-    assert.equal(bottleInput.value, '105');
+    assert.equal(bottleInput.value, '103.5');
     assert.equal(getEl('bottle-field-unit').textContent, '(mL, excl. primer)');
     assert.equal(getEl('bottle-minus-btn').textContent, '−5');
     assert.equal(getEl('nf-plus-btn').textContent, '+5');
@@ -2644,71 +2647,233 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     nfInput.value = '23';
     nfInput.dispatch('input');
     assert.equal(logApp.state.notFinishedMl, 23);
-    assert.ok(getEl('log-feed-preview').innerHTML.includes('82 / 105 mL PO (78%)'));
-    assert.ok(getEl('log-feed-preview').innerHTML.includes('82 mL digested'));
+    assert.ok(getEl('log-feed-preview').innerHTML.includes('80.5 / 103.5 mL PO (78%)'));
+    assert.ok(getEl('log-feed-preview').innerHTML.includes('80.5 mL digested'));
 
-    // Zero rounding drift round-trip: 23 mL -> 0.77 oz -> back to exact 23 mL (and 105 mL -> 3.5 oz -> 105 mL)
+    // Zero rounding drift round-trip: 23 mL -> 0.78 oz -> back to exact 23 mL (and 103.5 mL -> 3.5 oz -> 103.5 mL)
     ozBtn.dispatch('click');
     assert.equal(bottleInput.value, '3.5');
-    assert.equal(nfInput.value, '0.77');
-    assert.ok(getEl('log-feed-preview').innerHTML.includes('2.73 / 3.5 oz PO (78%)'));
-    assert.ok(getEl('log-feed-preview').innerHTML.includes('2.73 oz (82 mL) digested'));
+    assert.equal(nfInput.value, '0.78');
+    assert.ok(getEl('log-feed-preview').innerHTML.includes('2.72 / 3.5 oz PO (78%)'));
+    assert.ok(getEl('log-feed-preview').innerHTML.includes('2.72 oz (80.5 mL) digested'));
     mlBtn.dispatch('click');
-    assert.equal(bottleInput.value, '105');
+    assert.equal(bottleInput.value, '103.5');
     assert.equal(nfInput.value, '23');
     assert.equal(logApp.state.notFinishedMl, 23);
 
-    // Steppers and quick chips in oz mode: bottle ±0.5 oz (15 mL), leftover ±0.25 oz (7.5 mL), emesis 0.5 oz (15 mL)
+    // Exact active-unit volumetric oz steppers: bottle ±0.5 oz (3.5 -> 4 -> 3.5), leftover +0.25 oz (7.4 mL), emesis 0.5 oz (14.8 mL)
     ozBtn.dispatch('click');
-    getEl('bottle-plus-btn').dispatch('click'); // 3.5 -> 4 oz (120 mL)
+    getEl('bottle-plus-btn').dispatch('click'); // 3.5 -> 4 oz (118.3 mL)
     assert.equal(bottleInput.value, '4');
-    assert.equal(logApp.state.settings.bottleAmount, 120);
-    getEl('bottle-minus-btn').dispatch('click'); // 4 -> 3.5 oz (105 mL)
+    assert.equal(logApp.state.settings.bottleAmount, 118.3);
+    getEl('bottle-minus-btn').dispatch('click'); // 4 -> 3.5 oz (103.5 mL)
     assert.equal(bottleInput.value, '3.5');
-    assert.equal(logApp.state.settings.bottleAmount, 105);
+    assert.equal(logApp.state.settings.bottleAmount, 103.5);
 
     nfPresetChips[0].dispatch('click'); // 0
     assert.equal(nfInput.value, '0');
-    getEl('nf-plus-btn').dispatch('click'); // +0.25 oz (7.5 mL)
+    getEl('nf-plus-btn').dispatch('click'); // +0.25 oz (7.4 mL)
     assert.equal(nfInput.value, '0.25');
-    assert.equal(logApp.state.notFinishedMl, 7.5);
+    assert.equal(logApp.state.notFinishedMl, 7.4);
 
     const emesisHalfOzChip = emesisPresetChips.find((c) => c.textContent === '0.5');
     assert.ok(emesisHalfOzChip);
-    assert.equal(emesisHalfOzChip.dataset.emesis, '15');
+    assert.equal(emesisHalfOzChip.dataset.emesis, '14.8');
     emesisHalfOzChip.dispatch('click');
     assert.equal(emesisInput.value, '0.5');
-    assert.equal(logApp.state.emesisMl, 15);
+    assert.equal(logApp.state.emesisMl, 14.8);
 
     // Submitting directly in oz mode posts exact canonical mL to Google Form
     await logApp.handleSubmit({ preventDefault() {} });
     assert.equal(submittedPayloads.length, 1);
     const params = submittedPayloads[0];
-    assert.equal(params.get(logApp.ENTRIES.bottleAmount), '105');
-    assert.equal(params.get(logApp.ENTRIES.notFinished), '7.5');
-    assert.equal(params.get(logApp.ENTRIES.emesis), '15');
+    assert.equal(params.get(logApp.ENTRIES.bottleAmount), '103.5');
+    assert.equal(params.get(logApp.ENTRIES.notFinished), '7.4');
+    assert.equal(params.get(logApp.ENTRIES.emesis), '14.8');
 
-    // Carry-over chip + fresh top-up conversion across oz <-> mL (27 mL carryover + 1 oz fresh = 57 mL)
+    // Carry-over chip + fresh top-up conversion across volumetric oz <-> mL (27 mL carryover + 1 oz fresh = 56.6 mL)
     const carryRows = [
       header,
-      ['12/18/2026 9:00:00', '105', '27', '', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      ['12/18/2026 9:00:00', '103.5', '27', '', '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
     ];
     logApp.applySheetResult(logApp.extractLatestDefaults(carryRows, new Date(2026, 11, 18, 11, 0, 0)));
     assert.equal(logApp.state.volUnit, 'oz');
-    assert.equal(getEl('carryover-chip-text').textContent, '↳ 0.9 oz carried over');
+    assert.equal(getEl('carryover-chip-text').textContent, '↳ 0.91 oz carried over');
     assert.equal(getEl('bottle-field-unit').textContent, '(carryover + fresh oz)');
-    assert.equal(getEl('topup-to-normal-btn').textContent, 'Top to 3.5 oz (+2.6)');
+    assert.equal(getEl('topup-to-normal-btn').textContent, 'Top to 3.5 oz (+2.59)');
 
     bottleInput.value = '1';
     bottleInput.dispatch('input');
-    assert.equal(logApp.state.addedBottleMl, 30);
-    assert.equal(logApp.getEffectiveBottleAmount(), 57);
-    assert.equal(getEl('carryover-total-pill').textContent, '0.9 + 1 = 1.9 oz (57 mL)');
+    assert.equal(logApp.state.addedBottleMl, 29.6);
+    assert.equal(logApp.getEffectiveBottleAmount(), 56.6);
+    assert.equal(getEl('carryover-total-pill').textContent, '0.91 + 1 = 1.91 oz (56.6 mL)');
 
     mlBtn.dispatch('click');
-    assert.equal(bottleInput.value, '30');
+    assert.equal(bottleInput.value, '29.6');
     assert.equal(getEl('carryover-chip-text').textContent, '↳ 27 mL carried over');
-    assert.equal(getEl('carryover-total-pill').textContent, '27 + 30 = 57 mL');
+    assert.equal(getEl('carryover-total-pill').textContent, '27 + 29.6 = 56.6 mL');
+  });
+
+  it('supports optional scale-weight leftover calculation with remembered bottle tares and never defaults to scale mode', async () => {
+    const submittedPayloads = [];
+    const { logApp, getEl, volUnitBtns, storage, LOG_HTML } = createLogSandbox({
+      fastTimers: true,
+      fetchImpl: async (url, init) => {
+        if (init && init.method === 'POST') {
+          submittedPayloads.push(init.body);
+          return { ok: true, text: async () => '' };
+        }
+        return { ok: false, text: async () => '' };
+      },
+    });
+
+    assert.ok(LOG_HTML.includes('id="nf-scale-toggle"'), 'Expected Scale (g) toggle in log.html');
+    assert.ok(LOG_HTML.includes('id="scale-tare-bar"'), 'Expected scale tare bar in log.html');
+    logApp.initControls();
+
+    const header = [
+      'Timestamp',
+      'Amount in Bottle ',
+      'Amount Not Finished',
+      'Time Started',
+      'Date to count feed for',
+      'Emesis (mL)',
+      'Additions',
+      'Bottle',
+      'Nipple',
+      'Note',
+      'What was done with the leftovers?',
+      'Milk Fortification',
+    ];
+    const baseRows = [
+      header,
+      ['12/18/2026 8:45:00', '95', '0', '', '', '0', '', 'Narrow', 'T', '', 'Discarded', 'None'],
+    ];
+    logApp.applySheetResult(logApp.extractLatestDefaults(baseRows, new Date(2026, 11, 18, 4, 15, 0)));
+
+    // 1. Scale mode is NEVER on by default
+    const scaleToggle = getEl('nf-scale-toggle');
+    const scaleBar = getEl('scale-tare-bar');
+    const nfChips = getEl('nf-chips');
+    const nfInput = getEl('input-not-finished');
+    const bottleInput = getEl('input-bottle-ml');
+    const glassBtn = getEl('tare-glass-btn');
+    const plasticBtn = getEl('tare-plastic-btn');
+    const readoutEl = getEl('scale-calc-readout');
+    const mlBtn = volUnitBtns.find((b) => b.dataset.volUnit === 'ml');
+    const ozBtn = volUnitBtns.find((b) => b.dataset.volUnit === 'oz');
+
+    assert.equal(logApp.state.scaleMode, false);
+    assert.equal(scaleBar.classList.contains('hidden'), true);
+    assert.equal(nfChips.classList.contains('hidden'), false);
+    assert.equal(getEl('nf-field-title').textContent, 'Amount Not Finished');
+
+    // 2. Exact 4 AM workflow: 3 oz bottle -> weigh bottle with leftovers (178 g) -> tap Glass (160 g) -> 18 mL left
+    ozBtn.dispatch('click');
+    bottleInput.value = '3';
+    bottleInput.dispatch('input');
+    assert.equal(logApp.state.settings.bottleAmount, 88.7);
+
+    scaleToggle.dispatch('click');
+    assert.equal(logApp.state.scaleMode, true);
+    assert.equal(scaleBar.classList.contains('hidden'), false);
+    assert.equal(nfChips.classList.contains('hidden'), true);
+    assert.equal(getEl('nf-field-title').textContent, 'Scale Weight');
+    assert.equal(getEl('nf-field-unit').textContent, '(g)');
+    assert.equal(getEl('nf-minus-btn').textContent, '−1');
+    assert.equal(getEl('nf-plus-btn').textContent, '+1');
+    assert.equal(glassBtn.textContent, 'Glass · 160g');
+    assert.equal(plasticBtn.textContent, 'Plastic · 54.54g');
+
+    nfInput.value = '178';
+    nfInput.dispatch('input');
+    assert.ok(readoutEl.innerHTML.includes('178 g'), 'Prompt should echo weight before tare is selected');
+
+    // Submitting without picking Glass/Plastic should block cleanly
+    await logApp.handleSubmit({ preventDefault() {} });
+    assert.equal(submittedPayloads.length, 0);
+    assert.equal(getEl('log-error-title').textContent, 'Select bottle type');
+
+    glassBtn.dispatch('click');
+    assert.equal(logApp.state.scaleBottle, 'glass');
+    assert.equal(logApp.computeScaleLeftover().leftoverMl, 18);
+    assert.ok(readoutEl.innerHTML.includes('178 g − 160 g glass = <strong>0.61 oz (18 mL) left</strong>'));
+    assert.ok(getEl('log-feed-preview').innerHTML.includes('2.39 / 3 oz PO (80%)'));
+    assert.ok(getEl('log-feed-preview').innerHTML.includes('2.39 oz (70.7 mL) digested'));
+    assert.equal(getEl('leftover-inline-row').classList.contains('hidden'), false);
+
+    // 3. Flipping mL <-> oz while in Scale mode keeps input untouched in grams (178) while updating readout/preview units
+    mlBtn.dispatch('click');
+    assert.equal(nfInput.value, '178');
+    assert.equal(getEl('nf-field-unit').textContent, '(g)');
+    assert.ok(readoutEl.innerHTML.includes('178 g − 160 g glass = <strong>18 mL left</strong>'));
+    assert.ok(getEl('log-feed-preview').innerHTML.includes('70.7 / 88.7 mL PO (80%)'));
+
+    // 4. Below-tare warning & submit guard
+    nfInput.value = '150';
+    nfInput.dispatch('input');
+    assert.equal(logApp.computeScaleLeftover().status, 'below-tare');
+    assert.equal(scaleBar.classList.contains('is-warn'), true);
+    await logApp.handleSubmit({ preventDefault() {} });
+    assert.equal(submittedPayloads.length, 0);
+    assert.equal(getEl('log-error-title').textContent, 'Check scale weight');
+
+    // 5. Plastic bottle (54.54 g) + 1 g empty-bottle scale tolerance
+    plasticBtn.dispatch('click');
+    nfInput.value = '72.54';
+    nfInput.dispatch('input');
+    assert.equal(logApp.computeScaleLeftover().leftoverMl, 18);
+    assert.ok(readoutEl.innerHTML.includes('72.54 g − 54.54 g plastic = <strong>18 mL left</strong>'));
+
+    nfInput.value = '54.5';
+    nfInput.dispatch('input');
+    assert.equal(logApp.computeScaleLeftover().status, 'ok');
+    assert.equal(logApp.computeScaleLeftover().leftoverMl, 0);
+    assert.equal(logApp.computeScaleLeftover().clampedEmpty, true);
+    assert.ok(readoutEl.innerHTML.includes('empty bottle'));
+
+    // 6. Submitting in Scale mode posts canonical mL (18) AND always resets scale mode back to OFF
+    glassBtn.dispatch('click');
+    nfInput.value = '178';
+    nfInput.dispatch('input');
+    await logApp.handleSubmit({ preventDefault() {} });
+    assert.equal(submittedPayloads.length, 1);
+    assert.equal(submittedPayloads[0].get(logApp.ENTRIES.notFinished), '18');
+    assert.equal(submittedPayloads[0].get(logApp.ENTRIES.bottleAmount), '88.7');
+    assert.equal(logApp.state.scaleMode, false);
+    assert.equal(scaleBar.classList.contains('hidden'), true);
+    assert.equal(nfChips.classList.contains('hidden'), false);
+    assert.equal(getEl('nf-field-title').textContent, 'Amount Not Finished');
+
+    // 7. Typing weight FIRST (before tapping Scale) adopts it smoothly, and exiting Scale carries leftover back
+    nfInput.value = '178';
+    nfInput.dispatch('input');
+    scaleToggle.dispatch('click');
+    assert.equal(logApp.state.scaleMode, true);
+    assert.equal(nfInput.value, '178');
+    glassBtn.dispatch('click');
+    assert.equal(logApp.computeScaleLeftover().leftoverMl, 18);
+    scaleToggle.dispatch('click'); // exit Scale -> carries 18 mL into normal mode
+    assert.equal(logApp.state.scaleMode, false);
+    assert.equal(nfInput.value, '18');
+    assert.equal(logApp.state.notFinishedMl, 18);
+
+    // 8. Custom tare weights persist in localStorage and Reset restores 160g / 54.54g
+    scaleToggle.dispatch('click');
+    getEl('scale-edit-tares-btn').dispatch('click');
+    assert.equal(getEl('scale-tare-editor').classList.contains('hidden'), false);
+    getEl('input-tare-glass').value = '162.5';
+    getEl('input-tare-glass').dispatch('input');
+    assert.equal(logApp.state.bottleTares.glass, 162.5);
+    assert.equal(glassBtn.textContent, 'Glass · 162.5g');
+    assert.equal(JSON.parse(storage.get('po-bottle-tares')).glass, 162.5);
+    assert.equal(getEl('scale-reset-tares-btn').classList.contains('hidden'), false);
+
+    getEl('scale-reset-tares-btn').dispatch('click');
+    assert.equal(logApp.state.bottleTares.glass, 160);
+    assert.equal(logApp.state.bottleTares.plastic, 54.54);
+    assert.equal(glassBtn.textContent, 'Glass · 160g');
+    assert.equal(getEl('scale-reset-tares-btn').classList.contains('hidden'), true);
   });
 });
 

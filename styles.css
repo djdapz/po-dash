@@ -3127,6 +3127,157 @@ h2 {
   transform: scale(0.96);
 }
 
+/* Optional scale weight tare bar inside Amount Not Finished (off by default) */
+.log-nf-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.log-scale-toggle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1.4;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.log-scale-toggle:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.log-scale-toggle.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.log-scale-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+}
+
+.log-scale-bar.hidden {
+  display: none;
+}
+
+.log-scale-bar.is-warn {
+  border-left-color: var(--warn);
+}
+
+.log-scale-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.log-scale-readout {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.log-scale-readout strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.log-scale-bar.is-warn .log-scale-readout {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.log-scale-edit-btn,
+.log-scale-reset-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-faint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.log-scale-edit-btn:hover,
+.log-scale-reset-btn:hover {
+  color: var(--primary);
+}
+
+.log-scale-reset-btn {
+  align-self: flex-start;
+}
+
+.log-scale-reset-btn.hidden {
+  display: none;
+}
+
+.log-scale-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.log-scale-editor.hidden {
+  display: none;
+}
+
+.log-scale-editor-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.log-scale-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.log-scale-num {
+  min-height: 34px;
+  padding: 5px 8px;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 /* Inline per-feed leftover disposition selector */
 .log-leftover-inline {
   display: flex;
