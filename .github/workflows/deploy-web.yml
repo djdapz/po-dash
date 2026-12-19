@@ -1,0 +1,46 @@
+name: Deploy Web (Manual Preview / Cutover)
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: 'Deployed Cloud Run API base URL (e.g. https://po-dashboard-api-xxxx.a.run.app)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm --workspace @po/shared run build
+      - name: Build @po/web SPA
+        env:
+          VITE_API_BASE_URL: ${{ inputs.api_base_url }}
+        run: npm --workspace @po/web run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,1148 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  computeCycleDate,
+  type ComputedFeed,
+  type LeftoverAction,
+  type StickyLeftoverAction,
+} from '@po/shared';
+import { computeCarryOverExpiry } from '../lib/dashboardMath';
+import {
+  formatClockTime,
+  formatDurationMs,
+  formatVol,
+  formatVolUnitLabel,
+  logOzToMl,
+  mlToLogOz,
+  roundClean,
+  safeLocalStorageGet,
+  safeLocalStorageSet,
+  toLocalDateInputValue,
+  toLocalTimeInputValue,
+  type VolUnit,
+} from '../lib/format';
+import {
+  useBootstrap,
+  useCreateFeed,
+  useDeleteFeed,
+  useFeeds,
+  useReplaceBottleTares,
+  useRestoreFeed,
+} from '../lib/queries';
+import { EditFeedModal } from '../components/EditFeedModal';
+import { Topbar } from '../components/Topbar';
+import { UndoToast } from '../components/UndoToast';
+
+interface LogFeedPageProps {
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onNavigate: (route: 'dashboard' | 'log') => void;
+}
+
+const LOG_VOL_UNIT_KEY = 'po-log-vol-unit';
+const TIMER_KEY = 'po-active-feed-start';
+const SCALE_EMPTY_TOLERANCE_G = 1;
+const ADDITION_OPTIONS = ['Reflux Meds', 'Veg Oil', 'Multivitamin'];
+
+const BOTTLE_PRESETS: Record<VolUnit, number[]> = {
+  ml: [85, 90, 95, 100, 105, 110],
+  oz: [2.5, 3, 3.5, 4, 4.5, 5],
+};
+const TOPUP_PRESETS: Record<VolUnit, number[]> = {
+  ml: [0, 20, 30, 40, 50, 60],
+  oz: [0, 0.5, 1, 1.5, 2, 2.5],
+};
+const NF_PRESETS: Record<VolUnit, number[]> = {
+  ml: [0, 5, 10, 15, 20, 30, 40],
+  oz: [0, 0.25, 0.5, 0.75, 1, 1.5, 2],
+};
+const EMESIS_PRESETS: Record<VolUnit, number[]> = {
+  ml: [2, 5, 10, 15, 25],
+  oz: [0.1, 0.25, 0.5, 0.75, 1],
+};
+
+function generateClientUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export function LogFeedPage({ theme, onToggleTheme, onNavigate }: LogFeedPageProps) {
+  const [volUnit, setVolUnit] = useState<VolUnit>(() =>
+    safeLocalStorageGet(LOG_VOL_UNIT_KEY) === 'oz' ? 'oz' : 'ml'
+  );
+
+  const bootQuery = useBootstrap();
+  const feedsQuery = useFeeds('all');
+  const createFeedMut = useCreateFeed();
+  const deleteFeedMut = useDeleteFeed();
+  const restoreFeedMut = useRestoreFeed();
+  const replaceTaresMut = useReplaceBottleTares();
+
+  const child = bootQuery.data?.child;
+  const bottleTares = bootQuery.data?.bottleTares ?? [];
+  const allFeeds = feedsQuery.data?.feeds ?? [];
+
+  // Canonical mL backing state
+  const [bottleMl, setBottleMl] = useState<number>(100);
+  const [addedFreshMl, setAddedFreshMl] = useState<number>(0);
+  const [notFinishedMl, setNotFinishedMl] = useState<number>(0);
+  const [emesisMl, setEmesisMl] = useState<number>(0);
+  const [initializedDefaults, setInitializedDefaults] = useState(false);
+
+  // Carry-over opt-in state (never auto-attaches)
+  const [usingCarryOver, setUsingCarryOver] = useState(false);
+  const [expiredConfirmed, setExpiredConfirmed] = useState(false);
+
+  // Leftover disposition & settings
+  const [feedLeftoverAction, setFeedLeftoverAction] = useState<LeftoverAction>('discarded');
+  const [defaultLeftoverAction, setDefaultLeftoverAction] = useState<StickyLeftoverAction>('discarded');
+  const [fortKcal, setFortKcal] = useState<number | null>(null);
+  const [bottleType, setBottleType] = useState<string | null>(null);
+  const [nippleType, setNippleType] = useState<string | null>(null);
+
+  // Additions & note
+  const [extrasOpen, setExtrasOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [additions, setAdditions] = useState<string[]>([]);
+  const [note, setNote] = useState('');
+
+  // Time Started
+  const [timeMode, setTimeMode] = useState<'auto45' | 'custom' | 'slider'>('auto45');
+  const [minutesAgo, setMinutesAgo] = useState<number>(45);
+  const [customTime, setCustomTime] = useState<string>(() => toLocalTimeInputValue(new Date()));
+  const [customDate, setCustomDate] = useState<string>(() => toLocalDateInputValue(new Date()));
+
+  // Optional 1-tap feed start timer
+  const [timerStartMs, setTimerStartMs] = useState<number | null>(() => {
+    const raw = Number(safeLocalStorageGet(TIMER_KEY));
+    if (!Number.isFinite(raw) || raw <= 0) return null;
+    if (Date.now() - raw > 6 * 60 * 60 * 1000) return null;
+    return raw;
+  });
+
+  // Scale weight leftover calculator (NEVER default on)
+  const [scaleMode, setScaleMode] = useState(false);
+  const [scaleWeightG, setScaleWeightG] = useState('');
+  const [selectedTareLabel, setSelectedTareLabel] = useState<string | null>(null);
+  const [editingTares, setEditingTares] = useState(false);
+  const [draftGlassG, setDraftGlassG] = useState('160');
+  const [draftPlasticG, setDraftPlasticG] = useState('54.54');
+
+  // Banners, modal & Undo toast
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [successInfo, setSuccessInfo] = useState<{ feedId: string; summary: string } | null>(null);
+  const [editingFeed, setEditingFeed] = useState<ComputedFeed | null>(null);
+  const [undoFeed, setUndoFeed] = useState<ComputedFeed | null>(null);
+
+  useEffect(() => {
+    if (!child || initializedDefaults) return;
+    setBottleMl(child.defaultBottleMl);
+    setDefaultLeftoverAction(child.defaultLeftoverAction);
+    setFeedLeftoverAction(child.defaultLeftoverAction);
+    setFortKcal(child.defaultFortificationKcal);
+    setBottleType(child.defaultBottleType);
+    setNippleType(child.defaultNippleType);
+    setInitializedDefaults(true);
+  }, [child, initializedDefaults]);
+
+  useEffect(() => {
+    const glass = bottleTares.find((t) => t.label.toLowerCase() === 'glass');
+    const plastic = bottleTares.find((t) => t.label.toLowerCase() === 'plastic');
+    if (glass) setDraftGlassG(String(glass.tareGrams));
+    if (plastic) setDraftPlasticG(String(plastic.tareGrams));
+  }, [bottleTares]);
+
+  const handleChangeVolUnit = (next: VolUnit) => {
+    setVolUnit(next);
+    safeLocalStorageSet(LOG_VOL_UNIT_KEY, next);
+  };
+
+  const pendingCarryOver = useMemo(() => computeCarryOverExpiry(allFeeds, new Date()), [allFeeds]);
+  const hasOfferableCarryOver = Boolean(pendingCarryOver && !pendingCarryOver.isStale);
+
+  // Resolve exact startedAt timestamp based on timer / preset / slider / custom inputs
+  const resolvedStart = useMemo(() => {
+    if (timeMode === 'custom') {
+      const dt = new Date(`${customDate}T${customTime || '12:00'}:00`);
+      return {
+        date: Number.isNaN(dt.getTime()) ? new Date() : dt,
+        inferred: false,
+      };
+    }
+    if (timeMode === 'auto45') {
+      return {
+        date: new Date(Date.now() - 45 * 60 * 1000),
+        inferred: true,
+      };
+    }
+    return {
+      date: new Date(Date.now() - minutesAgo * 60 * 1000),
+      inferred: false,
+    };
+  }, [timeMode, customDate, customTime, minutesAgo]);
+
+  const carryOverExpiredForStart = useMemo(() => {
+    if (!pendingCarryOver) return false;
+    return resolvedStart.date.getTime() > pendingCarryOver.expiresAt.getTime();
+  }, [pendingCarryOver, resolvedStart]);
+
+  const activeTotalBottleMl = usingCarryOver && pendingCarryOver
+    ? roundClean(pendingCarryOver.amountMl + addedFreshMl, 1)
+    : bottleMl;
+
+  // Scale calculation
+  const selectedTare = bottleTares.find((t) => t.label === selectedTareLabel) ?? null;
+  const scaleResult = useMemo(() => {
+    if (!scaleMode) return null;
+    if (!scaleWeightG.trim() || !selectedTare) return { status: 'incomplete' as const };
+    const gross = Number(scaleWeightG);
+    if (!Number.isFinite(gross)) return { status: 'invalid' as const };
+    const diff = gross - selectedTare.tareGrams;
+    if (diff < -SCALE_EMPTY_TOLERANCE_G) {
+      return { status: 'below_tare' as const, diff };
+    }
+    const clampedMl = diff <= 0 ? 0 : roundClean(diff, 1);
+    return { status: 'ok' as const, ml: clampedMl };
+  }, [scaleMode, scaleWeightG, selectedTare]);
+
+  const effectiveLeftoverMl = scaleMode
+    ? scaleResult?.status === 'ok'
+      ? scaleResult.ml
+      : 0
+    : notFinishedMl;
+
+  const previewPO = Math.max(0, activeTotalBottleMl - effectiveLeftoverMl);
+  const previewDigested = Math.max(
+    0,
+    activeTotalBottleMl - (feedLeftoverAction === 'discarded' || feedLeftoverAction === 'carry_over' ? effectiveLeftoverMl : 0) - emesisMl
+  );
+
+  const displayBottleVal = (ml: number) =>
+    volUnit === 'oz' ? String(mlToLogOz(ml)) : String(roundClean(ml, 1));
+
+  const handleToggleTimer = () => {
+    if (timerStartMs) {
+      const elapsedMin = Math.max(5, Math.min(120, Math.round((Date.now() - timerStartMs) / 60_000)));
+      setMinutesAgo(elapsedMin);
+      setTimeMode('slider');
+      setTimerStartMs(null);
+      safeLocalStorageSet(TIMER_KEY, '');
+    } else {
+      const now = Date.now();
+      setTimerStartMs(now);
+      safeLocalStorageSet(TIMER_KEY, String(now));
+    }
+  };
+
+  const handleSaveTares = async () => {
+    const g = Number(draftGlassG);
+    const p = Number(draftPlasticG);
+    if (!Number.isFinite(g) || g <= 0 || !Number.isFinite(p) || p <= 0) {
+      setErrorBanner('Enter positive tare weights (g) for Glass and Plastic.');
+      return;
+    }
+    await replaceTaresMut.mutateAsync([
+      { label: 'Glass', tareGrams: g, sortOrder: 1 },
+      { label: 'Plastic', tareGrams: p, sortOrder: 2 },
+    ]);
+    setEditingTares(false);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorBanner(null);
+    setSuccessInfo(null);
+
+    if (scaleMode && (!selectedTare || scaleResult?.status !== 'ok')) {
+      setErrorBanner('Select a bottle tare (Glass or Plastic) and enter a valid scale weight ≥ tare.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (activeTotalBottleMl <= 0) {
+      setErrorBanner('Bottle volume must be greater than 0.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (usingCarryOver && pendingCarryOver && carryOverExpiredForStart && !expiredConfirmed) {
+      setErrorBanner('This carry-over bottle is past the 2-hour window. Switch to a fresh bottle or tap "Yes, I used it".');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const cycleDate = child
+      ? computeCycleDate(resolvedStart.date, child.timezone, child.dayStartHour)
+      : undefined;
+
+    const leftoverActionToSubmit: LeftoverAction =
+      effectiveLeftoverMl > 0 ? feedLeftoverAction : defaultLeftoverAction;
+
+    const usedCarry = Boolean(usingCarryOver && pendingCarryOver);
+    const payload = {
+      id: generateClientUuid(),
+      startedAt: resolvedStart.date.toISOString(),
+      startedAtInferred: resolvedStart.inferred,
+      cycleDate,
+      bottleMl: activeTotalBottleMl,
+      notFinishedMl: effectiveLeftoverMl,
+      leftoverAction: leftoverActionToSubmit,
+      emesisMl,
+      parentFeedId: usedCarry ? pendingCarryOver!.latestFeed.id : null,
+      usedCarryover: hasOfferableCarryOver ? usedCarry : null,
+      carryoverUsedMl: usedCarry ? Math.min(activeTotalBottleMl, pendingCarryOver!.amountMl) : 0,
+      carryoverExpiredOverride: usedCarry && carryOverExpiredForStart && expiredConfirmed,
+      fortificationKcal: fortKcal,
+      bottleType,
+      nippleType,
+      additions,
+      note: note.trim() || null,
+      updateDefaults: true,
+    };
+
+    try {
+      const res = await createFeedMut.mutateAsync(payload);
+      setSuccessInfo({
+        feedId: res.feed.id,
+        summary: `${formatVol(activeTotalBottleMl, volUnit)} bottle · ${formatVol(previewDigested, volUnit)} digested`,
+      });
+      // Reset per-feed inputs (scale mode always resets off!)
+      setUsingCarryOver(false);
+      setExpiredConfirmed(false);
+      setAddedFreshMl(0);
+      setNotFinishedMl(0);
+      setEmesisMl(0);
+      setAdditions([]);
+      setNote('');
+      setScaleMode(false);
+      setScaleWeightG('');
+      setSelectedTareLabel(null);
+      setTimeMode('auto45');
+      setMinutesAgo(45);
+      if (leftoverActionToSubmit === 'tubed' || leftoverActionToSubmit === 'discarded') {
+        setDefaultLeftoverAction(leftoverActionToSubmit);
+        setFeedLeftoverAction(leftoverActionToSubmit);
+      } else {
+        setFeedLeftoverAction(defaultLeftoverAction);
+      }
+      if (!usedCarry) {
+        setBottleMl(activeTotalBottleMl);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to log feed.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const recentFeeds = useMemo(() => [...allFeeds].reverse().slice(0, 8), [allFeeds]);
+  const todayCycleDate = child ? computeCycleDate(new Date(), child.timezone, child.dayStartHour) : '';
+  const todayDigestedMl = useMemo(
+    () =>
+      allFeeds
+        .filter((f) => f.cycleDate === todayCycleDate)
+        .reduce((s, f) => s + f.amountDigested, 0),
+    [allFeeds, todayCycleDate]
+  );
+
+  const toggleAddition = (tag: string) => {
+    setAdditions((cur) => (cur.includes(tag) ? cur.filter((t) => t !== tag) : [...cur, tag]));
+  };
+
+  const bottleStepMl = volUnit === 'oz' ? logOzToMl(0.5) : 5;
+  const nfStepMl = volUnit === 'oz' ? logOzToMl(0.25) : 5;
+  const syncStatus = bootQuery.error || feedsQuery.error ? 'error' : bootQuery.isFetching ? 'syncing' : 'live';
+
+  return (
+    <div className="app-shell log-shell">
+      <Topbar
+        mode="log"
+        title="Log Feed"
+        subtitle={`Today: ${formatVol(todayDigestedMl, volUnit)} digested`}
+        syncStatus={syncStatus}
+        volUnit={volUnit}
+        onChangeVolUnit={handleChangeVolUnit}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        onNavigate={onNavigate}
+      />
+
+      {successInfo && (
+        <section className="log-banner log-banner-success" role="status" aria-live="polite">
+          <div className="log-banner-main">
+            <strong>Feed logged!</strong>
+            <span>{successInfo.summary} — saved to PostgreSQL.</span>
+          </div>
+          <div className="log-banner-actions">
+            <button
+              type="button"
+              className="feed-action-btn"
+              onClick={() => {
+                const match = allFeeds.find((f) => f.id === successInfo.feedId);
+                if (match) setEditingFeed(match);
+              }}
+            >
+              Edit Entry
+            </button>
+            <a
+              className="log-banner-link"
+              href="#/"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('dashboard');
+              }}
+            >
+              View Dashboard →
+            </a>
+            <button type="button" className="log-banner-dismiss" aria-label="Dismiss" onClick={() => setSuccessInfo(null)}>
+              ×
+            </button>
+          </div>
+        </section>
+      )}
+
+      {errorBanner && (
+        <section className="log-banner log-banner-error" role="alert">
+          <div className="log-banner-main">
+            <strong>Check entry</strong>
+            <span>{errorBanner}</span>
+          </div>
+          <button type="button" className="log-banner-dismiss" aria-label="Dismiss" onClick={() => setErrorBanner(null)}>
+            ×
+          </button>
+        </section>
+      )}
+
+      <section className="log-timer-bar" aria-label="Feed start timer">
+        <div className="log-timer-info">
+          <span className={timerStartMs ? 'log-timer-dot is-running' : 'log-timer-dot'} aria-hidden="true" />
+          <div className="log-timer-copy">
+            <span className="log-timer-title">{timerStartMs ? 'Feed timer running' : 'Starting a feed?'}</span>
+            <span className="log-timer-sub">
+              {timerStartMs
+                ? `Started ${formatClockTime(new Date(timerStartMs), child?.timezone)} (${formatDurationMs(Date.now() - timerStartMs)} ago)`
+                : 'Optional — tap when you pick up the bottle'}
+            </span>
+          </div>
+        </div>
+        <div className="log-timer-actions">
+          <button type="button" className="log-timer-btn" onClick={handleToggleTimer}>
+            {timerStartMs ? 'Use start time' : 'Start timer'}
+          </button>
+          {timerStartMs && (
+            <button
+              type="button"
+              className="log-timer-clear"
+              onClick={() => {
+                setTimerStartMs(null);
+                safeLocalStorageSet(TIMER_KEY, '');
+              }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </section>
+
+      <form className="log-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
+        <section className="card log-card">
+          {/* Bottle / Fresh Milk Added */}
+          <div className="log-field">
+            <div className="log-field-head">
+              <label className="log-label" htmlFor="input-bottle-ml">
+                <span>{usingCarryOver ? 'Fresh Milk Added' : 'Amount in Bottle'}</span>{' '}
+                <span className="log-unit">({formatVolUnitLabel(volUnit)})</span>
+              </label>
+              <span className="log-sticky-badge">
+                {usingCarryOver ? 'Top-up' : `Default ${displayBottleVal(child?.defaultBottleMl ?? 100)} ${formatVolUnitLabel(volUnit)}`}
+              </span>
+            </div>
+
+            {hasOfferableCarryOver && pendingCarryOver && !usingCarryOver && (
+              <div className="log-carryover-restore">
+                <span>
+                  {formatVol(pendingCarryOver.amountMl, volUnit)} leftover available
+                  {pendingCarryOver.isExpired ? ' (expired past 2h)' : ` (${formatDurationMs(pendingCarryOver.remainingMs)} left)`}
+                </span>
+                <button
+                  type="button"
+                  className="log-carryover-reset"
+                  onClick={() => {
+                    setUsingCarryOver(true);
+                    setAddedFreshMl(0);
+                    setExpiredConfirmed(false);
+                  }}
+                >
+                  + Use {Math.round(pendingCarryOver.amountMl)} mL carryover
+                </button>
+              </div>
+            )}
+
+            {usingCarryOver && pendingCarryOver && (
+              <div className="log-carryover-bar">
+                <span className="log-carryover-chip">
+                  <span>↳ {formatVol(pendingCarryOver.amountMl, volUnit)} carried over</span>
+                  <button
+                    type="button"
+                    className="log-carryover-dismiss"
+                    aria-label="Remove carried-over milk and use a fresh bottle"
+                    onClick={() => {
+                      setUsingCarryOver(false);
+                      setExpiredConfirmed(false);
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+                <span className="log-carryover-total">Total: {formatVol(activeTotalBottleMl, volUnit)}</span>
+              </div>
+            )}
+
+            {usingCarryOver && pendingCarryOver && carryOverExpiredForStart && !expiredConfirmed && (
+              <div className="log-carryover-warn" role="alert">
+                <span>Carry-over is past the 2-hour window for this start time.</span>
+                <div className="log-carryover-warn-actions">
+                  <button
+                    type="button"
+                    className="log-carryover-warn-btn"
+                    onClick={() => setUsingCarryOver(false)}
+                  >
+                    Use fresh bottle
+                  </button>
+                  <button
+                    type="button"
+                    className="log-carryover-warn-btn is-confirm"
+                    onClick={() => setExpiredConfirmed(true)}
+                  >
+                    Yes, I used it
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="log-num-row">
+              <button
+                type="button"
+                className="log-step-btn"
+                onClick={() =>
+                  usingCarryOver
+                    ? setAddedFreshMl((v) => Math.max(0, roundClean(v - bottleStepMl, 1)))
+                    : setBottleMl((v) => Math.max(0, roundClean(v - bottleStepMl, 1)))
+                }
+              >
+                {volUnit === 'oz' ? '−0.5' : '−5'}
+              </button>
+              <input
+                id="input-bottle-ml"
+                type="number"
+                className="log-num-input"
+                inputMode="decimal"
+                min={usingCarryOver ? 0 : 1}
+                step="any"
+                value={usingCarryOver ? displayBottleVal(addedFreshMl) : displayBottleVal(bottleMl)}
+                onChange={(e) => {
+                  const num = Number(e.target.value);
+                  if (!Number.isFinite(num)) return;
+                  const ml = volUnit === 'oz' ? logOzToMl(num) : num;
+                  if (usingCarryOver) setAddedFreshMl(Math.max(0, ml));
+                  else setBottleMl(Math.max(0, ml));
+                }}
+              />
+              <button
+                type="button"
+                className="log-step-btn"
+                onClick={() =>
+                  usingCarryOver
+                    ? setAddedFreshMl((v) => roundClean(v + bottleStepMl, 1))
+                    : setBottleMl((v) => roundClean(v + bottleStepMl, 1))
+                }
+              >
+                {volUnit === 'oz' ? '+0.5' : '+5'}
+              </button>
+            </div>
+
+            <div className="log-chips log-chips-tight">
+              {(usingCarryOver ? TOPUP_PRESETS[volUnit] : BOTTLE_PRESETS[volUnit]).map((preset) => {
+                const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
+                const active = usingCarryOver
+                  ? Math.abs(addedFreshMl - ml) < 0.2
+                  : Math.abs(bottleMl - ml) < 0.2;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={active ? 'log-chip active' : 'log-chip'}
+                    onClick={() => (usingCarryOver ? setAddedFreshMl(ml) : setBottleMl(ml))}
+                  >
+                    {usingCarryOver && preset === 0 ? '0 · Leftover only' : usingCarryOver ? `+${preset}` : preset}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <hr className="log-divider" />
+
+          {/* Amount Not Finished + optional Scale (g) */}
+          <div className="log-field">
+            <div className="log-field-head">
+              <label className="log-label" htmlFor="input-not-finished">
+                <span>{scaleMode ? 'Bottle Scale Weight' : 'Amount Not Finished'}</span>{' '}
+                <span className="log-unit">({scaleMode ? 'g' : volUnit})</span>
+              </label>
+              <div className="log-nf-head-right">
+                <span className="log-field-badge">of {formatVol(activeTotalBottleMl, volUnit)}</span>
+                <button
+                  type="button"
+                  className={scaleMode ? 'log-scale-toggle active' : 'log-scale-toggle'}
+                  aria-pressed={scaleMode}
+                  onClick={() => {
+                    setScaleMode((v) => !v);
+                    setScaleWeightG('');
+                    setSelectedTareLabel(null);
+                  }}
+                >
+                  Scale (g)
+                </button>
+              </div>
+            </div>
+
+            <div className="log-num-row">
+              <button
+                type="button"
+                className="log-step-btn"
+                onClick={() => {
+                  if (scaleMode) {
+                    setScaleWeightG((v) => String(Math.max(0, (Number(v) || 0) - 1)));
+                  } else {
+                    setNotFinishedMl((v) => Math.max(0, roundClean(v - nfStepMl, 1)));
+                  }
+                }}
+              >
+                {scaleMode ? '−1' : volUnit === 'oz' ? '−0.25' : '−5'}
+              </button>
+              <input
+                id="input-not-finished"
+                type="number"
+                className="log-num-input"
+                inputMode="decimal"
+                min={0}
+                step="any"
+                placeholder="0"
+                value={scaleMode ? scaleWeightG : displayBottleVal(notFinishedMl)}
+                onChange={(e) => {
+                  if (scaleMode) {
+                    setScaleWeightG(e.target.value);
+                  } else {
+                    const num = Number(e.target.value);
+                    setNotFinishedMl(Number.isFinite(num) ? Math.max(0, volUnit === 'oz' ? logOzToMl(num) : num) : 0);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="log-step-btn"
+                onClick={() => {
+                  if (scaleMode) {
+                    setScaleWeightG((v) => String((Number(v) || 0) + 1));
+                  } else {
+                    setNotFinishedMl((v) => roundClean(v + nfStepMl, 1));
+                  }
+                }}
+              >
+                {scaleMode ? '+1' : volUnit === 'oz' ? '+0.25' : '+5'}
+              </button>
+            </div>
+
+            {!scaleMode ? (
+              <div className="log-chips">
+                {NF_PRESETS[volUnit].map((preset) => {
+                  const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
+                  const active = Math.abs(notFinishedMl - ml) < 0.2;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={[
+                        'log-chip',
+                        preset === 0 ? 'log-chip-good' : '',
+                        active ? 'active' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      onClick={() => setNotFinishedMl(ml)}
+                    >
+                      {preset === 0 ? '0 · All Finished' : preset}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="log-scale-bar">
+                <div className="log-seg-group" role="group" aria-label="Empty bottle tare weight">
+                  {bottleTares.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={selectedTareLabel === t.label ? 'log-seg-btn active' : 'log-seg-btn'}
+                      aria-pressed={selectedTareLabel === t.label}
+                      onClick={() => setSelectedTareLabel(t.label)}
+                    >
+                      {t.label} · {t.tareGrams}g
+                    </button>
+                  ))}
+                </div>
+                <div className="log-scale-meta">
+                  <span className="log-scale-readout">
+                    {scaleResult?.status === 'ok'
+                      ? `${scaleWeightG}g − ${selectedTare?.tareGrams}g = ${scaleResult.ml} mL left`
+                      : scaleResult?.status === 'below_tare'
+                        ? 'Weight is below empty bottle tare'
+                        : 'Enter scale weight (g) & tap bottle type'}
+                  </span>
+                  <button
+                    type="button"
+                    className="log-scale-edit-btn"
+                    onClick={() => setEditingTares((v) => !v)}
+                  >
+                    Edit tares
+                  </button>
+                </div>
+                {editingTares && (
+                  <div className="log-scale-editor">
+                    <div className="log-scale-editor-row">
+                      <label className="log-scale-editor-field">
+                        <span>Glass (g)</span>
+                        <input
+                          type="number"
+                          className="log-text-input log-scale-num"
+                          step="any"
+                          value={draftGlassG}
+                          onChange={(e) => setDraftGlassG(e.target.value)}
+                        />
+                      </label>
+                      <label className="log-scale-editor-field">
+                        <span>Plastic (g)</span>
+                        <input
+                          type="number"
+                          className="log-text-input log-scale-num"
+                          step="any"
+                          value={draftPlasticG}
+                          onChange={(e) => setDraftPlasticG(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={replaceTaresMut.isPending}
+                      onClick={() => void handleSaveTares()}
+                    >
+                      Save tares
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {effectiveLeftoverMl > 0 && (
+              <div className="log-leftover-inline">
+                <div className="log-field-head">
+                  <span className="log-leftover-label">Leftover milk</span>
+                  <span className="log-field-hint">Choose disposition for this feed</span>
+                </div>
+                <div className="log-seg-group" role="group" aria-label="Leftover disposition">
+                  {([
+                    { value: 'discarded' as const, label: 'Discarded' },
+                    { value: 'carry_over' as const, label: 'Carry Over' },
+                    { value: 'tubed' as const, label: 'Tubed' },
+                  ]).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={feedLeftoverAction === opt.value ? 'log-seg-btn active' : 'log-seg-btn'}
+                      aria-pressed={feedLeftoverAction === opt.value}
+                      onClick={() => setFeedLeftoverAction(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="log-preview" aria-live="polite">
+              PO: <strong>{formatVol(previewPO, volUnit)}</strong> • Digested:{' '}
+              <strong>{formatVol(previewDigested, volUnit)}</strong>
+            </div>
+          </div>
+
+          <hr className="log-divider" />
+
+          {/* Emesis */}
+          <div className="log-field">
+            <div className="log-field-head">
+              <label className="log-label" htmlFor="input-emesis">
+                Emesis / Spit-up <span className="log-unit">({formatVolUnitLabel(volUnit)})</span>
+              </label>
+              <span className="log-field-hint">Leave 0 if none</span>
+            </div>
+            <div className="log-inline-num">
+              <div className="log-chips log-chips-tight">
+                <button
+                  type="button"
+                  className={emesisMl === 0 ? 'log-chip active' : 'log-chip'}
+                  onClick={() => setEmesisMl(0)}
+                >
+                  None
+                </button>
+                {EMESIS_PRESETS[volUnit].map((preset) => {
+                  const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
+                  const active = Math.abs(emesisMl - ml) < 0.2;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={active ? 'log-chip active' : 'log-chip'}
+                      onClick={() => setEmesisMl(ml)}
+                    >
+                      {preset}
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                id="input-emesis"
+                type="number"
+                className="log-num-input log-num-compact"
+                inputMode="decimal"
+                min={0}
+                step="any"
+                value={emesisMl === 0 ? '' : displayBottleVal(emesisMl)}
+                placeholder="0"
+                onChange={(e) => {
+                  const num = Number(e.target.value);
+                  setEmesisMl(Number.isFinite(num) ? Math.max(0, volUnit === 'oz' ? logOzToMl(num) : num) : 0);
+                }}
+              />
+            </div>
+          </div>
+
+          <hr className="log-divider" />
+
+          {/* Time Started */}
+          <div className="log-field">
+            <div className="log-field-head">
+              <span className="log-label">Time Started</span>
+              <span className="log-time-preview">
+                {timeMode === 'auto45'
+                  ? '~45m ago (auto)'
+                  : timeMode === 'custom'
+                    ? `${customDate} ${customTime}`
+                    : `${minutesAgo}m ago`}
+              </span>
+            </div>
+
+            <div className="log-chips log-chips-tight">
+              {([
+                { label: '15m', min: 15 },
+                { label: '20m', min: 20 },
+                { label: '30m', min: 30 },
+                { label: '40m', min: 40 },
+                { label: '~45m', min: 45, auto: true },
+                { label: '1h', min: 60 },
+              ]).map((p) => {
+                const active = p.auto ? timeMode === 'auto45' : timeMode === 'slider' && minutesAgo === p.min;
+                return (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className={active ? 'log-chip active' : 'log-chip'}
+                    onClick={() => {
+                      setMinutesAgo(p.min);
+                      setTimeMode(p.auto ? 'auto45' : 'slider');
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className={timeMode === 'custom' ? 'log-chip active' : 'log-chip'}
+                onClick={() => setTimeMode('custom')}
+              >
+                Custom
+              </button>
+            </div>
+
+            {timeMode !== 'custom' ? (
+              <div className="log-time-slider-wrap">
+                <input
+                  type="range"
+                  className="log-time-slider"
+                  min={5}
+                  max={120}
+                  step={5}
+                  value={minutesAgo}
+                  aria-label="Minutes since feed started"
+                  onChange={(e) => {
+                    setMinutesAgo(Number(e.target.value));
+                    setTimeMode('slider');
+                  }}
+                />
+                <div className="log-time-slider-ticks" aria-hidden="true">
+                  <span>5m</span>
+                  <span>30m</span>
+                  <span>1h</span>
+                  <span>1h 30m</span>
+                  <span>2h</span>
+                </div>
+              </div>
+            ) : (
+              <div className="log-custom-time">
+                <div className="log-custom-field">
+                  <label htmlFor="input-custom-time">Start time</label>
+                  <input
+                    id="input-custom-time"
+                    type="time"
+                    className="log-text-input"
+                    value={customTime}
+                    onChange={(e) => setCustomTime(e.target.value)}
+                  />
+                </div>
+                <div className="log-custom-field">
+                  <label htmlFor="input-custom-date">Feed date</label>
+                  <input
+                    id="input-custom-date"
+                    type="date"
+                    className="log-text-input"
+                    value={customDate}
+                    onChange={(e) => setCustomDate(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          <hr className="log-divider" />
+
+          {/* Additions & Note */}
+          <div className="log-extras">
+            <button
+              type="button"
+              className="log-extras-toggle"
+              aria-expanded={extrasOpen}
+              onClick={() => setExtrasOpen((v) => !v)}
+            >
+              <span className="log-extras-label">Additions &amp; note</span>
+              <span className="log-extras-right">
+                <span className="log-extras-summary">
+                  {additions.length || note.trim() ? `${additions.length} tag${additions.length === 1 ? '' : 's'}${note.trim() ? ' + note' : ''}` : 'Optional'}
+                </span>
+                <span className="log-settings-chevron" aria-hidden="true">{extrasOpen ? '▴' : '▾'}</span>
+              </span>
+            </button>
+
+            {extrasOpen && (
+              <div className="log-extras-body">
+                <div className="log-field">
+                  <span className="log-label">Additions</span>
+                  <div className="log-chips">
+                    {ADDITION_OPTIONS.map((tag) => {
+                      const active = additions.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          className={active ? 'log-chip log-chip-check active' : 'log-chip log-chip-check'}
+                          aria-pressed={active}
+                          onClick={() => toggleAddition(tag)}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="log-field log-field-note">
+                  <label className="log-label" htmlFor="input-note">Note</label>
+                  <textarea
+                    id="input-note"
+                    className="log-textarea"
+                    rows={2}
+                    placeholder="Sleepy, paced well, extra burps…"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Current Settings */}
+        <section className="card log-settings-card">
+          <button
+            type="button"
+            className="log-settings-toggle"
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen((v) => !v)}
+          >
+            <div className="log-settings-summary-wrap">
+              <div className="log-settings-heading-row">
+                <span className="log-settings-heading">Current Settings</span>
+              </div>
+              <span className="log-settings-summary">
+                {defaultLeftoverAction} • {fortKcal ? `${fortKcal} kcal` : 'Unrecorded'} • {bottleType ?? '—'} • Nipple {nippleType ?? '—'}
+              </span>
+            </div>
+            <span className="log-settings-chevron" aria-hidden="true">{settingsOpen ? '▴' : '▾'}</span>
+          </button>
+
+          {settingsOpen && (
+            <div className="log-settings-body">
+              <p className="log-settings-note">Synced across devices. Changes carry forward automatically.</p>
+
+              <div className="log-setting-row">
+                <span className="log-label">Default leftover action</span>
+                <div className="log-seg-group">
+                  {(['discarded', 'tubed'] as const).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      className={defaultLeftoverAction === opt ? 'log-seg-btn active' : 'log-seg-btn'}
+                      onClick={() => {
+                        setDefaultLeftoverAction(opt);
+                        if (effectiveLeftoverMl === 0) setFeedLeftoverAction(opt);
+                      }}
+                    >
+                      {opt === 'discarded' ? 'Discarded' : 'Tubed'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="log-setting-row">
+                <span className="log-label">Milk Fortification</span>
+                <div className="log-seg-group">
+                  {([
+                    { value: 20, label: 'None (20 cal)' },
+                    { value: 22, label: '22 cal' },
+                    { value: 24, label: '24 cal' },
+                  ]).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={fortKcal === opt.value ? 'log-seg-btn active' : 'log-seg-btn'}
+                      onClick={() => setFortKcal(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="log-setting-grid">
+                <div className="log-setting-row">
+                  <span className="log-label">Bottle</span>
+                  <div className="log-seg-group">
+                    {['Narrow', 'Wide'].map((bt) => (
+                      <button
+                        key={bt}
+                        type="button"
+                        className={bottleType === bt ? 'log-seg-btn active' : 'log-seg-btn'}
+                        onClick={() => setBottleType(bt)}
+                      >
+                        {bt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="log-setting-row">
+                  <span className="log-label">Nipple</span>
+                  <div className="log-seg-group">
+                    {['P', 'T', '1'].map((nt) => (
+                      <button
+                        key={nt}
+                        type="button"
+                        className={nippleType === nt ? 'log-seg-btn active' : 'log-seg-btn'}
+                        onClick={() => setNippleType(nt)}
+                      >
+                        {nt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+
+        <div className="log-submit-wrap">
+          <button type="submit" className="log-submit-btn" disabled={createFeedMut.isPending}>
+            <span>{createFeedMut.isPending ? 'Saving…' : 'Log Feed'}</span>
+          </button>
+        </div>
+      </form>
+
+      {recentFeeds.length > 0 && (
+        <section className="card log-recent-card" aria-label="Recent feeds">
+          <div className="log-recent-head">
+            <span className="log-settings-heading">Recent Feeds</span>
+            <span className="log-field-hint">Tap Edit or Delete anytime</span>
+          </div>
+          <div className="expanded-day-list">
+            {recentFeeds.map((f) => {
+              const t = `${f.startedAtInferred ? '~' : ''}${formatClockTime(f.startedAt, child?.timezone)}`;
+              return (
+                <div key={f.id} className="web-feed-item">
+                  <div className="web-feed-top">
+                    <div className="web-feed-main">
+                      <span className="web-feed-time">{t}</span>
+                      <span className="web-feed-vol">{formatVol(f.amountDigested, volUnit)} digested</span>
+                      <span className="web-feed-sub">of {formatVol(f.bottleMl, volUnit)}</span>
+                    </div>
+                    <div className="feed-row-actions">
+                      <button type="button" className="feed-action-btn" onClick={() => setEditingFeed(f)}>
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="feed-action-btn feed-action-danger"
+                        onClick={() => deleteFeedMut.mutate(f.id, { onSuccess: () => setUndoFeed(f) })}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                  {f.note && <div className="web-feed-note">{f.note}</div>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <EditFeedModal
+        feed={editingFeed}
+        onClose={() => setEditingFeed(null)}
+        onDeleted={(f) => setUndoFeed(f)}
+      />
+
+      <UndoToast
+        message={undoFeed ? `Deleted ${formatVol(undoFeed.bottleMl, volUnit)} feed` : null}
+        onUndo={() => {
+          if (!undoFeed) return;
+          restoreFeedMut.mutate(undoFeed.id, { onSuccess: () => setUndoFeed(null) });
+        }}
+        onDismiss={() => setUndoFeed(null)}
+      />
+    </div>
+  );
+}
