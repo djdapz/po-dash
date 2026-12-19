@@ -72,3 +72,11 @@ jobs:
         env:
           DATABASE_URL: postgresql://siena_po_app:ci_password@127.0.0.1:5432/siena_po
         run: npm run test:integration
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run full-stack Playwright mobile E2E tests
+        env:
+          DATABASE_URL: postgresql://siena_po_app:ci_password@127.0.0.1:5432/siena_po
+        run: npm run test:e2e

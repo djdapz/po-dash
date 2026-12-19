@@ -1,0 +1,137 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { CreateFeedInput, CreateWeightInput, UpdateFeedInput, UpdateSettingsInput } from '@po/shared';
+import {
+  clearDismissedWarnings,
+  createFeed,
+  createWeight,
+  deleteFeed,
+  deleteWeight,
+  dismissWarning,
+  fetchBootstrap,
+  fetchFeeds,
+  replaceBottleTares,
+  restoreFeed,
+  updateFeed,
+  updateSettings,
+} from './api';
+
+export const QUERY_KEYS = {
+  bootstrap: ['bootstrap'] as const,
+  feedsAll: ['feeds'] as const,
+  feeds: (range: '7' | '14' | 'all') => ['feeds', range] as const,
+};
+
+export function useBootstrap() {
+  return useQuery({
+    queryKey: QUERY_KEYS.bootstrap,
+    queryFn: fetchBootstrap,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useFeeds(range: '7' | '14' | 'all' = 'all') {
+  return useQuery({
+    queryKey: QUERY_KEYS.feeds(range),
+    queryFn: () => fetchFeeds(range),
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
+}
+
+function useInvalidateAll() {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: QUERY_KEYS.feedsAll });
+    void qc.invalidateQueries({ queryKey: QUERY_KEYS.bootstrap });
+  };
+}
+
+export function useCreateFeed() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (input: CreateFeedInput) => createFeed(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateFeed() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: UpdateFeedInput }) => updateFeed(id, patch),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteFeed() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (id: string) => deleteFeed(id),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRestoreFeed() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (id: string) => restoreFeed(id),
+    onSuccess: invalidate,
+  });
+}
+
+export function useCreateWeight() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (input: CreateWeightInput) => createWeight(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteWeight() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (id: string) => deleteWeight(id),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: UpdateSettingsInput) => updateSettings(patch),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: QUERY_KEYS.bootstrap });
+    },
+  });
+}
+
+export function useReplaceBottleTares() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (tares: Array<{ label: string; tareGrams: number; sortOrder?: number }>) =>
+      replaceBottleTares(tares),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: QUERY_KEYS.bootstrap });
+    },
+  });
+}
+
+export function useDismissWarning() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) => dismissWarning(key),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: QUERY_KEYS.bootstrap });
+    },
+  });
+}
+
+export function useClearDismissedWarnings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => clearDismissedWarnings(),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: QUERY_KEYS.bootstrap });
+    },
+  });
+}

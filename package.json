@@ -16,17 +16,20 @@
     "test:api": "npm --workspace @po/api test",
     "test:integration": "npm --workspace @po/api run test:integration",
     "test:stack": "npm run db:up && DATABASE_URL=postgresql://siena_po_app:localdev@127.0.0.1:5432/siena_po npm run test:integration",
+    "test:e2e": "playwright test",
     "test:scripts": "node --test scripts/tests/*.test.mjs",
     "test": "npm run test:legacy && npm run test:shared && npm run test:api && npm run test:scripts",
     "test:live": "node --check app.js && node --check log.js && LIVE_SHEET=1 node --test tests/*.test.js",
-    "build": "npm --workspace @po/shared run build && npm --workspace @po/api run build",
-    "typecheck": "npm --workspace @po/shared run build && npm --workspace @po/api run typecheck",
+    "build": "npm --workspace @po/shared run build && npm --workspace @po/api run build && npm --workspace @po/web run build",
+    "typecheck": "npm --workspace @po/shared run build && npm --workspace @po/api run typecheck && npm --workspace @po/web run typecheck",
     "dev:api": "npm --workspace @po/api run dev",
+    "dev:web": "npm --workspace @po/web run dev",
     "db:up": "docker compose up -d postgres && docker compose run --rm flyway",
     "db:migrate": "docker compose run --rm flyway",
     "db:down": "docker compose down"
   },
   "devDependencies": {
+    "@playwright/test": "^1.51.0",
     "@types/node": "^22.13.10",
     "typescript": "^5.8.2"
   }

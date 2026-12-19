@@ -1,0 +1,171 @@
+import { expect, test } from '@playwright/test';
+import pg from 'pg';
+
+const DATABASE_URL =
+  process.env.DATABASE_URL || 'postgresql://siena_po_app:localdev@127.0.0.1:5432/siena_po';
+
+async function resetDb() {
+  const pool = new pg.Pool({ connectionString: DATABASE_URL });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const res = await client.query('SELECT id FROM children WHERE slug = $1 LIMIT 1', ['siena']);
+    if (!res.rows[0]) {
+      throw new Error('Seeded child "siena" missing. Run Flyway migrations before E2E tests.');
+    }
+    const childId = String(res.rows[0].id);
+
+    await client.query('DELETE FROM feeds WHERE child_id = $1', [childId]);
+    await client.query('DELETE FROM dismissed_warnings WHERE child_id = $1', [childId]);
+    await client.query('DELETE FROM weight_logs WHERE child_id = $1', [childId]);
+    await client.query(
+      `INSERT INTO weight_logs (child_id, measured_at, weight_grams, source, note)
+       VALUES ($1, '2026-12-19T12:00:00Z'::TIMESTAMPTZ, 4624, 'home_scale', 'E2E baseline')`,
+      [childId]
+    );
+    await client.query('DELETE FROM bottle_tares WHERE child_id = $1', [childId]);
+    await client.query(
+      `INSERT INTO bottle_tares (child_id, label, tare_grams, sort_order)
+       VALUES ($1, 'Glass', 160.00, 1), ($1, 'Plastic', 54.54, 2)`,
+      [childId]
+    );
+    await client.query(
+      `UPDATE children
+       SET nicu_daily_goal_ml = 800,
+           overnight_feeds_planned = 2,
+           default_bottle_ml = 100,
+           default_leftover_action = 'discarded',
+           default_fortification_kcal = 20,
+           default_bottle_type = 'Wide',
+           default_nipple_type = 'P'
+       WHERE id = $1`,
+      [childId]
+    );
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+    await pool.end();
+  }
+}
+
+test.beforeEach(async () => {
+  await resetDb();
+});
+
+test('dashboard loads cleanly at mobile width without dream-feed column', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Siena Feeding Overview' })).toBeVisible();
+  await expect(page.getByText("Today's Intake (7 AM Cycle)")).toBeVisible();
+  await expect(page.getByText('3-Day Avg Intake')).toBeVisible();
+  await expect(page.getByText('Latest Day % Held Down')).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: '9A–12A' })).toHaveCount(0);
+  await expect(page.getByText('Live')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('logs a feed in Postgres and persists on Dashboard reload', async ({ page }) => {
+  await page.goto('/#/log');
+  await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
+
+  await page.getByLabel(/Amount in Bottle/).fill('105');
+  await page.getByLabel(/Amount Not Finished/).fill('10');
+  await page.getByRole('button', { name: 'Tubed', exact: true }).click();
+  await page.getByLabel(/Emesis/).fill('5');
+  await page.getByRole('button', { name: /Additions & note/ }).click();
+  await page.getByLabel('Note').fill('E2E test feed');
+
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  await page.getByRole('link', { name: /View Dashboard/ }).click();
+  await expect(page.getByText('100 mL digested')).toBeVisible();
+  await expect(page.getByText('E2E test feed')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Daily Intake vs Goal chart' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Emesis and % Held Down chart' })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText('100 mL digested')).toBeVisible();
+  await expect(page.getByText('E2E test feed')).toBeVisible();
+});
+
+test('handles carry-over bottle flow and clears 2-hour expiry banner', async ({ page }) => {
+  // Log feed 1 with 25 mL left carried over
+  await page.goto('/#/log');
+  await page.getByLabel(/Amount in Bottle/).fill('100');
+  await page.getByLabel(/Amount Not Finished/).fill('25');
+  await page.getByRole('button', { name: 'Carry Over', exact: true }).click();
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  // Dashboard shows 2-hour carry-over banner
+  await page.goto('/');
+  await expect(page.getByLabel('Carry-over milk expiration')).toBeVisible();
+  await expect(page.getByText(/25 mL remaining/)).toBeVisible();
+
+  // Log continuation feed opting into carry-over + 40 mL fresh milk
+  await page.goto('/#/log');
+  await page.getByRole('button', { name: /\+ Use 25 mL carryover/ }).click();
+  await page.getByLabel(/Fresh Milk Added/).fill('40');
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  // Banner clears and continuation feed renders with combined total
+  await page.goto('/');
+  await expect(page.getByLabel('Carry-over milk expiration')).toHaveCount(0);
+  await expect(page.getByText(/incl\. 25 mL carryover/)).toBeVisible();
+});
+
+test('edits, soft-deletes, and restores a feed via Undo toast', async ({ page }) => {
+  await page.goto('/#/log');
+  await page.getByLabel(/Amount in Bottle/).fill('90');
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /^Edit feed at/ }).first().click();
+  await expect(page.getByRole('dialog', { name: 'Edit Feed' })).toBeVisible();
+  await page.getByLabel('Note').fill('Updated via modal');
+  await page.getByLabel('Emesis (mL)').fill('10');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByRole('dialog', { name: 'Edit Feed' })).toBeHidden();
+
+  await expect(page.getByText('Updated via modal')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Updated via modal')).toBeVisible();
+
+  await page.getByRole('button', { name: /^Delete feed at/ }).first().click();
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+  await expect(page.getByText('No feeds logged yet for this 7 AM cycle.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByText('Updated via modal')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Updated via modal')).toBeVisible();
+});
+
+test('persists unit toggle, dark theme, and weight updates to Postgres', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'oz', exact: true }).click();
+  await expect(page.getByText('0.0 oz').first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'Toggle color theme' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+  await page.getByRole('button', { name: /4624 g/ }).click();
+  await page.getByLabel('Weight in grams').fill('4700');
+  await page.getByRole('button', { name: 'Save Weight' }).click();
+  await expect(page.getByRole('button', { name: /4700 g/ })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: /4700 g/ })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});

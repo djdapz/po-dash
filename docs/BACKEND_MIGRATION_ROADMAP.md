@@ -16,16 +16,19 @@ At ~8 feeds/day (~3,000 rows/year), data volume is tiny. We are graduating to el
 
 ### Target Architecture (Fast, Cheap, Standard Postgres)
 
-- **Phases 1–3 (Lift-and-Shift):**
-  - Keep existing vanilla static site (`index.html`, `log.html`, `app.js`, `log.js`) hosted on **GitHub Pages** (`https://djdapz.github.io/po-dash/`).
+- **Phases 1–2 (Backend + Postgres + Importer):**
   - Deploy a single **Cloud Run** REST API (`apps/api`, Node.js 24 / TypeScript / Hono / `pg` / Zod, scale-to-zero, 256Mi) with CORS configured for `https://djdapz.github.io` and `http://localhost:*`.
   - Reuse the existing **GCP Cloud SQL PostgreSQL** instance (`CREATE DATABASE siena_po;`) using plain **standard PostgreSQL 14+** SQL so moving later to Neon/Supabase is a simple `pg_dump` / `pg_restore`.
   - Manage schema changes with **Flyway Community Edition** (`migrations/V1__init_schema.sql`, `V2__seed_siena.sql`, ...).
-  - Deploy via **GitHub Actions** using 9 repository secrets (no static infra state required).
-- **Phase 4 (Modern Frontend):**
-  - Build `apps/web` with **Vite + React 19 + TypeScript + TanStack Query + existing Chart.js plugins + PWA**, importing shared clinical math and Zod schemas from `@po/shared`.
-  - Deploy `apps/web/dist` to GitHub Pages.
-- **Phase 5 (Auth & Ops Hardening):**
+  - Deploy via **GitHub Actions** using 9 repository secrets.
+- **Phase 3 (Modern Frontend Rewrite — `apps/web`, No Tailwind):**
+  - Build `apps/web` with **Vite + React 19 + TypeScript + TanStack Query + Chart.js**, reusing the existing Nordic-Clinical `styles.css` tokens directly (**zero Tailwind**), importing shared clinical math and Zod schemas from `@po/shared`, and omitting dream-feed features.
+  - Keep root static files (`index.html`, `log.html`, `app.js`, `log.js`, `styles.css`) untouched until cutover.
+  - Add a Playwright mobile (`390×844`) full-stack E2E suite exercising real `apps/web` ↔ `apps/api` ↔ Docker Postgres 16.
+- **Phase 4 (Material Design Migration — No Tailwind):**
+  - Replace custom CSS primitives and controls in `apps/web` with **Material Design (MUI v6+ / Material Design 3)** theme, light/dark palette, mobile bottom sheets/dialogs/snackbars, and touch-friendly inputs — keeping the exact same Playwright E2E suite green.
+- **Phase 5 (Production Cutover, Auth & Ops Hardening):**
+  - Deploy Cloud Run + run live Sheet import & parity check, switch GitHub Pages to publish `apps/web/dist`.
   - Add Google Sign-In allowlist for parents + revocable read-only share tokens (`/s/<token>`) for Siena's care team (`child_members`, `share_tokens`).
   - Optionally add **Firebase Hosting** in front of Cloud Run for same-origin `/api/**` rewrites (`HttpOnly` cookies, single custom domain, PR preview channels).
   - Scheduled weekly backup dump to a private GCS bucket.
@@ -44,7 +47,7 @@ At ~8 feeds/day (~3,000 rows/year), data volume is tiny. We are graduating to el
 | `extra_emesis_unfortified_ml` / `extra_emesis_fortified_ml` | **Excluded** from DB schema. These are archival UI "what-if" sliders; keep them in `localStorage`. |
 | Personal vs. shared settings | Clinical/household data (`children`, `feeds`, `weight_logs`, `bottle_tares`, `dismissed_warnings`) sync in Postgres. Personal UI prefs (`theme`, `mL`/`oz` display unit, archival extra-emesis sliders) stay in `localStorage`. |
 | Auth | **Deferred to Phase 5** (keep nullable `created_by` / `updated_by` columns ready on `feeds` and `weight_logs`). |
-| Legacy parity safety | Do **not** modify `index.html`, `log.html`, `styles.css`, `app.js`, `log.js`, or `tests/dashboard.test.js` during Phases 1–2. |
+| Styling | Reuse existing Calm Nordic-Clinical CSS tokens (`apps/web/src/styles/base.css`) in Phase 3, then migrate to **Material Design (MUI / Material Design 3)** in Phase 4. **No Tailwind.** |
 
 ---
 
@@ -364,7 +367,7 @@ Add under **GitHub Repo → Settings → Secrets and variables → Actions → R
 - [x] `apps/api` (`@po/api`): Hono + `pg` REST API, Cloud SQL socket + local `DATABASE_URL`, `Dockerfile`, full API test suite.
 - [x] Real API → Postgres stack integration tests (`apps/api/tests-integration/pg.integration.test.ts`), runnable via `npm run test:stack` / `DATABASE_URL=... npm run test:integration` and wired into CI after Flyway.
 - [x] GitHub Actions workflows (`.github/workflows/ci.yml`, `.github/workflows/deploy-api.yml`).
-- [ ] Run local `docker compose up` / verify migrations against live local Postgres container (optional if Docker Desktop is running).
+- [x] Run local `docker compose up` / verify migrations against live local Postgres container (Postgres 16.16 + Flyway v2 + all 4 integration tests passing).
 - [ ] Push branch, open PR, merge to `main`, confirm green Cloud Run deploy & `GET /api/health`.
 
 ### Phase 2 — Historical Sheet Importer & Parity Verification
@@ -374,20 +377,22 @@ Add under **GitHub Repo → Settings → Secrets and variables → Actions → R
 - [x] `scripts/tests/sheet-parity.test.mjs` verifying 0.00 discrepancy on multi-day/backfill/carry-over/expiry/fortification fixtures.
 - [ ] Run live import against Cloud SQL (`DATABASE_URL=... node scripts/import-sheet.mjs`) and confirm `scripts/verify-parity.mjs --api-url <cloud-run-url>` exits `0`.
 
-### Phase 3 — Legacy Frontend Lift-and-Shift Cutover (GitHub Pages)
-- [ ] Point `app.js` and `log.js` at Cloud Run API (keep temporary `?source=sheet` fallback URL param during parallel validation).
-- [ ] Replace Google Form `no-cors` POST + 1.4s polling with direct `POST /api/feeds` using client-generated UUIDs.
-- [ ] Add in-app Edit & Delete (with 1-tap Undo via `POST /api/feeds/:id/restore`) in `Today's Feeds` and `Recent Feeds`.
-- [ ] Sync weights, overnight plan, bottle tares, and dismissed warnings to Postgres.
-- [ ] Add 4–5 test Playwright mobile (`390×844`) E2E smoke suite using user-visible roles/labels (survives the Phase 4 React rewrite unchanged).
-- [ ] Run on both parents' phones for several days; freeze Google Sheet as archive.
+### Phase 3 — Modern Frontend Rewrite (`apps/web` — Vite + React 19 + TS + TanStack Query + Chart.js, No Tailwind)
+- [x] Scaffold `apps/web` alongside untouched root static site (`index.html`, `log.html`, `app.js`, `log.js`, `styles.css`).
+- [x] Reuse existing Nordic-Clinical CSS tokens verbatim (zero Tailwind) + clean modal/toast additions.
+- [x] Build `DashboardPage` (Hero KPI + collapsible Weight history & Overnight Plan, `Today's Feeds` with carry-over chains & Edit/Delete/Undo, `Daily Intake vs. Goal` + `Emesis & % Held Down` charts, 5-column sortable summary table without `9A–12A`, quiet `Log Check` warnings).
+- [x] Build `LogFeedPage` (volumetric `mL | oz`, 1-tap feed timer, opt-in carry-over + 2h guard, optional `Scale (g)` leftover calculator synced to Postgres `bottle_tares`, Time Started presets + slider, additions/note, sticky defaults, client UUID idempotency, `Recent Feeds` with Edit/Delete/Undo).
+- [x] Add Playwright mobile (`390×844`) full-stack E2E suite (`e2e/app.spec.ts`) using accessible roles/labels against real `apps/web` ↔ `apps/api` ↔ Postgres 16 (5/5 passing).
+- [x] Add `.github/workflows/deploy-web.yml` (`workflow_dispatch` until ready to flip live GitHub Pages).
 
-### Phase 4 — Modern Frontend (`apps/web`)
-- [ ] Scaffold `apps/web` with Vite + React 19 + TypeScript + TanStack Query + Chart.js (wrapping existing custom plugins verbatim) + `vite-plugin-pwa`.
-- [ ] Reuse clinical math & Zod types directly from `@po/shared`.
-- [ ] Add `.github/workflows/deploy-web.yml` to deploy `apps/web/dist` to GitHub Pages.
+### Phase 4 — Material Design UI Migration (MUI / Material Design 3, No Tailwind)
+- [ ] Install `@mui/material`, `@mui/icons-material`, `@emotion/react`, `@emotion/styled`.
+- [ ] Define Material 3 light/dark theme tokens mapping Siena's calm teal/green/amber/danger palette and typography.
+- [ ] Replace custom CSS primitives, modals, segmented toggles, cards, chips, inputs, sliders, and Undo toast with MUI components (mobile bottom sheets / dialogs / Snackbars / touch-friendly controls).
+- [ ] Verify the exact same Phase 3 Playwright mobile E2E suite stays green with zero regressions.
 
-### Phase 5 — Auth & Hardening (Later)
+### Phase 5 — Production Cutover, Auth & Ops Hardening
+- [ ] Switch GitHub Pages workflow to publish `apps/web/dist` once verified side-by-side against live Sheet data.
 - [ ] Add `child_members` & `share_tokens` tables via Flyway `V3__auth_and_shares.sql`.
 - [ ] Firebase Auth (Google Sign-In allowlist for parents) + revocable read-only share links for care team.
 - [ ] Optional Firebase Hosting in front of Cloud Run for same-origin `/api/**` `HttpOnly` cookies and PR preview channels.
