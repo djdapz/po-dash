@@ -23,7 +23,7 @@ jobs:
       - run: npm test
 
   migrations:
-    name: Flyway Migration Check
+    name: Flyway & Postgres Integration Tests
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -41,6 +41,11 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
 
       - name: Run Flyway migrate & validate
         run: |
@@ -60,3 +65,10 @@ jobs:
             -c "SELECT slug, dob, timezone FROM children WHERE slug = 'siena';" \
             -c "SELECT label, tare_grams FROM bottle_tares ORDER BY sort_order;" \
             -c "SELECT weight_grams FROM weight_logs LIMIT 1;"
+
+      - run: npm ci
+      - run: npm run build
+      - name: Run real API -> Postgres stack integration tests
+        env:
+          DATABASE_URL: postgresql://siena_po_app:ci_password@127.0.0.1:5432/siena_po
+        run: npm run test:integration
