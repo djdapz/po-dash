@@ -80,9 +80,11 @@ po-dashboard/
 │   │   │   ├── db.ts
 │   │   │   ├── csv.ts
 │   │   │   └── repositories/poRepository.ts
-│   │   └── tests/
-│   │       ├── inMemoryRepository.ts
-│   │       └── api.test.ts
+│   │   ├── tests/
+│   │   │   ├── inMemoryRepository.ts
+│   │   │   └── api.test.ts
+│   │   └── tests-integration/
+│   │       └── pg.integration.test.ts                 # Real Hono HTTP -> Postgres + importer/parity stack suite
 │   └── web/                                           # Phase 4: Vite + React 19 + TS + TanStack Query + Chart.js
 ├── scripts/
 │   ├── save-edit-urls.gs                              # Legacy Google Apps Script trigger
@@ -360,6 +362,7 @@ Add under **GitHub Repo → Settings → Secrets and variables → Actions → R
 - [x] Local dev stack (`docker-compose.yml` with Postgres 16 + Flyway 11, `.env.example`).
 - [x] `packages/shared` (`@po/shared`): Zod schemas, TS types, DST-safe 7 AM cycle helpers, clinical math, unit tests.
 - [x] `apps/api` (`@po/api`): Hono + `pg` REST API, Cloud SQL socket + local `DATABASE_URL`, `Dockerfile`, full API test suite.
+- [x] Real API → Postgres stack integration tests (`apps/api/tests-integration/pg.integration.test.ts`), runnable via `npm run test:stack` / `DATABASE_URL=... npm run test:integration` and wired into CI after Flyway.
 - [x] GitHub Actions workflows (`.github/workflows/ci.yml`, `.github/workflows/deploy-api.yml`).
 - [ ] Run local `docker compose up` / verify migrations against live local Postgres container (optional if Docker Desktop is running).
 - [ ] Push branch, open PR, merge to `main`, confirm green Cloud Run deploy & `GET /api/health`.
@@ -376,6 +379,7 @@ Add under **GitHub Repo → Settings → Secrets and variables → Actions → R
 - [ ] Replace Google Form `no-cors` POST + 1.4s polling with direct `POST /api/feeds` using client-generated UUIDs.
 - [ ] Add in-app Edit & Delete (with 1-tap Undo via `POST /api/feeds/:id/restore`) in `Today's Feeds` and `Recent Feeds`.
 - [ ] Sync weights, overnight plan, bottle tares, and dismissed warnings to Postgres.
+- [ ] Add 4–5 test Playwright mobile (`390×844`) E2E smoke suite using user-visible roles/labels (survives the Phase 4 React rewrite unchanged).
 - [ ] Run on both parents' phones for several days; freeze Google Sheet as archive.
 
 ### Phase 4 — Modern Frontend (`apps/web`)

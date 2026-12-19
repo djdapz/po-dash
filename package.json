@@ -14,6 +14,8 @@
     "test:legacy": "node --check app.js && node --check log.js && node --test tests/*.test.js",
     "test:shared": "npm --workspace @po/shared test",
     "test:api": "npm --workspace @po/api test",
+    "test:integration": "npm --workspace @po/api run test:integration",
+    "test:stack": "npm run db:up && DATABASE_URL=postgresql://siena_po_app:localdev@127.0.0.1:5432/siena_po npm run test:integration",
     "test:scripts": "node --test scripts/tests/*.test.mjs",
     "test": "npm run test:legacy && npm run test:shared && npm run test:api && npm run test:scripts",
     "test:live": "node --check app.js && node --check log.js && LIVE_SHEET=1 node --test tests/*.test.js",
