@@ -357,45 +357,41 @@
     return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
 
+  const CHART_FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif';
+
   function getPalette() {
     const dark = isDarkMode();
     return {
-      text: dark ? '#eeeae2' : '#1c1a17',
-      muted: dark ? '#a19a8f' : '#635d53',
-      grid: dark ? 'rgba(238, 234, 226, 0.09)' : 'rgba(28, 26, 23, 0.07)',
-      crosshair: dark ? 'rgba(161, 154, 143, 0.42)' : 'rgba(99, 93, 83, 0.28)',
-      tooltipBg: dark ? 'rgba(28, 26, 23, 0.96)' : 'rgba(28, 26, 23, 0.94)',
-      tooltipBorder: dark ? '#413b33' : '#35312b',
-      primary: dark ? '#6bb59c' : '#275a4c',
-      best: dark ? '#5ebd8e' : '#2d7453',
-      worst: dark ? '#e07b66' : '#b84b36',
-      rangeFill: dark ? 'rgba(107, 181, 156, 0.14)' : 'rgba(39, 90, 76, 0.09)',
-      targetBandFill: dark ? 'rgba(94, 189, 142, 0.13)' : 'rgba(45, 116, 83, 0.10)',
-      targetBandBorder: dark ? 'rgba(94, 189, 142, 0.50)' : 'rgba(45, 116, 83, 0.46)',
-      trend: dark ? '#93a9cf' : '#526485',
-      emesis: dark ? '#e07b66' : '#4a453e',
-      emesisHover: dark ? '#eb9481' : '#2b2824',
-      emesisBar: dark ? 'rgba(224, 123, 102, 0.36)' : 'rgba(184, 75, 54, 0.28)',
-      emesisBarHover: dark ? 'rgba(224, 123, 102, 0.58)' : 'rgba(184, 75, 54, 0.48)',
-      emesisBarBorder: dark ? '#e07b66' : '#b84b36',
-      digestedPoBar: dark ? 'rgba(107, 181, 156, 0.85)' : 'rgba(39, 90, 76, 0.84)',
-      digestedPoHover: dark ? '#6bb59c' : '#275a4c',
-      digestedTubeBar: dark ? 'rgba(147, 169, 207, 0.58)' : 'rgba(107, 134, 168, 0.55)',
-      digestedTubeHover: dark ? 'rgba(147, 169, 207, 0.82)' : 'rgba(107, 134, 168, 0.80)',
-      digestedEmesisBar: dark ? 'rgba(216, 154, 78, 0.84)' : 'rgba(196, 134, 62, 0.82)',
-      digestedEmesisHover: dark ? '#e6ad63' : '#ad722c',
-      betweenFeedEmesisBar: dark ? 'rgba(222, 182, 102, 0.78)' : 'rgba(212, 165, 84, 0.78)',
-      betweenFeedEmesisHover: dark ? '#ebc67c' : '#bd8e3a',
-      discardedBar: dark ? 'rgba(161, 154, 143, 0.36)' : 'rgba(191, 184, 173, 0.78)',
-      discardedHover: dark ? 'rgba(181, 174, 163, 0.55)' : 'rgba(166, 158, 146, 0.92)',
-      kcalBar: dark ? 'rgba(147, 169, 207, 0.38)' : 'rgba(82, 100, 133, 0.28)',
-      kcalBarHover: dark ? 'rgba(147, 169, 207, 0.62)' : 'rgba(82, 100, 133, 0.48)',
-      kcalBarBorder: dark ? '#93a9cf' : '#526485',
-      surfaceHalo: dark ? '#1c1a17' : '#fdfcfa',
-      pillBg: dark ? 'rgba(28, 26, 23, 0.92)' : 'rgba(253, 252, 250, 0.94)',
-      series: dark
-        ? ['#6bb59c', '#93a9cf', '#d89a4e', '#e07b66', '#5ebd8e', '#b59bc7', '#a19a8f', '#d8bd6a', '#6eb8b8', '#c98a7c', '#829fc2', '#8db87c', '#c7a47c', '#9c8db8']
-        : ['#275a4c', '#526485', '#c4863e', '#b84b36', '#4a7c66', '#7b6b8d', '#7a7368', '#a3893c', '#3c7a7a', '#9c5a4b', '#4d6a87', '#5e7d52', '#9c7853', '#6b6285'],
+      muted: dark ? '#9ba4ae' : '#56606b',
+      grid: dark ? 'rgba(232, 235, 239, 0.07)' : 'rgba(22, 25, 29, 0.06)',
+      crosshair: dark ? 'rgba(155, 164, 174, 0.35)' : 'rgba(86, 96, 107, 0.25)',
+      tooltipBg: dark ? '#21252a' : '#ffffff',
+      tooltipBorder: dark ? '#3c434b' : '#c8ced6',
+      tooltipTitle: dark ? '#e8ebef' : '#16191d',
+      tooltipBody: dark ? '#9ba4ae' : '#56606b',
+      tooltipFooter: dark ? '#6e7782' : '#7c8691',
+      primary: dark ? '#6db2d1' : '#1e5c78',
+      onPrimary: dark ? '#111315' : '#ffffff',
+      best: dark ? '#56be8c' : '#227a52',
+      worst: dark ? '#e2786d' : '#c2463a',
+      rangeFill: dark ? 'rgba(109, 178, 209, 0.12)' : 'rgba(30, 92, 120, 0.08)',
+      targetBandFill: dark ? 'rgba(86, 190, 140, 0.12)' : 'rgba(34, 122, 82, 0.08)',
+      targetBandBorder: dark ? 'rgba(86, 190, 140, 0.44)' : 'rgba(34, 122, 82, 0.40)',
+      trend: dark ? '#9aa4d6' : '#5c6696',
+      emesisBar: dark ? 'rgba(226, 120, 109, 0.62)' : 'rgba(194, 70, 58, 0.62)',
+      emesisBarHover: dark ? 'rgba(226, 120, 109, 0.85)' : 'rgba(194, 70, 58, 0.85)',
+      emesisBarBorder: dark ? '#e2786d' : '#c2463a',
+      digestedPoBar: dark ? 'rgba(109, 178, 209, 0.88)' : 'rgba(30, 92, 120, 0.88)',
+      digestedPoHover: dark ? '#6db2d1' : '#1e5c78',
+      digestedTubeBar: dark ? 'rgba(154, 164, 214, 0.56)' : 'rgba(92, 102, 150, 0.48)',
+      digestedTubeHover: dark ? 'rgba(154, 164, 214, 0.80)' : 'rgba(92, 102, 150, 0.72)',
+      digestedEmesisBar: dark ? 'rgba(226, 120, 109, 0.68)' : 'rgba(194, 70, 58, 0.68)',
+      digestedEmesisHover: dark ? '#e2786d' : '#c2463a',
+      betweenFeedEmesisBar: dark ? 'rgba(226, 120, 109, 0.36)' : 'rgba(194, 70, 58, 0.34)',
+      betweenFeedEmesisHover: dark ? 'rgba(226, 120, 109, 0.56)' : 'rgba(194, 70, 58, 0.52)',
+      discardedBar: dark ? 'rgba(155, 164, 174, 0.28)' : 'rgba(140, 149, 159, 0.34)',
+      discardedHover: dark ? 'rgba(155, 164, 174, 0.46)' : 'rgba(140, 149, 159, 0.52)',
+      pillBg: dark ? 'rgba(24, 27, 31, 0.92)' : 'rgba(255, 255, 255, 0.92)',
     };
   }
 
@@ -1312,17 +1308,23 @@
       ctx.stroke();
 
       if (cfg.label) {
-        ctx.globalAlpha = 0.9;
-        ctx.font = '600 10px Plus Jakarta Sans, -apple-system, sans-serif';
+        ctx.globalAlpha = 0.95;
+        ctx.font = `600 10px ${CHART_FONT}`;
         const textW = ctx.measureText(cfg.label).width;
-        const padX = 5;
+        const padX = 6;
         const boxW = textW + padX * 2;
-        const boxH = 15;
+        const boxH = 16;
         const boxX = chartArea.right - boxW - 4;
         const boxY = y - boxH - 3;
 
         ctx.fillStyle = palette.pillBg;
-        ctx.fillRect(boxX, boxY, boxW, boxH);
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+        } else {
+          ctx.rect(boxX, boxY, boxW, boxH);
+        }
+        ctx.fill();
         ctx.fillStyle = palette.best;
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
@@ -1345,7 +1347,7 @@
       const palette = getPalette();
 
       ctx.save();
-      ctx.font = '600 10px Plus Jakarta Sans, -apple-system, sans-serif';
+      ctx.font = `600 10px ${CHART_FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
 
@@ -1380,18 +1382,20 @@
         const item = cfg.items[i];
         if (!item || !digBar) return;
 
-        // 1. Inside teal Digested bar: bold digested amount + % held
+        // 1. Inside Digested bar: bold digested amount + % held
         const barH = Math.abs(digBar.base - digBar.y);
         if (barH >= 28) {
           const midY = (digBar.y + digBar.base) / 2;
-          ctx.fillStyle = '#ffffff';
+          ctx.fillStyle = palette.onPrimary;
           ctx.textBaseline = 'middle';
-          ctx.font = '700 12px Plus Jakarta Sans, -apple-system, sans-serif';
+          ctx.font = `700 12px ${CHART_FONT}`;
           if (barH >= 48 && item.subLabel) {
+            ctx.globalAlpha = 1;
             ctx.fillText(item.digLabel, digBar.x, midY - 7);
-            ctx.font = '600 10px Plus Jakarta Sans, -apple-system, sans-serif';
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+            ctx.font = `600 10px ${CHART_FONT}`;
+            ctx.globalAlpha = 0.8;
             ctx.fillText(item.subLabel, digBar.x, midY + 8);
+            ctx.globalAlpha = 1;
           } else {
             ctx.fillText(item.digLabel, digBar.x, midY);
           }
@@ -1407,7 +1411,7 @@
         }
         if (item.topLabel) {
           const y = Math.max(chartArea.top + 12, topY - 6);
-          ctx.font = '600 10.5px Plus Jakarta Sans, -apple-system, sans-serif';
+          ctx.font = `600 10.5px ${CHART_FONT}`;
           ctx.fillStyle = palette.muted;
           ctx.textBaseline = 'bottom';
           ctx.fillText(item.topLabel, digBar.x, y);
@@ -1467,7 +1471,7 @@
       const palette = getPalette();
 
       ctx.save();
-      ctx.font = '600 10px Plus Jakarta Sans, -apple-system, sans-serif';
+      ctx.font = `600 10px ${CHART_FONT}`;
       const textW = ctx.measureText(cfg.label).width;
       const padX = 6;
       const boxW = textW + padX * 2;
@@ -1476,10 +1480,13 @@
       const boxY = Math.max(chartArea.top + 2, yTop - boxH - 3);
 
       ctx.fillStyle = palette.pillBg;
-      ctx.fillRect(boxX, boxY, boxW, boxH);
-      ctx.strokeStyle = palette.targetBandBorder;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1);
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+      } else {
+        ctx.rect(boxX, boxY, boxW, boxH);
+      }
+      ctx.fill();
 
       ctx.fillStyle = palette.best;
       ctx.textAlign = 'right';
@@ -3219,16 +3226,16 @@
       backgroundColor: palette.tooltipBg,
       borderColor: palette.tooltipBorder,
       borderWidth: 1,
-      titleColor: '#ffffff',
-      bodyColor: '#e2eef2',
-      footerColor: '#9fc0cb',
+      titleColor: palette.tooltipTitle,
+      bodyColor: palette.tooltipBody,
+      footerColor: palette.tooltipFooter,
       padding: 10,
-      cornerRadius: 10,
+      cornerRadius: 8,
       boxPadding: 5,
       usePointStyle: true,
-      titleFont: { family: 'Plus Jakarta Sans, sans-serif', size: 12, weight: '700' },
-      bodyFont: { family: 'Plus Jakarta Sans, sans-serif', size: 12, weight: '500' },
-      footerFont: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '500' },
+      titleFont: { family: CHART_FONT, size: 12, weight: '600' },
+      bodyFont: { family: CHART_FONT, size: 12, weight: '500' },
+      footerFont: { family: CHART_FONT, size: 11, weight: '500' },
     };
   }
 
@@ -3273,9 +3280,9 @@
             data: bestData,
             borderColor: palette.best,
             backgroundColor: palette.best,
-            borderWidth: 2,
-            pointRadius: 3.5,
-            pointHoverRadius: 6,
+            borderWidth: 1.75,
+            pointRadius: 2.5,
+            pointHoverRadius: 5,
             tension: 0.25,
             fill: false,
           },
@@ -3284,9 +3291,9 @@
             data: worstData,
             borderColor: palette.worst,
             backgroundColor: palette.rangeFill,
-            borderWidth: 2,
-            pointRadius: 3.5,
-            pointHoverRadius: 6,
+            borderWidth: 1.75,
+            pointRadius: 2.5,
+            pointHoverRadius: 5,
             tension: 0.25,
             fill: '-1', // Shaded band between Best % and Worst %
           },
@@ -3295,9 +3302,9 @@
             data: avgData,
             borderColor: palette.primary,
             backgroundColor: palette.primary,
-            borderWidth: 3,
-            pointRadius: 4.5,
-            pointHoverRadius: 7,
+            borderWidth: 2,
+            pointRadius: 3,
+            pointHoverRadius: 6,
             tension: 0.25,
             fill: false,
           },
@@ -3306,8 +3313,8 @@
             data: trendData,
             borderColor: palette.trend,
             backgroundColor: palette.trend,
-            borderWidth: 2,
-            borderDash: [6, 5],
+            borderWidth: 1.75,
+            borderDash: [5, 5],
             pointRadius: 0,
             pointHoverRadius: 5,
             tension: 0,
@@ -3333,7 +3340,7 @@
               boxWidth: 8,
               boxHeight: 8,
               padding: 14,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11.5, weight: '600' },
+              font: { family: CHART_FONT, size: 11.5, weight: '600' },
             },
           },
           tooltip: {
@@ -3364,7 +3371,7 @@
             grid: { display: false },
             ticks: {
               color: palette.muted,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11 },
+              font: { family: CHART_FONT, size: 11 },
               maxRotation: 0,
               autoSkip: true,
             },
@@ -3377,7 +3384,7 @@
             ticks: {
               stepSize: 20,
               color: palette.muted,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11 },
+              font: { family: CHART_FONT, size: 11 },
               callback: (v) => `${v}%`,
             },
           },
@@ -3436,7 +3443,7 @@
       const idx = context.dataIndex;
       const pos = context.dataset._stackPos;
       const isTop = stackArrays.slice(pos + 1).every((arr) => !arr[idx]);
-      return isTop ? { topLeft: 5, topRight: 5, bottomLeft: 0, bottomRight: 0 } : 0;
+      return isTop ? { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 } : 0;
     };
 
     const goalMin = useKcal ? guideline.kcalMin : toVol(guideline.mlMin);
@@ -3527,7 +3534,7 @@
               boxWidth: 8,
               boxHeight: 8,
               padding: 12,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
+              font: { family: CHART_FONT, size: 11, weight: '600' },
             },
           },
           tooltip: {
@@ -3572,7 +3579,7 @@
           x: {
             stacked: true,
             grid: { display: false },
-            ticks: { color: palette.muted, font: { family: 'Plus Jakarta Sans, sans-serif', size: 11 } },
+            ticks: { color: palette.muted, font: { family: CHART_FONT, size: 11 } },
           },
           y: {
             type: 'linear',
@@ -3583,8 +3590,8 @@
             grid: { color: palette.grid },
             border: { display: false },
             ticks: {
-              color: palette.primary,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
+              color: palette.muted,
+              font: { family: CHART_FONT, size: 11, weight: '500' },
               callback: (v) => `${v} ${unitStr}`,
             },
           },
@@ -3823,7 +3830,7 @@
       const idx = context.dataIndex;
       const pos = context.dataset._stackPos;
       const isTop = stackArrays.slice(pos + 1).every((arr) => !arr[idx]);
-      return isTop ? { topLeft: 6, topRight: 6, bottomLeft: 0, bottomRight: 0 } : 0;
+      return isTop ? { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 } : 0;
     };
 
     let targetBandCfg;
@@ -3946,7 +3953,7 @@
               boxWidth: 8,
               boxHeight: 8,
               padding: 12,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
+              font: { family: CHART_FONT, size: 11, weight: '600' },
             },
           },
           tooltip: {
@@ -4007,7 +4014,7 @@
             grid: { display: false },
             ticks: {
               color: palette.muted,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11.5, weight: '600' },
+              font: { family: CHART_FONT, size: 11.5, weight: '600' },
             },
           },
           y: {
@@ -4018,7 +4025,7 @@
             border: { display: false },
             ticks: {
               color: palette.muted,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
+              font: { family: CHART_FONT, size: 11, weight: '600' },
               callback: (v) => (useKcal ? `${v} kcal` : v <= 100 ? `${v}%` : ''),
             },
           },
@@ -4149,9 +4156,9 @@
             yAxisID: 'yHeld',
             borderColor: palette.primary,
             backgroundColor: palette.primary,
-            borderWidth: 2.75,
-            pointRadius: 4.5,
-            pointHoverRadius: 7,
+            borderWidth: 2,
+            pointRadius: 3,
+            pointHoverRadius: 6,
             tension: 0.25,
             fill: false,
             order: 1,
@@ -4163,9 +4170,7 @@
             yAxisID: 'yEmesis',
             backgroundColor: palette.emesisBar,
             hoverBackgroundColor: palette.emesisBarHover,
-            borderColor: palette.emesisBarBorder,
-            borderWidth: 1.25,
-            borderRadius: 6,
+            borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 },
             borderSkipped: false,
             maxBarThickness: 44,
             order: 2,
@@ -4189,7 +4194,7 @@
               boxWidth: 8,
               boxHeight: 8,
               padding: 14,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11.5, weight: '600' },
+              font: { family: CHART_FONT, size: 11.5, weight: '600' },
             },
           },
           tooltip: {
@@ -4218,7 +4223,7 @@
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: palette.muted, font: { family: 'Plus Jakarta Sans, sans-serif', size: 11 } },
+            ticks: { color: palette.muted, font: { family: CHART_FONT, size: 11 } },
           },
           yHeld: {
             type: 'linear',
@@ -4228,8 +4233,8 @@
             grid: { color: palette.grid },
             border: { display: false },
             ticks: {
-              color: palette.primary,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
+              color: palette.muted,
+              font: { family: CHART_FONT, size: 11, weight: '500' },
               callback: (v) => `${v}%`,
             },
           },
@@ -4241,8 +4246,8 @@
             grid: { drawOnChartArea: false },
             border: { display: false },
             ticks: {
-              color: palette.emesisBarBorder,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11, weight: '600' },
+              color: palette.muted,
+              font: { family: CHART_FONT, size: 11, weight: '500' },
               callback: (v) => `${v} ${unitStr}`,
             },
           },
@@ -4304,9 +4309,7 @@
             data: slotStats.map((s) => s.totalDisplay),
             backgroundColor: palette.emesisBar,
             hoverBackgroundColor: palette.emesisBarHover,
-            borderColor: palette.emesisBarBorder,
-            borderWidth: 1.25,
-            borderRadius: 6,
+            borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 },
             borderSkipped: false,
             maxBarThickness: 38,
           },
@@ -4356,8 +4359,8 @@
             grid: { display: false },
             ticks: {
               color: palette.muted,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 10.5 },
-              maxRotation: 35,
+              font: { family: CHART_FONT, size: 10.5 },
+              maxRotation: 0,
               minRotation: 0,
             },
           },
@@ -4368,7 +4371,7 @@
             border: { display: false },
             ticks: {
               color: palette.muted,
-              font: { family: 'Plus Jakarta Sans, sans-serif', size: 11 },
+              font: { family: CHART_FONT, size: 11 },
               callback: (v) => `${v} ${unitStr}`,
             },
           },
@@ -4819,7 +4822,7 @@
     const metaParts = [];
     const { chips, notes } = parseAdditionsAndNote(f);
     for (const c of chips) {
-      if (c.kind === 'add') metaParts.push(c.text);
+      if (c.kind === 'addition') metaParts.push(c.text);
     }
     if (notes.length) metaParts.push(notes[0]);
     const extraHtml = metaParts.length
