@@ -2628,6 +2628,7 @@
   function buildDayFeedChainMeta(sortedFeeds) {
     let chainDigested = 0;
     let chainCount = 0;
+    let chainDepth = 0;
     return sortedFeeds.map((f, idx) => {
       const prev = idx > 0 ? sortedFeeds[idx - 1] : null;
       const next = idx < sortedFeeds.length - 1 ? sortedFeeds[idx + 1] : null;
@@ -2643,11 +2644,15 @@
       if (isSameDayChild) {
         chainDigested += f.amountDigested;
         chainCount += 1;
+        chainDepth += 1;
       } else {
         chainDigested = f.amountDigested;
         chainCount = 1;
+        chainDepth = 0;
       }
 
+      const visualDepth = Math.min(chainDepth, 3);
+      const isDepthCapped = chainDepth > 3;
       const isChainEnd = isSameDayChild && !hasSameDayNext && chainCount >= 2;
       const isExactCarryover =
         carriedInAmount > 0 && Math.abs(f.amountBottle - carriedInAmount) < 0.01;
@@ -2660,6 +2665,9 @@
         hasSameDayNext,
         chainDigested,
         chainCount,
+        chainDepth,
+        visualDepth,
+        isDepthCapped,
         isChainEnd,
         isExactCarryover,
       };
@@ -2900,7 +2908,9 @@
         if (meta.isCarryParent) rowClasses.push('is-carry-parent');
         if (meta.hasSameDayNext) rowClasses.push('has-carry-next');
         if (meta.isSameDayChild) rowClasses.push('is-carry-child');
+        if (meta.isDepthCapped) rowClasses.push('is-carry-depth-capped');
         if (meta.carriedInFromPriorDay) rowClasses.push('is-carry-prior');
+        const depthStyle = meta.isSameDayChild ? ` style="--carry-depth:${meta.visualDepth}"` : '';
 
         const carryArrowHtml =
           meta.isSameDayChild || meta.carriedInFromPriorDay
@@ -2908,7 +2918,7 @@
             : '';
 
         return `
-          <div class="${rowClasses.join(' ')}">
+          <div class="${rowClasses.join(' ')}"${depthStyle}>
             <div class="today-feed-main">
               <div class="today-feed-left">
                 <div class="today-feed-time-row">
@@ -4669,7 +4679,9 @@
         if (meta.isCarryParent) itemClasses.push('is-carry-parent');
         if (meta.hasSameDayNext) itemClasses.push('has-carry-next');
         if (meta.isSameDayChild) itemClasses.push('is-carry-child');
+        if (meta.isDepthCapped) itemClasses.push('is-carry-depth-capped');
         if (meta.carriedInFromPriorDay) itemClasses.push('is-carry-prior');
+        const depthStyle = meta.isSameDayChild ? ` style="--carry-depth:${meta.visualDepth}"` : '';
 
         const carryArrowHtml =
           meta.isSameDayChild || meta.carriedInFromPriorDay
@@ -4677,7 +4689,7 @@
             : '';
 
         return `
-          <div class="${itemClasses.join(' ')}">
+          <div class="${itemClasses.join(' ')}"${depthStyle}>
             <div class="feed-top">
               <div class="feed-slot-group">
                 ${carryArrowHtml}

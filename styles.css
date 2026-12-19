@@ -1539,6 +1539,11 @@ h2 {
   color: var(--accent);
 }
 
+.today-feeds-list,
+.day-detail-inner {
+  --carry-indent: 16px;
+}
+
 .today-feeds-list {
   display: flex;
   flex-direction: column;
@@ -1743,12 +1748,17 @@ h2 {
   border-left: 2px solid var(--border-strong);
 }
 
-/* Linked Carry-Over Feed Chains (preserve 2px connector motif strictly here) */
+/* Linked Carry-Over Feed Chains (progressive per-step cascade, capped at depth 3) */
 .today-feed-row.is-carry-parent,
 .feed-item.is-carry-parent {
   position: relative;
   border-left: 2px solid var(--accent);
   padding-left: 10px;
+}
+
+.today-feed-row.has-carry-next,
+.feed-item.has-carry-next {
+  margin-bottom: var(--space-1);
 }
 
 .today-feed-row.is-carry-prior,
@@ -1760,7 +1770,7 @@ h2 {
 .today-feed-row.is-carry-child,
 .feed-item.is-carry-child {
   position: relative;
-  margin-left: 20px;
+  margin-left: calc(var(--carry-depth, 1) * var(--carry-indent, 16px));
   margin-bottom: var(--space-1);
   padding: var(--space-2) 10px;
   border-top: none;
@@ -1769,30 +1779,32 @@ h2 {
   background: var(--accent-soft);
 }
 
+.today-feed-row.is-carry-child.is-carry-parent,
+.feed-item.is-carry-child.is-carry-parent {
+  border-left-color: var(--accent);
+}
+
 .today-feed-row.is-carry-child::before,
 .feed-item.is-carry-child::before {
   content: "";
   position: absolute;
-  left: -12px;
-  top: -6px;
-  width: 10px;
-  height: 26px;
-  border-left: 2px solid var(--accent-border);
-  border-bottom: 2px solid var(--accent-border);
+  left: calc(-1 * var(--carry-indent, 16px) - 2px);
+  top: calc(-1 * var(--space-1));
+  width: var(--carry-indent, 16px);
+  height: 22px;
+  border-left: 2px solid var(--accent);
+  border-bottom: 2px solid var(--accent);
   border-bottom-left-radius: var(--radius-sm);
   pointer-events: none;
 }
 
-.today-feed-row.is-carry-child.has-carry-next::after,
-.feed-item.is-carry-child.has-carry-next::after {
-  content: "";
-  position: absolute;
-  left: -12px;
-  top: 14px;
-  bottom: -6px;
+.today-feed-row.is-carry-child.is-carry-depth-capped::before,
+.feed-item.is-carry-child.is-carry-depth-capped::before {
+  left: -2px;
   width: 0;
-  border-left: 2px solid var(--accent-border);
-  pointer-events: none;
+  height: calc(var(--space-1) + 4px);
+  border-bottom: none;
+  border-bottom-left-radius: 0;
 }
 
 /* ==========================================================================
@@ -4297,20 +4309,9 @@ h2 {
     margin-bottom: var(--space-5);
   }
 
-  .today-feed-row.is-carry-child,
-  .feed-item.is-carry-child {
-    margin-left: 24px;
-  }
-
-  .today-feed-row.is-carry-child::before,
-  .feed-item.is-carry-child::before {
-    left: -14px;
-    width: 12px;
-  }
-
-  .today-feed-row.is-carry-child.has-carry-next::after,
-  .feed-item.is-carry-child.has-carry-next::after {
-    left: -14px;
+  .today-feeds-list,
+  .day-detail-inner {
+    --carry-indent: 22px;
   }
 
   .fort-adjust-grid {

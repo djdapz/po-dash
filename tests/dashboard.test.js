@@ -1717,9 +1717,10 @@ describe('Charts, table & theme rendering invariants', () => {
     // Cross-day continuation is flagged is-carry-prior (not indented child) with prior-day context
     assert.ok(todayHtml.includes('today-feed-row is-carry-prior'));
     assert.ok(todayHtml.includes('From prior day (30 mL)'));
-    // 3-step chain: parent -> middle (child + parent + has-carry-next) -> end child with 100 mL combined
+    // 3-step chain: parent -> middle (child + parent + has-carry-next, depth 1) -> end child (depth 2) with 100 mL combined
     assert.ok(todayHtml.includes('today-feed-row is-carry-parent has-carry-next'));
-    assert.ok(todayHtml.includes('today-feed-row is-carry-parent has-carry-next is-carry-child'));
+    assert.ok(todayHtml.includes('today-feed-row is-carry-parent has-carry-next is-carry-child" style="--carry-depth:1"'));
+    assert.ok(todayHtml.includes('today-feed-row is-carry-child" style="--carry-depth:2"'));
     assert.ok(todayHtml.includes('50 mL carried over ↓'));
     assert.ok(todayHtml.includes('20 mL carried over ↓'));
     assert.ok(todayHtml.includes('Continued bottle · 20/20 mL'));
@@ -1731,9 +1732,10 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(todayHtml.includes('25 mL carried over</span>'));
     assert.ok(!todayHtml.includes('25 mL carried over ↓'));
 
-    // Expanded Daily Summary row mirrors the same linked classes and combined totals
+    // Expanded Daily Summary row mirrors the same linked classes, progressive depths, and combined totals
     const tbodyHtml = getEl('summary-tbody').innerHTML;
-    assert.ok(tbodyHtml.includes('feed-item is-carry-parent has-carry-next is-carry-child'));
+    assert.ok(tbodyHtml.includes('feed-item is-carry-parent has-carry-next is-carry-child" style="--carry-depth:1"'));
+    assert.ok(tbodyHtml.includes('feed-item is-carry-child" style="--carry-depth:2"'));
     assert.ok(tbodyHtml.includes('Continued bottle'));
     assert.ok(tbodyHtml.includes('100 mL combined'));
     assert.ok(tbodyHtml.includes('120 mL combined'));
@@ -1745,6 +1747,38 @@ describe('Charts, table & theme rendering invariants', () => {
     assert.ok(ozTodayHtml.includes('3.3 oz combined')); // 100 mL / 30 = 3.33 -> 3.3 oz
     assert.ok(ozTodayHtml.includes('4.0 oz combined')); // 120 mL / 30 = 4.0 oz
     assert.ok(ozTodayHtml.includes('Incl. 1.0 oz carryover'));
+
+    // 5-feed chain caps visual indentation at depth 3 and flags step 5 with is-carry-depth-capped
+    app.state.volUnit = 'ml';
+    const csvDeep = makeCSV([
+      [`${todayStr} 8:15:00`, 100, 80, '8:00 AM', todayStr, 0, '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      [`${todayStr} 8:40:00`, 80, 60, '8:25 AM', todayStr, 0, '', '', '', '', 'Carry Over', 'None', 'Yes'],
+      [`${todayStr} 9:05:00`, 60, 40, '8:50 AM', todayStr, 0, '', '', '', '', 'Carry Over', 'None', 'Yes'],
+      [`${todayStr} 9:30:00`, 40, 20, '9:15 AM', todayStr, 0, '', '', '', '', 'Carry Over', 'None', 'Yes'],
+      [`${todayStr} 9:55:00`, 20, 0, '9:40 AM', todayStr, 0, '', '', '', '', '', 'None', 'Yes'],
+    ]);
+    const parsedDeep = app.processCSV(csvDeep);
+    app.state.feeds = parsedDeep.feeds;
+    app.state.daily = parsedDeep.daily;
+    app.state.regression = parsedDeep.regression;
+    app.state.expandedDays = new Set([parsedDeep.daily[0].dateKey]);
+    app.renderAll();
+
+    const deepTodayHtml = getEl('today-feeds-list').innerHTML;
+    assert.ok(deepTodayHtml.includes('today-feed-row is-carry-parent has-carry-next is-carry-child" style="--carry-depth:1"'));
+    assert.ok(deepTodayHtml.includes('today-feed-row is-carry-parent has-carry-next is-carry-child" style="--carry-depth:2"'));
+    assert.ok(deepTodayHtml.includes('today-feed-row is-carry-parent has-carry-next is-carry-child" style="--carry-depth:3"'));
+    assert.ok(deepTodayHtml.includes('today-feed-row is-carry-child is-carry-depth-capped" style="--carry-depth:3"'));
+    assert.ok(deepTodayHtml.includes('100 mL combined'));
+
+    const deepTbodyHtml = getEl('summary-tbody').innerHTML;
+    assert.ok(deepTbodyHtml.includes('feed-item is-carry-parent has-carry-next is-carry-child" style="--carry-depth:3"'));
+    assert.ok(deepTbodyHtml.includes('feed-item is-carry-child is-carry-depth-capped" style="--carry-depth:3"'));
+
+    // Ensure sibling vertical rail ::after rules are removed from styles.css
+    const cssSource = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    assert.ok(!cssSource.includes('.is-carry-child.has-carry-next::after'));
+    assert.ok(cssSource.includes('.is-carry-child.is-carry-depth-capped::before'));
   });
 
   it('tracks 2-hour carry-over expiration on the dashboard from original feed start time (fresh, soon, expired, chained, and consumed)', () => {
