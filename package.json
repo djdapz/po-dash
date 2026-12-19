@@ -3,8 +3,29 @@
   "version": "1.0.0",
   "private": true,
   "description": "Mobile-first clinical oral feeding (%PO), digested volume, emesis, and fortification dashboard",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
-    "test": "node --check app.js && node --check log.js && node --test tests/*.test.js",
-    "test:live": "node --check app.js && node --check log.js && LIVE_SHEET=1 node --test tests/*.test.js"
+    "test:legacy": "node --check app.js && node --check log.js && node --test tests/*.test.js",
+    "test:shared": "npm --workspace @po/shared test",
+    "test:api": "npm --workspace @po/api test",
+    "test:scripts": "node --test scripts/tests/*.test.mjs",
+    "test": "npm run test:legacy && npm run test:shared && npm run test:api && npm run test:scripts",
+    "test:live": "node --check app.js && node --check log.js && LIVE_SHEET=1 node --test tests/*.test.js",
+    "build": "npm --workspace @po/shared run build && npm --workspace @po/api run build",
+    "typecheck": "npm --workspace @po/shared run build && npm --workspace @po/api run typecheck",
+    "dev:api": "npm --workspace @po/api run dev",
+    "db:up": "docker compose up -d postgres && docker compose run --rm flyway",
+    "db:migrate": "docker compose run --rm flyway",
+    "db:down": "docker compose down"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2"
   }
 }

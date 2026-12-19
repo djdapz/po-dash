@@ -1,0 +1,34 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: siena_po
+      POSTGRES_USER: siena_po_app
+      POSTGRES_PASSWORD: localdev
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U siena_po_app -d siena_po"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  flyway:
+    image: flyway/flyway:11
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - -url=jdbc:postgresql://postgres:5432/siena_po
+      - -user=siena_po_app
+      - -password=localdev
+      - -connectRetries=10
+      - migrate
+    volumes:
+      - ./migrations:/flyway/sql:ro
+
+volumes:
+  pgdata:

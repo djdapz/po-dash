@@ -2,3 +2,9 @@
 *.iml
 .DS_Store
 skills/
+node_modules/
+dist/
+dist-test/
+.env
+.env.local
+*.tsbuildinfo

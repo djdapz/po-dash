@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    name: Typecheck, Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+
+  migrations:
+    name: Flyway Migration Check
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: siena_po
+          POSTGRES_USER: siena_po_app
+          POSTGRES_PASSWORD: ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U siena_po_app -d siena_po"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Flyway migrate & validate
+        run: |
+          docker run --rm --network host \
+            -v "$PWD/migrations:/flyway/sql:ro" \
+            flyway/flyway:11 \
+            -url=jdbc:postgresql://127.0.0.1:5432/siena_po \
+            -user=siena_po_app \
+            -password=ci_password \
+            migrate validate
+
+      - name: Verify seeded rows exist
+        env:
+          PGPASSWORD: ci_password
+        run: |
+          psql -h 127.0.0.1 -U siena_po_app -d siena_po -v ON_ERROR_STOP=1 \
+            -c "SELECT slug, dob, timezone FROM children WHERE slug = 'siena';" \
+            -c "SELECT label, tare_grams FROM bottle_tares ORDER BY sort_order;" \
+            -c "SELECT weight_grams FROM weight_logs LIMIT 1;"
