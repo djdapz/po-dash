@@ -2096,9 +2096,6 @@
     const digDeltaHtml = prev && !(calPace && calPace.isFreshCycleEmpty)
       ? formatDeltaBadge((latest.pctTargetDigested - prev.pctTargetDigested) * 100, '%', true)
       : '';
-    const digRollHtml = (roll3 && roll3.volCount >= 2)
-      ? `<span><strong>${roll3.isFullDaysOnly ? `${roll3.volCount} full-day avg:` : `${roll3.volCount}d avg:`}</strong> ${formatVol(roll3.avgDigestedMl, { suffix: '/day' })}</span>`
-      : '';
 
     const calLabelEl = document.getElementById('kpi-cal-label');
     const calStatusEl = document.getElementById('kpi-cal-status');
@@ -2297,13 +2294,6 @@
           ? `<span class="kpi-cal-leg-item"><span class="kpi-cal-swatch is-pace"></span>${nowTimeLabel} pace: <strong>~${formatVol(expectedByNowMl)}</strong></span>`
           : '';
         calBarEl.innerHTML = `
-          <div class="kpi-cal-legend">
-            <span class="kpi-cal-leg-item"><span class="kpi-cal-swatch is-actual${actualMet ? ' is-met' : ''}"></span>${isActiveCycle ? 'Digested' : 'Final'}: <strong>${formatVol(actualMl)}</strong></span>
-            ${paceLegendHtml}
-            ${lurieLegendHtml}
-            ${yestLegendHtml}
-            <span class="kpi-cal-leg-item"><span class="kpi-cal-swatch is-goal"></span>24h goal: <strong>${formatVolRange(guideline.mlMin, guideline.mlMax)}</strong> (${guideline.kcalMin}–${guideline.kcalMax} kcal)</span>
-          </div>
           <div class="kpi-cal-track">
             <div class="kpi-cal-window" style="left:${winLeft.toFixed(1)}%;width:${winWidth.toFixed(1)}%"></div>
             <div class="kpi-cal-actual${actualMet ? ' is-met' : ''}" style="width:${actualPct.toFixed(1)}%"></div>
@@ -2317,12 +2307,23 @@
             <span class="kpi-cal-tick is-goal" style="left:${(winLeft + winWidth).toFixed(1)}%">${formatVolNum(guideline.mlMax)}</span>
             ${lurieAxisTickHtml}
           </div>
+          <div class="kpi-cal-legend">
+            <div class="kpi-cal-legend-primary">
+              <span class="kpi-cal-leg-item"><span class="kpi-cal-swatch is-actual${actualMet ? ' is-met' : ''}"></span>${isActiveCycle ? 'Digested' : 'Final'}: <strong>${formatVol(actualMl)}</strong></span>
+              <span class="kpi-cal-leg-item"><span class="kpi-cal-swatch is-goal"></span>24h goal: <strong>${formatVolRange(guideline.mlMin, guideline.mlMax)}</strong> (${guideline.kcalMin}–${guideline.kcalMax} kcal)</span>
+            </div>
+            <div class="kpi-cal-legend-paces">
+              ${paceLegendHtml}
+              ${lurieLegendHtml}
+              ${yestLegendHtml}
+            </div>
+          </div>
         `;
       }
       if (calSubEl) {
         const fortNote = hasKcal ? ` • ${currentKcalPerOz} kcal/oz` : '';
         const goalHtml = `<span><strong>Goal:</strong> ${formatVolRange(guideline.mlMin, guideline.mlMax, '/24h')} (${guideline.kcalMin}–${guideline.kcalMax} kcal${fortNote})</span>`;
-        const rightHtml = digRollHtml || (isComplete ? `<span>${Math.round(actualMl / guideline.weightKg)} mL/kg</span>` : '');
+        const rightHtml = isComplete ? `<span>${Math.round(actualMl / guideline.weightKg)} mL/kg</span>` : '';
         calSubEl.innerHTML = `${goalHtml}${rightHtml}`;
       }
 
@@ -2402,9 +2403,6 @@
               <div class="hero-dream-ref-row">
                 <span class="hero-dream-ref-label">Future ref · 9 AM–12 AM 10 oz check</span>
                 <span class="hero-dream-ref-val${dream.cleared ? ' is-cleared' : ''}">${refRightTxt}</span>
-              </div>
-              <div class="hero-dream-ref-track">
-                <div class="hero-dream-ref-fill${dream.cleared ? ' is-cleared' : ''}" style="width:${fillPct.toFixed(1)}%"></div>
               </div>
             </div>
           `;
@@ -2706,6 +2704,7 @@
     const listEl = document.getElementById('today-feeds-list');
     if (!card || !listEl || !state.daily.length) return;
 
+    card.classList.toggle('is-night-plan', state.overnightFeeds > 0);
     const cycle = getCurrentCycleWindow(now);
     const latest = state.daily[state.daily.length - 1];
     const isCurrentCycle = latest.serial === cycle.cycleSerial;
@@ -4935,7 +4934,7 @@
         : visibleDays.length < Number(state.range)
           ? `All ${visibleDays.length} days`
           : `Last ${state.range} days`;
-    for (const id of ['tag-digested', 'tag-emesis-slot', 'tag-nipple']) {
+    for (const id of ['tag-emesis-slot', 'tag-nipple']) {
       const el = document.getElementById(id);
       if (el) el.textContent = label;
     }

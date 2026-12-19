@@ -523,9 +523,19 @@ h1 {
   flex-shrink: 0;
 }
 
-/* Loading state */
+/* Loading state (subtle skeleton bars for height stability) */
 .dashboard.is-loading .kpi-value {
-  opacity: 0.35;
+  color: transparent;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+  min-width: 96px;
+  display: inline-block;
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 0.9; }
 }
 
 /* ==========================================================================
@@ -864,6 +874,48 @@ h2 {
   gap: 6px;
 }
 
+/* Quiet Hero Goal Settings Triggers (Weight + Overnight Plan) */
+.hero-settings-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -6px;
+}
+
+.hero-settings-sep {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.hero-setting-link {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.14s ease;
+}
+
+.hero-setting-link:hover,
+.hero-setting-link[aria-expanded="true"] {
+  color: var(--accent);
+}
+
+.hero-setting-link[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
 .hero-weight-pill {
   appearance: none;
   display: inline-flex;
@@ -1042,12 +1094,28 @@ h2 {
 
 .kpi-cal-legend {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  margin-bottom: var(--space-2);
+  flex-direction: column;
+  gap: 5px;
+  margin-top: var(--space-2);
   font-size: var(--text-xs);
   color: var(--text-secondary);
+}
+
+.kpi-cal-legend-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.kpi-cal-legend-paces {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  padding-top: 5px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .kpi-cal-leg-item {
@@ -1540,6 +1608,13 @@ h2 {
   font-weight: 600;
 }
 
+.today-feeds-card.is-night-plan .today-dream-dot {
+  padding: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
 .today-feed-bottle {
   font-size: var(--text-xs);
   color: var(--text-secondary);
@@ -1724,6 +1799,23 @@ h2 {
    Charts Grid & Header Controls
    ========================================================================== */
 
+/* Daily Trends Section Bar (local 7D | 14D | All scope) */
+.section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.section-bar-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
 .charts-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -1775,10 +1867,17 @@ h2 {
 }
 
 .table-scroll {
-  overflow-x: auto;
+  overflow: auto;
+  max-height: min(560px, 75vh);
   -webkit-overflow-scrolling: touch;
   margin: 0 calc(var(--space-4) * -1);
   padding: 0 var(--space-4);
+}
+
+.table-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
 }
 
 .summary-table {
@@ -1797,11 +1896,19 @@ h2 {
 }
 
 .summary-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   text-align: left;
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-muted);
   background: var(--bg-surface);
+  box-shadow: 0 1px 0 var(--border-subtle);
+}
+
+.summary-table th.sticky-col {
+  z-index: 3;
 }
 
 .summary-table th.num,
@@ -2192,11 +2299,12 @@ h2 {
    Archival & Care Team Drawer
    ========================================================================== */
 
+/* De-boxed Archival & Care Team Drawer (canvas-level collapsible divider) */
 .archive-drawer {
   margin-top: var(--space-5);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
 }
 
 .archive-summary {
@@ -2205,7 +2313,7 @@ h2 {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-4);
+  padding: var(--space-4) 2px;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
@@ -2259,15 +2367,31 @@ h2 {
 }
 
 .archive-body {
-  padding: var(--space-3) var(--space-4) var(--space-4);
-  border-top: 1px solid var(--border-subtle);
+  padding: var(--space-2) 0 var(--space-5);
 }
 
 .archive-body > .dials-card {
   margin-bottom: var(--space-4);
 }
 
-.archive-body > .charts-grid {
+.archive-body > /* Daily Trends Section Bar (local 7D | 14D | All scope) */
+.section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.section-bar-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.charts-grid {
   margin-bottom: 0;
 }
 
@@ -3002,6 +3126,10 @@ h2 {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.log-timer-bar:not(.is-running) .log-timer-sub {
+  display: none;
 }
 
 .log-timer-bar.is-running {
@@ -3855,9 +3983,74 @@ h2 {
   display: none;
 }
 
-/* Primary submit button */
+/* Collapsible Additions & Note disclosure */
+.log-extras {
+  display: flex;
+  flex-direction: column;
+}
+
+.log-extras-toggle {
+  appearance: none;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  padding: 2px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.log-extras-label {
+  font-size: var(--text-sm);
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.log-extras-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.log-extras-summary {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.log-extras-summary.has-value {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.log-extras-body {
+  padding-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+}
+
+.log-extras-body.hidden {
+  display: none;
+}
+
+/* Primary sticky submit bar */
 .log-submit-wrap {
-  padding-top: 2px;
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  margin: 0 calc(var(--space-4) * -1);
+  padding: 10px var(--space-4) max(12px, env(safe-area-inset-bottom));
+  background: var(--bg-canvas);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .log-submit-btn {
@@ -3964,6 +4157,18 @@ h2 {
    Responsive Breakpoints
    ========================================================================== */
 
+@media (max-width: 400px) {
+  .kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  .log-inline-num {
+    flex-wrap: wrap;
+  }
+  .log-num-compact {
+    width: 100%;
+  }
+}
+
 @media (max-width: 520px) {
   .kpi-hero-markers {
     justify-content: flex-start;
@@ -4047,7 +4252,24 @@ h2 {
     gap: var(--space-3);
   }
 
-  .charts-grid {
+  /* Daily Trends Section Bar (local 7D | 14D | All scope) */
+.section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.section-bar-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.charts-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-4);
     margin-bottom: var(--space-5);
@@ -4076,11 +4298,11 @@ h2 {
   }
 
   .archive-summary {
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-4) 2px;
   }
 
   .archive-body {
-    padding: var(--space-4) var(--space-5) var(--space-5);
+    padding: var(--space-3) 0 var(--space-5);
   }
 }
 

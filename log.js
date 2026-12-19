@@ -1606,6 +1606,25 @@
     renderRecentFeeds();
   }
 
+  function computeMinDailyMl(asOfDate = new Date()) {
+    let weightGrams = DEFAULT_WEIGHT_GRAMS;
+    try {
+      const saved = Number(localStorage.getItem(WEIGHT_STORAGE_KEY));
+      if (Number.isFinite(saved) && saved >= 1000 && saved <= 20000) weightGrams = saved;
+    } catch (_) {
+      // ignore
+    }
+    const dobUtc = Date.UTC(SIENA_DOB.year, SIENA_DOB.month - 1, SIENA_DOB.day);
+    const refUtc = Date.UTC(asOfDate.getFullYear(), asOfDate.getMonth(), asOfDate.getDate());
+    const ageMonths = Math.max(0, (refUtc - dobUtc) / 86400000) / 30.4375;
+    let mlPerKgMin = 140;
+    if (ageMonths >= 12) mlPerKgMin = 90;
+    else if (ageMonths >= 9) mlPerKgMin = 100;
+    else if (ageMonths >= 6) mlPerKgMin = 110;
+    else if (ageMonths >= 3) mlPerKgMin = 130;
+    return Math.round((weightGrams / 1000) * mlPerKgMin);
+  }
+
   function renderTodaySummary() {
     const el = document.getElementById('log-today-summary');
     if (!el) return;
@@ -1617,39 +1636,53 @@
     const cycle = getCurrentCycleWindow(now);
     const timeLeft = formatDurationHoursMins(cycle.remainingMs);
     const t = state.todayStats;
-    const minKcal = computeMinDailyKcal(cycle.cycleDateInfo.dateObj);
-    const kcalPerOz = kcalPerOzFromFortOption(state.settings.fortification || state.sheetDefaults.fortification || 'None');
-    const remainingKcal = Math.max(0, minKcal - t.digestedKcal);
-    const remainingMl = remainingKcal > 0 ? Math.ceil(remainingKcal / (kcalPerOz / ML_PER_OZ)) : 0;
-    const remVolLabel = isOzMode() ? formatLogVol(remainingMl, 'oz') : `${remainingMl} mL`;
+    const minMl = computeMinDailyMl(cycle.cycleDateInfo.dateObj);
+    const digestedMl = Number(t.digestedMl) || 0;
+    const remainingMl = Math.max(0, Math.ceil(minMl - digestedMl));
+    const oz = isOzMode();
+    const digLabel = oz ? formatLogVol(digestedMl, 'oz') : `${Math.round(digestedMl)} mL`;
+    const remLabel = oz ? formatLogVol(remainingMl, 'oz') : `${remainingMl} mL`;
 
-    const dreamMl = t.dreamDigestedMl || 0;
-    const dreamOz = dreamMl / DREAM_FEED_ML_PER_OZ;
-    const startDate = cycle.cycleStartObj;
-    const windowStartMs = new Date(
-      startDate.getFullYear(),
-      startDate.getMonth(),
-      startDate.getDate(),
-      DREAM_FEED_START_HOUR,
-      0,
-      0,
-      0
-    ).getTime();
-    const dreamPart =
-      now.getTime() < windowStartMs
-        ? ''
-        : dreamMl >= DREAM_FEED_TARGET_ML
-          ? ` • 9A–12A: ${dreamOz.toFixed(1)} oz ✓`
-          : ` • 9A–12A: ${dreamOz.toFixed(1)}/${DREAM_FEED_TARGET_OZ} oz`;
+    let overnightFeeds = 2;
+    try {
+      const savedPlan = localStorage.getItem('po-overnight-plan');
+      if (savedPlan === '0' || savedPlan === '1' || savedPlan === '2') {
+        overnightFeeds = Number(savedPlan);
+      }
+    } catch (_) {
+      // ignore
+    }
+
+    let dreamPart = '';
+    if (overnightFeeds === 0) {
+      const dreamMl = t.dreamDigestedMl || 0;
+      const dreamOz = dreamMl / DREAM_FEED_ML_PER_OZ;
+      const startDate = cycle.cycleStartObj;
+      const windowStartMs = new Date(
+        startDate.getFullYear(),
+        startDate.getMonth(),
+        startDate.getDate(),
+        DREAM_FEED_START_HOUR,
+        0,
+        0,
+        0
+      ).getTime();
+      dreamPart =
+        now.getTime() < windowStartMs
+          ? ''
+          : dreamMl >= DREAM_FEED_TARGET_ML
+            ? ` · 9A–12A: ${dreamOz.toFixed(1)} oz ✓`
+            : ` · 9A–12A: ${dreamOz.toFixed(1)}/${DREAM_FEED_TARGET_OZ} oz`;
+    }
 
     if (t.feeds === 0) {
-      el.textContent = `7 AM cycle: 0 kcal • ${minKcal} kcal (~${remVolLabel}) needed in ${timeLeft}${dreamPart}`;
+      el.textContent = `Today: 0 ${oz ? 'oz' : 'mL'} · ${remLabel} to goal (${timeLeft} left)${dreamPart}`;
       return;
     }
-    const goalPart = remainingKcal <= 0
+    const goalPart = remainingMl <= 0
       ? `Daily min ✓ (${timeLeft} left)`
-      : `${Math.round(remainingKcal)} kcal (~${remVolLabel}) left in ${timeLeft}`;
-    el.textContent = `7 AM cycle: ${Math.round(t.digestedKcal)} kcal • ${goalPart}${dreamPart}`;
+      : `${remLabel} to goal (${timeLeft} left)`;
+    el.textContent = `Today: ${digLabel} · ${goalPart}${dreamPart}`;
   }
 
   function renderRecentFeeds() {
@@ -1669,7 +1702,7 @@
     if (hint) {
       hint.textContent = anyEditLinks
         ? 'Tap Edit to update a previous entry'
-        : 'Latest 5 feeds · run Apps Script setup() for Edit links';
+        : 'Latest 5 feeds';
     }
 
     const oz = isOzMode();
@@ -1743,11 +1776,16 @@
     }
     const normalBottle = state.sheetDefaults.bottleAmount;
 
+    const bottleTitleEl = document.getElementById('bottle-field-title');
+    if (bottleTitleEl) {
+      bottleTitleEl.textContent = carryActive ? 'Fresh Milk Added' : 'Amount in Bottle';
+    }
+
     const bottleUnitEl = document.getElementById('bottle-field-unit');
     if (bottleUnitEl) {
       bottleUnitEl.textContent = oz
-        ? carryActive ? '(carryover + fresh oz)' : '(oz, excl. primer)'
-        : carryActive ? '(carryover + fresh mL)' : '(mL, excl. primer)';
+        ? carryActive ? '(carryover + fresh oz)' : '(oz)'
+        : carryActive ? '(carryover + fresh mL)' : '(mL)';
     }
 
     const chipRow = document.getElementById('carryover-chip-row');
@@ -1869,7 +1907,7 @@
           : 'Carry over';
         bottleTagEl.classList.add('is-changed');
       } else {
-        bottleTagEl.textContent = bottleChanged ? 'Changed · sticky' : 'Sticky';
+        bottleTagEl.textContent = bottleChanged ? 'Changed · default' : 'Default';
         bottleTagEl.classList.toggle('is-changed', bottleChanged);
       }
     }
@@ -2136,6 +2174,9 @@
         document.getElementById('log-error-detail').textContent = detail;
         err.classList.remove('hidden');
       }
+      if (typeof window !== 'undefined' && window.scrollTo) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     } else {
       if (ok) ok.classList.add('hidden');
       if (err) err.classList.add('hidden');
@@ -2201,10 +2242,28 @@
     }
   }
 
+  function updateExtrasSummary() {
+    const summaryEl = document.getElementById('extras-summary');
+    const noteEl = document.getElementById('input-note');
+    if (!summaryEl) return;
+    const parts = [];
+    if (state.selectedAdditions.size > 0) {
+      parts.push(Array.from(state.selectedAdditions).join(', '));
+    }
+    if (noteEl && String(noteEl.value || '').trim()) {
+      parts.push('Note');
+    }
+    summaryEl.textContent = parts.length ? parts.join(' · ') : 'Optional';
+    summaryEl.classList.toggle('has-value', parts.length > 0);
+  }
+
   function resetEventFields() {
     const nfInput = document.getElementById('input-not-finished');
     const emesisInput = document.getElementById('input-emesis');
     const noteInput = document.getElementById('input-note');
+    const extrasBody = document.getElementById('extras-body');
+    const extrasToggle = document.getElementById('extras-toggle-btn');
+    const extrasChevron = document.getElementById('extras-chevron');
     state.notFinishedMl = null;
     state.emesisMl = null;
     state.scaleMode = false;
@@ -2223,6 +2282,10 @@
       btn.classList.remove('active');
       btn.setAttribute('aria-pressed', 'false');
     });
+    if (extrasBody) extrasBody.classList.add('hidden');
+    if (extrasToggle) extrasToggle.setAttribute('aria-expanded', 'false');
+    if (extrasChevron) extrasChevron.textContent = '▾';
+    updateExtrasSummary();
 
     // Clear per-feed leftover override, carry-over edits, active timer & reset time mode to default auto-45m
     state.feedLeftoverAction = null;
@@ -2688,6 +2751,23 @@
     if (customTimeEl) customTimeEl.addEventListener('input', renderTimerAndTimeUI);
     if (customDateEl) customDateEl.addEventListener('input', renderTimerAndTimeUI);
 
+    // Collapsible Additions & Note drawer
+    const extrasToggle = document.getElementById('extras-toggle-btn');
+    const extrasBody = document.getElementById('extras-body');
+    const extrasChevron = document.getElementById('extras-chevron');
+    const noteInputEl = document.getElementById('input-note');
+    if (extrasToggle && extrasBody) {
+      extrasToggle.addEventListener('click', () => {
+        const nextOpen = extrasBody.classList.contains('hidden');
+        extrasBody.classList.toggle('hidden', !nextOpen);
+        extrasToggle.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+        if (extrasChevron) extrasChevron.textContent = nextOpen ? '▴' : '▾';
+      });
+    }
+    if (noteInputEl) {
+      noteInputEl.addEventListener('input', updateExtrasSummary);
+    }
+
     // Additions checkboxes
     document.querySelectorAll('#additions-chips .log-chip').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2701,6 +2781,7 @@
           btn.classList.add('active');
           btn.setAttribute('aria-pressed', 'true');
         }
+        updateExtrasSummary();
       });
     });
 

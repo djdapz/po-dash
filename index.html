@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#f5f6f7" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)" />
   <title>Siena Feeding Overview</title>
-  <link rel="stylesheet" href="styles.css?v=20261218-3" />
+  <link rel="stylesheet" href="styles.css?v=20261218-4" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -44,12 +44,6 @@
         <div class="segmented" role="group" aria-label="Volume display unit">
           <button type="button" class="seg-btn active" data-vol-unit="ml" aria-pressed="true">mL</button>
           <button type="button" class="seg-btn" data-vol-unit="oz" aria-pressed="false">oz</button>
-        </div>
-
-        <div class="segmented" role="group" aria-label="Chart date range">
-          <button type="button" class="seg-btn active" data-range="7" aria-pressed="true">7D</button>
-          <button type="button" class="seg-btn" data-range="14" aria-pressed="false">14D</button>
-          <button type="button" class="seg-btn" data-range="all" aria-pressed="false">All</button>
         </div>
 
         <button type="button" class="icon-btn" id="refresh-btn" aria-label="Refresh data" title="Refresh live data">
@@ -89,37 +83,41 @@
           <div class="kpi-header kpi-hero-header">
             <div class="kpi-hero-title-group">
               <span class="kpi-label kpi-hero-label" id="kpi-cal-label">Today's Intake (7 AM Cycle)</span>
-              <button
-                type="button"
-                class="hero-weight-pill"
-                id="hero-weight-btn"
-                aria-expanded="false"
-                aria-controls="hero-weight-panel"
-                title="Tap to update Siena's weight (updates daily intake goal)"
-              >
-                <span id="hero-weight-label">4624 g</span>
-                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.2 13l-3 .8.8-3 8.3-8.1z" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                class="hero-weight-pill hero-plan-pill"
-                id="hero-plan-btn"
-                aria-expanded="false"
-                aria-controls="hero-plan-panel"
-                title="Tap to change planned overnight feeds (updates weighted daytime/overnight pace)"
-              >
-                <span id="hero-plan-label">2 night feeds</span>
-                <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.2 13l-3 .8.8-3 8.3-8.1z" />
-                </svg>
-              </button>
             </div>
             <div class="kpi-hero-markers">
               <span class="kpi-badge" id="kpi-cal-status">—</span>
               <span class="kpi-badge" id="kpi-dream-status">—</span>
             </div>
+          </div>
+
+          <div class="hero-settings-row" aria-label="Goal settings">
+            <button
+              type="button"
+              class="hero-setting-link"
+              id="hero-weight-btn"
+              aria-expanded="false"
+              aria-controls="hero-weight-panel"
+              title="Tap to update Siena's weight (updates daily intake goal)"
+            >
+              <span id="hero-weight-label">4624 g</span>
+              <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="4 6 8 10 12 6" />
+              </svg>
+            </button>
+            <span class="hero-settings-sep" aria-hidden="true">·</span>
+            <button
+              type="button"
+              class="hero-setting-link"
+              id="hero-plan-btn"
+              aria-expanded="false"
+              aria-controls="hero-plan-panel"
+              title="Tap to change planned overnight feeds (updates weighted daytime/overnight pace)"
+            >
+              <span id="hero-plan-label">2 night feeds</span>
+              <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="4 6 8 10 12 6" />
+              </svg>
+            </button>
           </div>
 
           <!-- Collapsible Weight Adjuster (live-updates Hero goal & Daily Intake chart) -->
@@ -220,26 +218,33 @@
             <h2 id="today-feeds-title">Today's Feeds</h2>
             <p class="card-sub" id="today-feeds-sub">Loading active 7 AM cycle…</p>
           </div>
-          <a class="today-log-link" href="log.html">+ Log</a>
         </div>
         <div class="today-feeds-list" id="today-feeds-list"></div>
       </section>
 
       <!-- 3. Core Daily Trend Charts -->
+      <div class="section-bar" aria-label="Daily trends range">
+        <h2 class="section-bar-title">Daily Trends</h2>
+        <div class="segmented" role="group" aria-label="Chart date range">
+          <button type="button" class="seg-btn active" data-range="7" aria-pressed="true">7D</button>
+          <button type="button" class="seg-btn" data-range="14" aria-pressed="false">14D</button>
+          <button type="button" class="seg-btn" data-range="all" aria-pressed="false">All</button>
+        </div>
+      </div>
+
       <section class="charts-grid" aria-label="Daily feeding trends">
         <!-- Chart 1 (Highlighted Hero): Daily Intake vs. Goal -->
         <article class="card card-full card-highlight">
           <div class="card-header">
             <div>
               <h2>Daily Intake vs. Goal</h2>
-              <p class="card-sub" id="intake-sub">Daily digested volume vs. shaded pediatric goal range (with emesis lost)</p>
+              <p class="card-sub" id="intake-sub">Daily digested volume vs. shaded goal range</p>
             </div>
             <div class="chart-header-controls">
               <div class="mini-segmented" role="group" aria-label="Daily intake chart unit">
                 <button type="button" class="mini-seg-btn active" id="intake-vol-btn" data-intake-unit="vol" aria-pressed="true">mL</button>
                 <button type="button" class="mini-seg-btn" data-intake-unit="kcal" aria-pressed="false">kcal</button>
               </div>
-              <span class="range-tag" id="tag-digested">Last 7 days</span>
             </div>
           </div>
           <div class="chart-wrap chart-wrap-tall">
@@ -252,7 +257,7 @@
           <div class="card-header">
             <div>
               <h2>Emesis &amp; % Held Down</h2>
-              <p class="card-sub">Daily emesis volume (bars) vs. share of feed held down (line)</p>
+              <p class="card-sub">Daily emesis volume and share kept down</p>
             </div>
           </div>
           <div class="chart-wrap chart-wrap-tall">
@@ -266,7 +271,7 @@
         <div class="card-header">
           <div>
             <h2>Daily Feeding Summary</h2>
-            <p class="card-sub">Tap any day to inspect individual feeds, carry-overs, notes &amp; Edit links</p>
+            <p class="card-sub">Tap a day to view individual feeds and notes</p>
           </div>
           <button type="button" class="sort-btn" id="sort-table-btn" title="Toggle date sort order">
             <span id="sort-label">Newest first</span>
@@ -276,7 +281,7 @@
           </button>
         </div>
 
-        <div class="table-scroll">
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Daily Feeding Summary table">
           <table class="summary-table">
             <thead>
               <tr>
@@ -418,9 +423,8 @@
               <div class="card-header">
                 <div>
                   <h2>%PO Ranges by Day</h2>
-                  <p class="card-sub">Best, average, and worst feed %PO per day with weighted trend &amp; 80% milestone</p>
+                  <p class="card-sub">Best, average, and worst feed %PO with weighted trend</p>
                 </div>
-                <div class="scrub-hint" aria-hidden="true">Press &amp; slide to inspect</div>
               </div>
               <div class="chart-wrap chart-wrap-tall">
                 <canvas id="chart-po-ranges" aria-label="%PO Ranges by Day chart"></canvas>
@@ -470,6 +474,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <script src="app.js?v=20261218-3"></script>
+  <script src="app.js?v=20261218-4"></script>
 </body>
 </html>

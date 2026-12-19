@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#f5f6f7" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)" />
   <title>Log Feed — Siena PO</title>
-  <link rel="stylesheet" href="styles.css?v=20261218-3" />
+  <link rel="stylesheet" href="styles.css?v=20261218-4" />
   <script>
     (function () {
       const saved = localStorage.getItem('po-theme');
@@ -104,9 +104,9 @@
           <div class="log-field-head">
             <label class="log-label" for="input-bottle-ml">
               <span id="bottle-field-title">Amount in Bottle</span>
-              <span class="log-unit" id="bottle-field-unit">(mL, excl. primer)</span>
+              <span class="log-unit" id="bottle-field-unit">(mL)</span>
             </label>
-            <span class="log-sticky-badge" id="tag-bottle-ml">Sticky</span>
+            <span class="log-sticky-badge" id="tag-bottle-ml">Default</span>
           </div>
 
           <!-- Active carry-over chip bar (shown when last feed carried over milk and not dismissed) -->
@@ -339,27 +339,45 @@
 
         <hr class="log-divider" />
 
-        <!-- Additions & Note -->
-        <div class="log-field">
-          <div class="log-field-head">
-            <span class="log-label">Additions</span>
-            <span class="log-field-hint">Optional</span>
-          </div>
-          <div class="log-chips" id="additions-chips" role="group" aria-label="Feed additions">
-            <button type="button" class="log-chip log-chip-check" data-addition="Reflux Meds" aria-pressed="false">Reflux Meds</button>
-            <button type="button" class="log-chip log-chip-check" data-addition="Veg Oil" aria-pressed="false">Veg Oil</button>
-            <button type="button" class="log-chip log-chip-check" data-addition="Multivitamin" aria-pressed="false">Multivitamin</button>
-          </div>
-        </div>
+        <!-- Collapsible Additions & Note -->
+        <div class="log-extras">
+          <button
+            type="button"
+            class="log-extras-toggle"
+            id="extras-toggle-btn"
+            aria-expanded="false"
+            aria-controls="extras-body"
+          >
+            <span class="log-extras-label">Additions &amp; note</span>
+            <span class="log-extras-right">
+              <span class="log-extras-summary" id="extras-summary">Optional</span>
+              <span class="log-settings-chevron" id="extras-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
 
-        <div class="log-field log-field-note">
-          <label class="log-label" for="input-note">Note <span class="log-unit">(optional)</span></label>
-          <textarea
-            id="input-note"
-            class="log-textarea"
-            rows="2"
-            placeholder="Sleepy, paced well, extra burps…"
-          ></textarea>
+          <div class="log-extras-body hidden" id="extras-body">
+            <div class="log-field">
+              <div class="log-field-head">
+                <span class="log-label">Additions</span>
+                <span class="log-field-hint">Optional</span>
+              </div>
+              <div class="log-chips" id="additions-chips" role="group" aria-label="Feed additions">
+                <button type="button" class="log-chip log-chip-check" data-addition="Reflux Meds" aria-pressed="false">Reflux Meds</button>
+                <button type="button" class="log-chip log-chip-check" data-addition="Veg Oil" aria-pressed="false">Veg Oil</button>
+                <button type="button" class="log-chip log-chip-check" data-addition="Multivitamin" aria-pressed="false">Multivitamin</button>
+              </div>
+            </div>
+
+            <div class="log-field log-field-note">
+              <label class="log-label" for="input-note">Note <span class="log-unit">(optional)</span></label>
+              <textarea
+                id="input-note"
+                class="log-textarea"
+                rows="2"
+                placeholder="Sleepy, paced well, extra burps…"
+              ></textarea>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -384,7 +402,7 @@
 
         <div class="log-settings-body hidden" id="settings-body">
           <p class="log-settings-note">
-            Auto-filled from Siena's latest logged feed. Only changed settings are written to the sheet so carry-forward stays clean.
+            Auto-filled from the last feed. Changes carry forward automatically.
           </p>
 
           <!-- Leftover Action -->
@@ -466,6 +484,6 @@
     </footer>
   </div>
 
-  <script src="log.js?v=20261218-3"></script>
+  <script src="log.js?v=20261218-4"></script>
 </body>
 </html>

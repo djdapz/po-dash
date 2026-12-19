@@ -594,8 +594,8 @@ describe('Clinical & metric formulas', () => {
     const issueCsv = [
       headerWithEdit,
       ...cleanRows.map((r) => [...r, '']),
-      [`${dDup.str} 8:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '', editUrl1],
-      [`${dDup.str} 8:17:00`, 95, 0, '', '', 0, '', '', '', '', '', '', editUrl2],
+      [`${dDup.str} 8:15:00`, 95, 0, '', '', 0, 'Reflux Meds', '', '', '', '', '', editUrl1],
+      [`${dDup.str} 8:17:00`, 95, 0, '', '', 0, 'Reflux Meds', '', '', '', '', '', editUrl2],
       [`${dDup.str} 11:15:00`, 95, 0, '', '', 0, '', '', '', '', '', '', ''],
       [`${dToday.str} 8:30:00`, 95, 0, '', '', 0, '', '', '', '', '', '', ''],
     ]
@@ -622,6 +622,7 @@ describe('Clinical & metric formulas', () => {
     assert.equal(getEl('warnings-section').classList.contains('hidden'), false);
     const listHtml = getEl('warnings-list').innerHTML;
     assert.ok(listHtml.includes('95/95 mL'), 'Warning should show flagged feed volume inline');
+    assert.ok(listHtml.includes('Reflux Meds'), 'Warning should render addition chips (c.kind === addition)');
     assert.ok(listHtml.includes(editUrl1) && listHtml.includes(editUrl2), 'Warning should render 1-tap Edit links for each flagged entry');
     assert.ok(listHtml.includes(`data-warning-view-day="${dupWarn.dateKey}"`), 'Warning should include View day action');
     assert.ok(listHtml.includes(`data-warning-dismiss="${dupWarn.id}"`), 'Warning should include Dismiss action');
@@ -1960,7 +1961,9 @@ function createLogSandbox(opts = {}) {
     window: {
       location: { protocol: 'https:' },
       matchMedia: () => ({ matches: false, addEventListener() {} }),
-      scrollTo() {},
+      scrollTo(arg) {
+        if (opts.onScrollTo) opts.onScrollTo(arg);
+      },
     },
     document: {
       documentElement: {
@@ -2456,7 +2459,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     assert.equal(getEl('topup-ml-chips').classList.contains('hidden'), true);
     assert.equal(getEl('carryover-restore-bar').classList.contains('hidden'), false);
     assert.equal(getEl('input-bottle-ml').value, '100');
-    assert.equal(getEl('tag-bottle-ml').textContent, 'Sticky');
+    assert.equal(getEl('tag-bottle-ml').textContent, 'Default');
 
     // Re-attaching carry-over restores chip mode cleanly
     getEl('restore-carryover-btn').dispatch('click');
@@ -2624,7 +2627,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     ozBtn.dispatch('click');
     assert.equal(logApp.state.volUnit, 'oz');
     assert.equal(storage.get('po-log-vol-unit'), 'oz');
-    assert.equal(getEl('bottle-field-unit').textContent, '(oz, excl. primer)');
+    assert.equal(getEl('bottle-field-unit').textContent, '(oz)');
     assert.equal(getEl('nf-field-unit').textContent, '(oz)');
     assert.equal(getEl('emesis-field-unit').textContent, '(oz)');
     assert.equal(getEl('bottle-minus-btn').textContent, '−0.5');
@@ -2640,7 +2643,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     mlBtn.dispatch('click');
     assert.equal(logApp.state.volUnit, 'ml');
     assert.equal(bottleInput.value, '103.5');
-    assert.equal(getEl('bottle-field-unit').textContent, '(mL, excl. primer)');
+    assert.equal(getEl('bottle-field-unit').textContent, '(mL)');
     assert.equal(getEl('bottle-minus-btn').textContent, '−5');
     assert.equal(getEl('nf-plus-btn').textContent, '+5');
 
@@ -2874,6 +2877,46 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     assert.equal(logApp.state.bottleTares.plastic, 54.54);
     assert.equal(glassBtn.textContent, 'Glass · 160g');
     assert.equal(getEl('scale-reset-tares-btn').classList.contains('hidden'), true);
+  });
+
+  it('uses volume-first today summary, updates carry-over heading to Fresh Milk Added, and scrolls to top on validation errors', async () => {
+    const scrollCalls = [];
+    const { logApp, getEl } = createLogSandbox({
+      onScrollTo: (arg) => scrollCalls.push(arg),
+    });
+    logApp.initControls();
+
+    const header = [
+      'Timestamp',
+      'Amount in Bottle ',
+      'Amount Not Finished',
+      'Time Started',
+      'Date to count feed for',
+      'Emesis (mL)',
+      'Additions',
+      'Bottle',
+      'Nipple',
+      'Note',
+      'What was done with the leftovers?',
+      'Milk Fortification',
+    ];
+    const now = new Date();
+    const mm = now.getMonth() + 1;
+    const dd = now.getDate();
+    const yyyy = now.getFullYear();
+    const rows = [
+      header,
+      [`${mm}/${dd}/${yyyy} 8:45:00`, '100', '27', '8:00 AM', `${mm}/${dd}/${yyyy}`, '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+    ];
+    logApp.applySheetResult(logApp.extractLatestDefaults(rows, now));
+
+    assert.equal(getEl('bottle-field-title').textContent, 'Fresh Milk Added');
+    assert.ok(getEl('log-today-summary').textContent.startsWith('Today: '), `Expected volume-first Today summary, got: ${getEl('log-today-summary').textContent}`);
+    assert.ok(!getEl('log-today-summary').textContent.includes('kcal'), 'Expected volume-first summary without kcal');
+
+    await logApp.handleSubmit({ preventDefault() {} });
+    assert.ok(scrollCalls.length > 0, 'Expected validation error to scroll to top so error banner is visible');
+    assert.equal(scrollCalls[0].top, 0);
   });
 });
 
