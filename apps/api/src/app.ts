@@ -1,0 +1,269 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { ZodError } from 'zod';
+import {
+  computeFeedAndDailyMetrics,
+  CreateFeedInputSchema,
+  CreateWeightInputSchema,
+  ReplaceBottleTaresInputSchema,
+  UpdateFeedInputSchema,
+  UpdateSettingsSchema,
+  type ChildProfile,
+} from '@po/shared';
+import { serializeFeedsToCsv } from './csv.js';
+import { HttpError, type PoRepository } from './repositories/poRepository.js';
+
+export interface CreateAppOptions {
+  repo: PoRepository;
+  corsOrigins: string[];
+  defaultChildSlug: string;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function assertUuid(id: string, label: string): string {
+  if (!UUID_RE.test(id)) {
+    throw new HttpError(400, `Invalid ${label} UUID`);
+  }
+  return id;
+}
+
+function isAllowedOrigin(origin: string, allowed: string[]): boolean {
+  if (!origin) return false;
+  if (allowed.includes('*') || allowed.includes(origin)) return true;
+  // Allow localhost / 127.0.0.1 on any port when any localhost origin is configured
+  const allowsLocalhost = allowed.some((o) => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o));
+  if (allowsLocalhost && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+    return true;
+  }
+  return false;
+}
+
+function parseDaysParam(raw: string | undefined): number | null {
+  if (!raw || raw === 'all') return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0 || n > 3650) {
+    throw new HttpError(400, 'Query param "days" must be a positive integer or "all"');
+  }
+  return n;
+}
+
+export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOptions): Hono {
+  const app = new Hono();
+
+  app.use(
+    '/api/*',
+    cors({
+      origin: (origin) => (isAllowedOrigin(origin, corsOrigins) ? origin : null),
+      allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+      allowHeaders: ['Content-Type', 'Authorization'],
+      maxAge: 600,
+    })
+  );
+
+  app.onError((err, c) => {
+    if (err instanceof ZodError) {
+      return c.json(
+        {
+          error: 'Validation failed',
+          issues: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        },
+        400
+      );
+    }
+    if (err instanceof HttpError) {
+      return c.json({ error: err.message }, err.status as 400 | 404 | 409 | 500 | 503);
+    }
+    if (err instanceof SyntaxError) {
+      return c.json({ error: 'Invalid JSON request body' }, 400);
+    }
+    console.error('[api] Unexpected error:', err);
+    return c.json({ error: 'Internal server error' }, 500);
+  });
+
+  async function resolveChild(): Promise<ChildProfile> {
+    const child = await repo.getChildBySlug(defaultChildSlug);
+    if (!child) {
+      throw new HttpError(404, `Child profile "${defaultChildSlug}" not found`);
+    }
+    return child;
+  }
+
+  app.get('/api/health', async (c) => {
+    try {
+      await repo.ping();
+      return c.json({ ok: true, db: 'ok' });
+    } catch (err) {
+      console.error('[api] Health check failed:', err);
+      return c.json({ ok: false, db: 'unreachable' }, 503);
+    }
+  });
+
+  app.get('/api/bootstrap', async (c) => {
+    const child = await resolveChild();
+    const [weights, bottleTares, dismissedWarnings] = await Promise.all([
+      repo.listWeights(child.id),
+      repo.listBottleTares(child.id),
+      repo.listDismissedWarnings(child.id),
+    ]);
+    return c.json({
+      child,
+      latestWeight: weights[0] ?? null,
+      weights,
+      bottleTares,
+      dismissedWarnings,
+    });
+  });
+
+  app.get('/api/feeds', async (c) => {
+    const daysParam = parseDaysParam(c.req.query('days'));
+    const child = await resolveChild();
+    const rawFeeds = await repo.listFeeds(child.id);
+    // Compute across all active feeds first so cross-day carry-overs remain exact before slicing
+    const computed = computeFeedAndDailyMetrics(rawFeeds);
+
+    if (daysParam === null) {
+      return c.json({
+        childSlug: child.slug,
+        range: 'all',
+        feeds: computed.feeds,
+        daily: computed.daily,
+      });
+    }
+
+    const daily = computed.daily.slice(-daysParam);
+    const allowedDates = new Set(daily.map((d) => d.cycleDate));
+    const feeds = computed.feeds.filter((f) => allowedDates.has(f.cycleDate));
+    return c.json({
+      childSlug: child.slug,
+      range: String(daysParam),
+      feeds,
+      daily,
+    });
+  });
+
+  app.post('/api/feeds', async (c) => {
+    const child = await resolveChild();
+    const body = await c.req.json();
+    const input = CreateFeedInputSchema.parse(body);
+    const result = await repo.createFeed(child, input);
+    return c.json(result, result.created ? 201 : 200);
+  });
+
+  app.patch('/api/feeds/:id', async (c) => {
+    const id = assertUuid(c.req.param('id'), 'feed');
+    const child = await resolveChild();
+    const body = await c.req.json();
+    const input = UpdateFeedInputSchema.parse(body);
+    const feed = await repo.updateFeed(child, id, input);
+    if (!feed) {
+      throw new HttpError(404, 'Feed not found');
+    }
+    return c.json({ feed });
+  });
+
+  app.delete('/api/feeds/:id', async (c) => {
+    const id = assertUuid(c.req.param('id'), 'feed');
+    const child = await resolveChild();
+    const feed = await repo.softDeleteFeed(child.id, id);
+    if (!feed) {
+      throw new HttpError(404, 'Feed not found');
+    }
+    return c.json({ feed });
+  });
+
+  app.post('/api/feeds/:id/restore', async (c) => {
+    const id = assertUuid(c.req.param('id'), 'feed');
+    const child = await resolveChild();
+    const feed = await repo.restoreFeed(child.id, id);
+    if (!feed) {
+      throw new HttpError(404, 'Feed not found');
+    }
+    return c.json({ feed });
+  });
+
+  app.get('/api/weights', async (c) => {
+    const child = await resolveChild();
+    const weights = await repo.listWeights(child.id);
+    return c.json({ weights });
+  });
+
+  app.post('/api/weights', async (c) => {
+    const child = await resolveChild();
+    const body = await c.req.json();
+    const input = CreateWeightInputSchema.parse(body);
+    const weight = await repo.createWeight(child.id, input);
+    return c.json({ weight }, 201);
+  });
+
+  app.delete('/api/weights/:id', async (c) => {
+    const id = assertUuid(c.req.param('id'), 'weight');
+    const child = await resolveChild();
+    const weight = await repo.softDeleteWeight(child.id, id);
+    if (!weight) {
+      throw new HttpError(404, 'Weight entry not found');
+    }
+    return c.json({ weight });
+  });
+
+  app.patch('/api/settings', async (c) => {
+    const child = await resolveChild();
+    const body = await c.req.json();
+    const input = UpdateSettingsSchema.parse(body);
+    const updated = await repo.updateSettings(child.id, input);
+    if (!updated) {
+      throw new HttpError(404, 'Child profile not found');
+    }
+    return c.json({ child: updated });
+  });
+
+  app.put('/api/bottle-tares', async (c) => {
+    const child = await resolveChild();
+    const body = await c.req.json();
+    const input = ReplaceBottleTaresInputSchema.parse(body);
+    const bottleTares = await repo.replaceBottleTares(child.id, input);
+    return c.json({ bottleTares });
+  });
+
+  app.put('/api/dismissed-warnings/:key', async (c) => {
+    const key = decodeURIComponent(c.req.param('key')).trim();
+    if (!key || key.length > 200) {
+      throw new HttpError(400, 'Invalid warning key');
+    }
+    const child = await resolveChild();
+    await repo.dismissWarning(child.id, key);
+    return c.json({ key, dismissed: true });
+  });
+
+  app.delete('/api/dismissed-warnings/:key', async (c) => {
+    const key = decodeURIComponent(c.req.param('key')).trim();
+    if (!key || key.length > 200) {
+      throw new HttpError(400, 'Invalid warning key');
+    }
+    const child = await resolveChild();
+    await repo.restoreWarning(child.id, key);
+    return c.json({ key, dismissed: false });
+  });
+
+  app.delete('/api/dismissed-warnings', async (c) => {
+    const child = await resolveChild();
+    await repo.clearDismissedWarnings(child.id);
+    return c.json({ cleared: true });
+  });
+
+  app.get('/api/export.csv', async (c) => {
+    const child = await resolveChild();
+    const rawFeeds = await repo.listFeeds(child.id);
+    const { feeds } = computeFeedAndDailyMetrics(rawFeeds);
+    const csv = serializeFeedsToCsv(feeds);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${child.slug}-feeds.csv"`,
+      },
+    });
+  });
+
+  return app;
+}
