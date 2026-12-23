@@ -355,8 +355,8 @@ Add under **GitHub Repo → Settings → Secrets and variables → Actions → R
 
 ### Phase 0 — Prep
 - [ ] Optional isolated PR: strip dream-feed UI/logic from legacy `app.js` / `log.js` / `index.html` / `tests/dashboard.test.js`.
-- [ ] Complete one-time GCP setup & confirm Cloud SQL Public IP vs. Private-IP only.
-- [ ] Populate the 9 GitHub Actions secrets above.
+- [x] Complete one-time GCP setup & confirm Cloud SQL Public IP vs. Private-IP only.
+- [x] Populate the 9 GitHub Actions secrets above.
 
 ### Phase 1 — Monorepo, Schema, API & CI/CD
 - [x] Monorepo `npm workspaces` setup (`package.json`, `tsconfig.base.json`, `.gitignore`, `.dockerignore`) leaving legacy site untouched.
@@ -365,9 +365,9 @@ Add under **GitHub Repo → Settings → Secrets and variables → Actions → R
 - [x] `packages/shared` (`@po/shared`): Zod schemas, TS types, DST-safe 7 AM cycle helpers, clinical math, unit tests.
 - [x] `apps/api` (`@po/api`): Hono + `pg` REST API, Cloud SQL socket + local `DATABASE_URL`, `Dockerfile`, full API test suite.
 - [x] Real API → Postgres stack integration tests (`apps/api/tests-integration/pg.integration.test.ts`), runnable via `npm run test:stack` / `DATABASE_URL=... npm run test:integration` and wired into CI after Flyway.
-- [x] GitHub Actions unified pipeline (`.github/workflows/ci.yml`: `verify` → `build` → `deploy`).
+- [x] GitHub Actions unified pipeline (`.github/workflows/ci.yml`: `verify` → `build` → `deploy` → `deploy_web`).
 - [x] Run local `docker compose up` / verify migrations against live local Postgres container (Postgres 16.16 + Flyway v2 + all 4 integration tests passing).
-- [ ] Push branch, open PR, merge to `main`, confirm green Cloud Run deploy & `GET /api/health`.
+- [x] Push branch, open PR, merge to `main`, confirm green Cloud Run deploy & `GET /api/health`.
 
 ### Phase 2 — Historical Sheet Importer & Parity Verification
 - [x] `scripts/lib/sheetAdapter.mjs` reusing `app.js` `parseCSV` + `processRows` in VM sandbox.
@@ -382,7 +382,7 @@ Add under **GitHub Repo → Settings → Secrets and variables → Actions → R
 - [x] Build `DashboardPage` (Hero KPI + collapsible Weight history & Overnight Plan, `Today's Feeds` with carry-over chains & Edit/Delete/Undo, `Daily Intake vs. Goal` + `Emesis & % Held Down` charts, 5-column sortable summary table without `9A–12A`, quiet `Log Check` warnings).
 - [x] Build `LogFeedPage` (volumetric `mL | oz`, 1-tap feed timer, opt-in carry-over + 2h guard, optional `Scale (g)` leftover calculator synced to Postgres `bottle_tares`, Time Started presets + slider, additions/note, sticky defaults, client UUID idempotency, `Recent Feeds` with Edit/Delete/Undo).
 - [x] Add Playwright mobile (`390×844`) full-stack E2E suite (`e2e/app.spec.ts`) using accessible roles/labels against real `apps/web` ↔ `apps/api` ↔ Postgres 16 (5/5 passing).
-- [x] Add `.github/workflows/deploy-web.yml` (`workflow_dispatch` until ready to flip live GitHub Pages).
+- [x] Add `apps/web/public/log.html` redirect (`./#/log`) and fold GitHub Pages web deploy into `.github/workflows/ci.yml` as Stage 4 (`deploy_web`), replacing standalone `deploy-web.yml`.
 
 ### Phase 4 — Material Design UI Migration (MUI / Material Design 3, No Tailwind)
 - [ ] Install `@mui/material`, `@mui/icons-material`, `@emotion/react`, `@emotion/styled`.
@@ -391,7 +391,7 @@ Add under **GitHub Repo → Settings → Secrets and variables → Actions → R
 - [ ] Verify the exact same Phase 3 Playwright mobile E2E suite stays green with zero regressions.
 
 ### Phase 5 — Production Cutover, Auth & Ops Hardening
-- [ ] Switch GitHub Pages workflow to publish `apps/web/dist` once verified side-by-side against live Sheet data.
+- [x] Switch GitHub Pages workflow to publish `apps/web/dist` (one-time in GitHub UI: Settings → Pages → Source → `GitHub Actions`).
 - [ ] Add `child_members` & `share_tokens` tables via Flyway `V3__auth_and_shares.sql`.
 - [ ] Firebase Auth (Google Sign-In allowlist for parents) + revocable read-only share links for care team.
 - [ ] Optional Firebase Hosting in front of Cloud Run for same-origin `/api/**` `HttpOnly` cookies and PR preview channels.
