@@ -1,17 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CreateFeedInput, CreateWeightInput, UpdateFeedInput, UpdateSettingsInput } from '@po/shared';
+import type {
+  CreateFeedInput,
+  CreateIssueInput,
+  CreateWeightInput,
+  UpdateFeedInput,
+  UpdateIssueInput,
+  UpdateSettingsInput,
+} from '@po/shared';
 import {
   clearDismissedWarnings,
   createFeed,
+  createIssue,
   createWeight,
   deleteFeed,
+  deleteIssue,
   deleteWeight,
   dismissWarning,
   fetchBootstrap,
   fetchFeeds,
+  fetchIssues,
   replaceBottleTares,
   restoreFeed,
   updateFeed,
+  updateIssue,
   updateSettings,
 } from './api';
 
@@ -19,6 +30,7 @@ export const QUERY_KEYS = {
   bootstrap: ['bootstrap'] as const,
   feedsAll: ['feeds'] as const,
   feeds: (range: '7' | '14' | 'all') => ['feeds', range] as const,
+  issues: ['issues'] as const,
 };
 
 export function useBootstrap() {
@@ -132,6 +144,45 @@ export function useClearDismissedWarnings() {
     mutationFn: () => clearDismissedWarnings(),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: QUERY_KEYS.bootstrap });
+    },
+  });
+}
+
+export function useIssues() {
+  return useQuery({
+    queryKey: QUERY_KEYS.issues,
+    queryFn: () => fetchIssues(),
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useCreateIssue() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateIssueInput) => createIssue(input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: QUERY_KEYS.issues });
+    },
+  });
+}
+
+export function useUpdateIssue() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: UpdateIssueInput }) => updateIssue(id, patch),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: QUERY_KEYS.issues });
+    },
+  });
+}
+
+export function useDeleteIssue() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => deleteIssue(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: QUERY_KEYS.issues });
     },
   });
 }

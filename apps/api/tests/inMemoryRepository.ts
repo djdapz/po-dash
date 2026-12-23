@@ -1,13 +1,17 @@
 import crypto from 'node:crypto';
 import {
   computeCycleDate,
+  type AppIssue,
   type BottleTare,
   type ChildProfile,
   type CreateFeedInput,
+  type CreateIssueInput,
   type CreateWeightInput,
   type FeedRecord,
+  type IssueStatus,
   type ReplaceBottleTaresInput,
   type UpdateFeedInput,
+  type UpdateIssueInput,
   type UpdateSettingsInput,
   type WeightLog,
 } from '@po/shared';
@@ -69,6 +73,7 @@ export function createInMemoryRepository(): PoRepository {
     },
   ];
   const dismissed = new Set<string>();
+  const issues = new Map<string, AppIssue>();
 
   return {
     async ping() {},
@@ -286,6 +291,73 @@ export function createInMemoryRepository(): PoRepository {
 
     async clearDismissedWarnings() {
       dismissed.clear();
+    },
+
+    async listIssues(status?: IssueStatus) {
+      return Array.from(issues.values())
+        .filter((item) => item.deletedAt === null && (!status || item.status === status))
+        .sort((a, b) => {
+          const rankDiff = (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1);
+          if (rankDiff !== 0) return rankDiff;
+          const timeDiff = Date.parse(b.createdAt) - Date.parse(a.createdAt);
+          if (timeDiff !== 0) return timeDiff;
+          return b.id.localeCompare(a.id);
+        })
+        .map((item) => ({ ...item }));
+    },
+
+    async createIssue(input: CreateIssueInput) {
+      if (input.id && issues.has(input.id)) {
+        return { ...issues.get(input.id)! };
+      }
+      const ts = new Date().toISOString();
+      const record: AppIssue = {
+        id: input.id ?? crypto.randomUUID(),
+        title: input.title,
+        details: input.details?.trim() ? input.details.trim() : null,
+        category: input.category ?? 'bug',
+        status: 'open',
+        pagePath: input.pagePath?.trim() ? input.pagePath.trim() : null,
+        userAgent: input.userAgent?.trim() ? input.userAgent.trim() : null,
+        createdAt: ts,
+        updatedAt: ts,
+        resolvedAt: null,
+        deletedAt: null,
+      };
+      issues.set(record.id, record);
+      return { ...record };
+    },
+
+    async updateIssue(issueId: string, input: UpdateIssueInput) {
+      const existing = issues.get(issueId);
+      if (!existing || existing.deletedAt !== null) return null;
+      const nextStatus = input.status ?? existing.status;
+      const ts = new Date().toISOString();
+      const updated: AppIssue = {
+        ...existing,
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.details !== undefined
+          ? { details: input.details?.trim() ? input.details.trim() : null }
+          : {}),
+        ...(input.category !== undefined ? { category: input.category } : {}),
+        status: nextStatus,
+        resolvedAt:
+          input.status === 'done'
+            ? (existing.resolvedAt ?? ts)
+            : input.status === 'open'
+              ? null
+              : existing.resolvedAt,
+        updatedAt: ts,
+      };
+      issues.set(issueId, updated);
+      return { ...updated };
+    },
+
+    async softDeleteIssue(issueId: string) {
+      const existing = issues.get(issueId);
+      if (!existing) return null;
+      existing.deletedAt = existing.deletedAt ?? new Date().toISOString();
+      return { ...existing };
     },
   };
 }

@@ -229,4 +229,94 @@ describe('@po/api HTTP endpoints', () => {
       400
     );
   });
+
+  it('creates, lists, filters, updates, and soft-deletes app backlog issues', async () => {
+    const { app } = makeTestApp();
+
+    const createdRes = await app.request('/api/issues', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Chart legend is cramped',
+        details: 'On iPhone Safari it wraps awkwardly',
+        category: 'ui',
+        pagePath: '/#/',
+        userAgent: 'TestAgent/1.0',
+      }),
+    });
+    assert.equal(createdRes.status, 201);
+    const created = ((await createdRes.json()) as {
+      issue: {
+        id: string;
+        title: string;
+        category: string;
+        status: string;
+        pagePath: string;
+        resolvedAt: string | null;
+      };
+    }).issue;
+    assert.equal(created.title, 'Chart legend is cramped');
+    assert.equal(created.category, 'ui');
+    assert.equal(created.status, 'open');
+    assert.equal(created.pagePath, '/#/');
+    assert.equal(created.resolvedAt, null);
+
+    // List & filter
+    const allRes = await app.request('/api/issues');
+    assert.equal(allRes.status, 200);
+    assert.equal(((await allRes.json()) as { issues: unknown[] }).issues.length, 1);
+
+    const openRes = await app.request('/api/issues?status=open');
+    assert.equal(openRes.status, 200);
+    assert.equal(((await openRes.json()) as { issues: unknown[] }).issues.length, 1);
+
+    const invalidFilter = await app.request('/api/issues?status=invalid');
+    assert.equal(invalidFilter.status, 400);
+
+    // Mark done -> sets resolvedAt
+    const doneRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'done' }),
+    });
+    assert.equal(doneRes.status, 200);
+    const doneIssue = ((await doneRes.json()) as { issue: { status: string; resolvedAt: string | null } }).issue;
+    assert.equal(doneIssue.status, 'done');
+    assert.ok(doneIssue.resolvedAt);
+
+    // Reopen -> clears resolvedAt
+    const reopenRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'open' }),
+    });
+    assert.equal(reopenRes.status, 200);
+    const reopened = ((await reopenRes.json()) as { issue: { status: string; resolvedAt: string | null } }).issue;
+    assert.equal(reopened.status, 'open');
+    assert.equal(reopened.resolvedAt, null);
+
+    // Soft-delete
+    const delRes = await app.request(`/api/issues/${created.id}`, { method: 'DELETE' });
+    assert.equal(delRes.status, 200);
+    const afterDel = (await (await app.request('/api/issues')).json()) as { issues: unknown[] };
+    assert.equal(afterDel.issues.length, 0);
+
+    // Error handling
+    assert.equal((await app.request('/api/issues/not-a-uuid', { method: 'DELETE' })).status, 400);
+    assert.equal(
+      (await app.request('/api/issues/99999999-9999-4999-8999-999999999999', { method: 'DELETE' }))
+        .status,
+      404
+    );
+    assert.equal(
+      (
+        await app.request('/api/issues', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: '   ' }),
+        })
+      ).status,
+      400
+    );
+  });
 });

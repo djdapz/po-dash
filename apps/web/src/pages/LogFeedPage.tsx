@@ -35,7 +35,8 @@ import { UndoToast } from '../components/UndoToast';
 interface LogFeedPageProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  onNavigate: (route: 'dashboard' | 'log') => void;
+  onNavigate: (route: 'dashboard' | 'log' | 'backlog') => void;
+  onReportIssue: () => void;
 }
 
 const LOG_VOL_UNIT_KEY = 'po-log-vol-unit';
@@ -71,7 +72,7 @@ function generateClientUuid(): string {
   });
 }
 
-export function LogFeedPage({ theme, onToggleTheme, onNavigate }: LogFeedPageProps) {
+export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }: LogFeedPageProps) {
   const [volUnit, setVolUnit] = useState<VolUnit>(() =>
     safeLocalStorageGet(LOG_VOL_UNIT_KEY) === 'oz' ? 'oz' : 'ml'
   );
@@ -1180,6 +1181,22 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate }: LogFeedPagePro
           </div>
         </section>
       )}
+
+      <footer className="footer">
+        <button type="button" className="footer-issue-btn" onClick={onReportIssue}>
+          Report an issue
+        </button>
+        <span className="sep">•</span>
+        <a
+          href="#/backlog"
+          onClick={(e) => {
+            e.preventDefault();
+            onNavigate('backlog');
+          }}
+        >
+          Backlog
+        </a>
+      </footer>
 
       <EditFeedModal
         feed={editingFeed}

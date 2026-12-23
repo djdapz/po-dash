@@ -26,7 +26,8 @@ interface DashboardPageProps {
   onChangeVolUnit: (u: VolUnit) => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  onNavigate: (route: 'dashboard' | 'log') => void;
+  onNavigate: (route: 'dashboard' | 'log' | 'backlog') => void;
+  onReportIssue: () => void;
 }
 
 export function DashboardPage({
@@ -35,6 +36,7 @@ export function DashboardPage({
   theme,
   onToggleTheme,
   onNavigate,
+  onReportIssue,
 }: DashboardPageProps) {
   const [range, setRange] = useState<'7' | '14' | 'all'>('7');
   const [editingFeed, setEditingFeed] = useState<ComputedFeed | null>(null);
@@ -231,6 +233,20 @@ export function DashboardPage({
         <span className="sep">•</span>
         <a href={getExportCsvUrl()} download="siena-feeds.csv">
           Export CSV
+        </a>
+        <span className="sep">•</span>
+        <button type="button" className="footer-issue-btn" onClick={onReportIssue}>
+          Report an issue
+        </button>
+        <span className="sep">•</span>
+        <a
+          href="#/backlog"
+          onClick={(e) => {
+            e.preventDefault();
+            onNavigate('backlog');
+          }}
+        >
+          Backlog
         </a>
         {hiddenWarningCount > 0 && (
           <>

@@ -4,9 +4,12 @@ import { ZodError } from 'zod';
 import {
   computeFeedAndDailyMetrics,
   CreateFeedInputSchema,
+  CreateIssueInputSchema,
   CreateWeightInputSchema,
+  IssueStatusSchema,
   ReplaceBottleTaresInputSchema,
   UpdateFeedInputSchema,
+  UpdateIssueInputSchema,
   UpdateSettingsSchema,
   type ChildProfile,
 } from '@po/shared';
@@ -249,6 +252,40 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     const child = await resolveChild();
     await repo.clearDismissedWarnings(child.id);
     return c.json({ cleared: true });
+  });
+
+  app.get('/api/issues', async (c) => {
+    const rawStatus = c.req.query('status');
+    const status = rawStatus ? IssueStatusSchema.parse(rawStatus) : undefined;
+    const issues = await repo.listIssues(status);
+    return c.json({ issues });
+  });
+
+  app.post('/api/issues', async (c) => {
+    const body = await c.req.json();
+    const input = CreateIssueInputSchema.parse(body);
+    const issue = await repo.createIssue(input);
+    return c.json({ issue }, 201);
+  });
+
+  app.patch('/api/issues/:id', async (c) => {
+    const id = assertUuid(c.req.param('id'), 'issue');
+    const body = await c.req.json();
+    const input = UpdateIssueInputSchema.parse(body);
+    const issue = await repo.updateIssue(id, input);
+    if (!issue) {
+      throw new HttpError(404, 'Issue not found');
+    }
+    return c.json({ issue });
+  });
+
+  app.delete('/api/issues/:id', async (c) => {
+    const id = assertUuid(c.req.param('id'), 'issue');
+    const issue = await repo.softDeleteIssue(id);
+    if (!issue) {
+      throw new HttpError(404, 'Issue not found');
+    }
+    return c.json({ issue });
   });
 
   app.get('/api/export.csv', async (c) => {

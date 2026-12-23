@@ -16,6 +16,7 @@ async function resetDb() {
     const childId = String(res.rows[0].id);
 
     await client.query('DELETE FROM feeds WHERE child_id = $1', [childId]);
+    await client.query('DELETE FROM app_issues');
     await client.query('DELETE FROM dismissed_warnings WHERE child_id = $1', [childId]);
     await client.query('DELETE FROM weight_logs WHERE child_id = $1', [childId]);
     await client.query(
@@ -176,4 +177,36 @@ test('persists unit toggle, dark theme, and weight updates to Postgres', async (
   await page.reload();
   await expect(page.getByRole('button', { name: /4700 g/ })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});
+
+test('reports an issue from the footer and manages it on /backlog', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Report an issue' }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Report an issue' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'UI / Polish' }).click();
+  await dialog.getByLabel('What happened?').fill('Make chart legend easier to tap');
+  await dialog.getByLabel('Details (optional)').fill('Feels cramped on iPhone Safari');
+  await dialog.getByRole('button', { name: 'Save to Backlog' }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('Saved to backlog')).toBeVisible();
+
+  await page.goto('/backlog');
+  await expect(page.getByRole('heading', { name: 'Issue Backlog' })).toBeVisible();
+  await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
+  await expect(page.getByText('Feels cramped on iPhone Safari')).toBeVisible();
+  await expect(page.getByText('UI / Polish', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Mark done' }).click();
+  await page.getByRole('button', { name: /Done \(1\)/ }).click();
+  await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
+
+  await page.reload();
+  await page.getByRole('button', { name: /Done \(1\)/ }).click();
+  await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByText('No completed issues yet.')).toBeVisible();
 });

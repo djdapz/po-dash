@@ -197,3 +197,42 @@ export const BootstrapResponseSchema = z.object({
   dismissedWarnings: z.array(z.string()),
 });
 export type BootstrapResponse = z.infer<typeof BootstrapResponseSchema>;
+
+export const IssueCategorySchema = z.enum(['bug', 'ui', 'idea']);
+export type IssueCategory = z.infer<typeof IssueCategorySchema>;
+
+export const IssueStatusSchema = z.enum(['open', 'done']);
+export type IssueStatus = z.infer<typeof IssueStatusSchema>;
+
+export const AppIssueSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().min(1),
+  details: z.string().nullable(),
+  category: IssueCategorySchema,
+  status: IssueStatusSchema,
+  pagePath: z.string().nullable(),
+  userAgent: z.string().nullable(),
+  createdAt: IsoDateTimeSchema,
+  updatedAt: IsoDateTimeSchema,
+  resolvedAt: IsoDateTimeSchema.nullable(),
+  deletedAt: IsoDateTimeSchema.nullable(),
+});
+export type AppIssue = z.infer<typeof AppIssueSchema>;
+
+export const CreateIssueInputSchema = z.object({
+  id: z.string().uuid().optional(),
+  title: z.string().trim().min(1, 'Please describe the issue').max(240),
+  details: z.string().trim().max(4000).nullable().optional(),
+  category: IssueCategorySchema.optional().default('bug'),
+  pagePath: z.string().trim().max(500).nullable().optional(),
+  userAgent: z.string().trim().max(500).nullable().optional(),
+});
+export type CreateIssueInput = z.infer<typeof CreateIssueInputSchema>;
+
+export const UpdateIssueInputSchema = z.object({
+  title: z.string().trim().min(1).max(240).optional(),
+  details: z.string().trim().max(4000).nullable().optional(),
+  category: IssueCategorySchema.optional(),
+  status: IssueStatusSchema.optional(),
+});
+export type UpdateIssueInput = z.infer<typeof UpdateIssueInputSchema>;

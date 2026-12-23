@@ -179,6 +179,7 @@ async function resetDatabaseState(pool: DbPool): Promise<void> {
     const childId = String(childRes.rows[0].id);
 
     await client.query('DELETE FROM feeds WHERE child_id = $1', [childId]);
+    await client.query('DELETE FROM app_issues');
     await client.query('DELETE FROM dismissed_warnings WHERE child_id = $1', [childId]);
     await client.query('DELETE FROM weight_logs WHERE child_id = $1', [childId]);
     await client.query(
@@ -512,6 +513,66 @@ describe('Real API -> PostgreSQL stack integration', () => {
     assert.equal((await fetch(`${baseUrl}/api/dismissed-warnings`, { method: 'DELETE' })).status, 200);
     bootWarn = (await (await fetch(`${baseUrl}/api/bootstrap`)).json()) as typeof bootWarn;
     assert.deepEqual(bootWarn.dismissedWarnings, []);
+  });
+
+  it('persists app backlog issues in Postgres with status filtering, resolved_at, updated_at trigger, and soft-delete', async () => {
+    const createRes = await fetch(`${baseUrl}/api/issues`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Add keyboard shortcut for logging',
+        details: 'Pressing N on desktop could open log page',
+        category: 'idea',
+        pagePath: '/#/',
+        userAgent: 'IntegrationTest/1.0',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = ((await createRes.json()) as {
+      issue: {
+        id: string;
+        status: string;
+        category: string;
+        updatedAt: string;
+        resolvedAt: string | null;
+      };
+    }).issue;
+    assert.equal(created.status, 'open');
+    assert.equal(created.category, 'idea');
+    assert.equal(created.resolvedAt, null);
+
+    const openList = (await (await fetch(`${baseUrl}/api/issues?status=open`)).json()) as {
+      issues: { id: string }[];
+    };
+    assert.equal(openList.issues.length, 1);
+    assert.equal(openList.issues[0].id, created.id);
+
+    await new Promise((r) => setTimeout(r, 25));
+
+    const doneRes = await fetch(`${baseUrl}/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'done' }),
+    });
+    assert.equal(doneRes.status, 200);
+    const doneIssue = ((await doneRes.json()) as {
+      issue: { status: string; updatedAt: string; resolvedAt: string | null };
+    }).issue;
+    assert.equal(doneIssue.status, 'done');
+    assert.ok(doneIssue.resolvedAt);
+    assert.ok(Date.parse(doneIssue.updatedAt) > Date.parse(created.updatedAt));
+
+    const doneList = (await (await fetch(`${baseUrl}/api/issues?status=done`)).json()) as {
+      issues: { id: string }[];
+    };
+    assert.equal(doneList.issues.length, 1);
+
+    const delRes = await fetch(`${baseUrl}/api/issues/${created.id}`, { method: 'DELETE' });
+    assert.equal(delRes.status, 200);
+    const allList = (await (await fetch(`${baseUrl}/api/issues`)).json()) as {
+      issues: unknown[];
+    };
+    assert.equal(allList.issues.length, 0);
   });
 
   it('imports Sheet CSV idempotently into Postgres and passes verify-parity.mjs against live API and DB', async () => {

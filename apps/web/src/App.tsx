@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ReportIssueModal } from './components/ReportIssueModal';
+import { UndoToast } from './components/UndoToast';
 import { safeLocalStorageGet, safeLocalStorageSet, type VolUnit } from './lib/format';
+import { BacklogPage } from './pages/BacklogPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { LogFeedPage } from './pages/LogFeedPage';
+
+type AppRoute = 'dashboard' | 'log' | 'backlog';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -22,16 +27,24 @@ function getInitialTheme(): 'light' | 'dark' {
   return 'light';
 }
 
-function parseRoute(): 'dashboard' | 'log' {
-  return window.location.hash.startsWith('#/log') ? 'log' : 'dashboard';
+function parseRoute(): AppRoute {
+  if (window.location.hash.startsWith('#/backlog') || /\/backlog\/?$/.test(window.location.pathname)) {
+    return 'backlog';
+  }
+  if (window.location.hash.startsWith('#/log') || /\/log(\.html)?\/?$/.test(window.location.pathname)) {
+    return 'log';
+  }
+  return 'dashboard';
 }
 
-export function App() {
-  const [route, setRoute] = useState<'dashboard' | 'log'>(parseRoute);
+function AppContent() {
+  const [route, setRoute] = useState<AppRoute>(parseRoute);
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
   const [volUnit, setVolUnit] = useState<VolUnit>(() =>
     safeLocalStorageGet('po-vol-unit') === 'oz' ? 'oz' : 'ml'
   );
+  const [reportIssueOpen, setReportIssueOpen] = useState(false);
+  const [issueToastText, setIssueToastText] = useState<string | null>(null);
 
   useEffect(() => {
     const onHash = () => setRoute(parseRoute());
@@ -49,29 +62,65 @@ export function App() {
     safeLocalStorageSet('po-vol-unit', u);
   };
 
-  const handleNavigate = (next: 'dashboard' | 'log') => {
-    window.location.hash = next === 'log' ? '#/log' : '#/';
+  const handleNavigate = (next: AppRoute) => {
+    window.location.hash = next === 'log' ? '#/log' : next === 'backlog' ? '#/backlog' : '#/';
     setRoute(next);
     window.scrollTo({ top: 0 });
   };
 
+  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+
   return (
-    <QueryClientProvider client={queryClient}>
+    <>
       {route === 'log' ? (
         <LogFeedPage
           theme={theme}
-          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onToggleTheme={toggleTheme}
           onNavigate={handleNavigate}
+          onReportIssue={() => setReportIssueOpen(true)}
+        />
+      ) : route === 'backlog' ? (
+        <BacklogPage
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onNavigate={handleNavigate}
+          onReportIssue={() => setReportIssueOpen(true)}
         />
       ) : (
         <DashboardPage
           volUnit={volUnit}
           onChangeVolUnit={handleChangeVolUnit}
           theme={theme}
-          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onToggleTheme={toggleTheme}
           onNavigate={handleNavigate}
+          onReportIssue={() => setReportIssueOpen(true)}
         />
       )}
+
+      <ReportIssueModal
+        open={reportIssueOpen}
+        onClose={() => setReportIssueOpen(false)}
+        onCreated={() => setIssueToastText('Saved to backlog')}
+        onOpenBacklog={() => handleNavigate('backlog')}
+      />
+
+      <UndoToast
+        message={issueToastText}
+        actionLabel="View Backlog"
+        onUndo={() => {
+          setIssueToastText(null);
+          handleNavigate('backlog');
+        }}
+        onDismiss={() => setIssueToastText(null)}
+      />
+    </>
+  );
+}
+
+export function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AppContent />
     </QueryClientProvider>
   );
 }
