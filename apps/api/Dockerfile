@@ -6,13 +6,14 @@ WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/tsconfig.json ./packages/shared/
 COPY apps/api/package.json apps/api/tsconfig.json ./apps/api/
+COPY apps/web/package.json ./apps/web/
 
 RUN npm ci
 
 COPY packages/shared/src ./packages/shared/src
 COPY apps/api/src ./apps/api/src
 
-RUN npm run build
+RUN npm --workspace @po/shared run build && npm --workspace @po/api run build
 
 FROM node:24-alpine AS runner
 WORKDIR /app
@@ -22,8 +23,9 @@ ENV PORT=8080
 COPY package.json package-lock.json ./
 COPY packages/shared/package.json ./packages/shared/
 COPY apps/api/package.json ./apps/api/
+COPY apps/web/package.json ./apps/web/
 
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --workspace @po/shared --workspace @po/api
 
 COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
 COPY --from=builder /app/apps/api/dist ./apps/api/dist

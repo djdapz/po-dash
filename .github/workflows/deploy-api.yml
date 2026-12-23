@@ -101,7 +101,7 @@ jobs:
             --cpu=1 \
             --port=8080 \
             --add-cloudsql-instances="${{ secrets.CLOUD_SQL_INSTANCE }}" \
-            --set-env-vars="CLOUD_SQL_INSTANCE=${{ secrets.CLOUD_SQL_INSTANCE }},DB_NAME=${{ secrets.DB_NAME }},DB_USER=${{ secrets.DB_USER }},DB_PASSWORD=${{ secrets.DB_PASSWORD }},CORS_ORIGINS=https://djdapz.github.io,DEFAULT_CHILD_SLUG=siena"
+            --set-env-vars="^@^CLOUD_SQL_INSTANCE=${{ secrets.CLOUD_SQL_INSTANCE }}@DB_NAME=${{ secrets.DB_NAME }}@DB_USER=${{ secrets.DB_USER }}@DB_PASSWORD=${{ secrets.DB_PASSWORD }}@CORS_ORIGINS=https://djdapz.github.io,http://localhost:5173,http://127.0.0.1:5173@DEFAULT_CHILD_SLUG=siena"
 
       - name: Smoke-test deployed health endpoint
         run: |
