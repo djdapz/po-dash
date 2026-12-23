@@ -278,9 +278,12 @@ Chart.register(
 interface ChartCanvasProps {
   config: ChartConfiguration;
   ariaLabel: string;
+  minWidth?: number;
+  scrollToEnd?: boolean;
 }
 
-export function ChartCanvas({ config, ariaLabel }: ChartCanvasProps) {
+export function ChartCanvas({ config, ariaLabel, minWidth, scrollToEnd = false }: ChartCanvasProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
 
@@ -294,6 +297,31 @@ export function ChartCanvas({ config, ariaLabel }: ChartCanvasProps) {
       chartRef.current = null;
     };
   }, [config]);
+
+  useEffect(() => {
+    if (!scrollToEnd || !minWidth) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (el.scrollWidth > el.clientWidth) {
+        el.scrollLeft = el.scrollWidth - el.clientWidth;
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [scrollToEnd, minWidth, config]);
+
+  if (minWidth && minWidth > 0) {
+    return (
+      <div ref={scrollRef} className="chart-scroll">
+        <div
+          className="chart-scroll-inner"
+          style={{ width: '100%', minWidth: `${minWidth}px`, height: '100%', position: 'relative' }}
+        >
+          <canvas ref={canvasRef} aria-label={ariaLabel} role="img" />
+        </div>
+      </div>
+    );
+  }
 
   return <canvas ref={canvasRef} aria-label={ariaLabel} role="img" />;
 }

@@ -210,3 +210,30 @@ test('reports an issue from the footer and manages it on /backlog', async ({ pag
   await page.getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText('No completed issues yet.')).toBeVisible();
 });
+
+test('shows resolved time preview, preserves entered scale weight, and wraps charts in horizontal scroller', async ({ page }) => {
+  await page.goto('/#/log');
+  await expect(page.locator('.log-time-preview')).toContainText(/auto · \d{1,2}:\d{2}\s[AP]M/);
+  await page.getByRole('button', { name: '30m', exact: true }).click();
+  await expect(page.locator('.log-time-preview')).toContainText(/\d{1,2}:\d{2}\s[AP]M \(30m ago\)/);
+
+  // Typing 178 before tapping Scale (g) preserves 178 and toggling off/on retains it
+  const nfInput = page.locator('#input-not-finished');
+  await nfInput.fill('178');
+  await page.getByRole('button', { name: 'Scale (g)' }).click();
+  await expect(nfInput).toHaveValue('178');
+  await page.getByRole('button', { name: /Glass/ }).click();
+  await expect(page.getByText('178g − 160g = 18 mL left')).toBeVisible();
+  await page.getByRole('button', { name: 'Scale (g)' }).click();
+  await expect(nfInput).toHaveValue('18');
+  await page.getByRole('button', { name: 'Scale (g)' }).click();
+  await expect(nfInput).toHaveValue('178');
+
+  // Log a feed so DailyCharts renders, then confirm horizontal scroll container exists
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+  await page.getByRole('link', { name: /View Dashboard/ }).click();
+  const scrollWrap = page.locator('.chart-scroll').first();
+  await expect(scrollWrap).toBeVisible();
+  await expect(scrollWrap).toHaveCSS('overflow-x', 'auto');
+});

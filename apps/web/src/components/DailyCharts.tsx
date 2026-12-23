@@ -264,7 +264,12 @@ export function DailyCharts({
             {visibleDays.length === 0 ? (
               <div className="web-empty-state">Log a feed to see daily intake trends.</div>
             ) : (
-              <ChartCanvas config={intakeConfig} ariaLabel="Daily Intake vs Goal chart" />
+              <ChartCanvas
+                config={intakeConfig}
+                ariaLabel="Daily Intake vs Goal chart"
+                minWidth={Math.max(visibleDays.length * 52, 0)}
+                scrollToEnd
+              />
             )}
           </div>
         </article>
@@ -280,7 +285,12 @@ export function DailyCharts({
             {visibleDays.length === 0 ? (
               <div className="web-empty-state">No emesis history yet.</div>
             ) : (
-              <ChartCanvas config={emesisHeldConfig} ariaLabel="Emesis and % Held Down chart" />
+              <ChartCanvas
+                config={emesisHeldConfig}
+                ariaLabel="Emesis and % Held Down chart"
+                minWidth={Math.max(visibleDays.length * 52, 0)}
+                scrollToEnd
+              />
             )}
           </div>
         </article>

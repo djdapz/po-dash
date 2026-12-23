@@ -615,7 +615,11 @@ export function ArchivalDrawer({
 
               <div className="chart-wrap">
                 {fortConfig ? (
-                  <ChartCanvas config={fortConfig} ariaLabel="Fortification comparison chart" />
+                  <ChartCanvas
+                    config={fortConfig}
+                    ariaLabel="Fortification comparison chart"
+                    minWidth={Math.max(fortGroups.length * 115, 0)}
+                  />
                 ) : (
                   <div className="web-empty-state">No fortification data yet.</div>
                 )}
@@ -770,7 +774,12 @@ export function ArchivalDrawer({
               </div>
               <div className="chart-wrap chart-wrap-tall">
                 {poRangesConfig ? (
-                  <ChartCanvas config={poRangesConfig} ariaLabel="%PO Ranges by Day chart" />
+                  <ChartCanvas
+                    config={poRangesConfig}
+                    ariaLabel="%PO Ranges by Day chart"
+                    minWidth={Math.max((visibleDays.length + 4) * 48, 0)}
+                    scrollToEnd
+                  />
                 ) : (
                   <div className="web-empty-state">No %PO data yet.</div>
                 )}
@@ -788,7 +797,11 @@ export function ArchivalDrawer({
               </div>
               <div className="chart-wrap">
                 {emesisSlotConfig ? (
-                  <ChartCanvas config={emesisSlotConfig} ariaLabel="Emesis by Feed Window chart" />
+                  <ChartCanvas
+                    config={emesisSlotConfig}
+                    ariaLabel="Emesis by Feed Window chart"
+                    minWidth={Math.max(slotStats.length * 56, 0)}
+                  />
                 ) : (
                   <div className="web-empty-state">No slot data in this range.</div>
                 )}

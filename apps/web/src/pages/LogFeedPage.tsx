@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   computeCycleDate,
   type ComputedFeed,
@@ -133,6 +133,9 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
   const [editingTares, setEditingTares] = useState(false);
   const [draftGlassG, setDraftGlassG] = useState('160');
   const [draftPlasticG, setDraftPlasticG] = useState('54.54');
+  const lastNfRawRef = useRef('');
+  const nfEditedWhileOffRef = useRef(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Banners, modal & Undo toast
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -166,26 +169,50 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
   const pendingCarryOver = useMemo(() => computeCarryOverExpiry(allFeeds, new Date()), [allFeeds]);
   const hasOfferableCarryOver = Boolean(pendingCarryOver && !pendingCarryOver.isStale);
 
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   // Resolve exact startedAt timestamp based on timer / preset / slider / custom inputs
   const resolvedStart = useMemo(() => {
     if (timeMode === 'custom') {
       const dt = new Date(`${customDate}T${customTime || '12:00'}:00`);
       return {
-        date: Number.isNaN(dt.getTime()) ? new Date() : dt,
+        date: Number.isNaN(dt.getTime()) ? new Date(nowMs) : dt,
         inferred: false,
       };
     }
     if (timeMode === 'auto45') {
       return {
-        date: new Date(Date.now() - 45 * 60 * 1000),
+        date: new Date(nowMs - 45 * 60 * 1000),
         inferred: true,
       };
     }
     return {
-      date: new Date(Date.now() - minutesAgo * 60 * 1000),
+      date: new Date(nowMs - minutesAgo * 60 * 1000),
       inferred: false,
     };
-  }, [timeMode, customDate, customTime, minutesAgo]);
+  }, [timeMode, customDate, customTime, minutesAgo, nowMs]);
+
+  const timePreviewLabel = useMemo(() => {
+    const clockStr = formatClockTime(resolvedStart.date, child?.timezone);
+    const crossedDay = toLocalDateInputValue(resolvedStart.date) !== toLocalDateInputValue(new Date(nowMs));
+    const dateStr = resolvedStart.date.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+    });
+    if (timeMode === 'auto45') {
+      return crossedDay
+        ? `~45m ago (auto · ${clockStr} · ${dateStr})`
+        : `~45m ago (auto · ${clockStr})`;
+    }
+    if (timeMode === 'custom') {
+      return crossedDay ? `${clockStr} · ${dateStr}` : clockStr;
+    }
+    const relStr = `${formatDurationMs(minutesAgo * 60_000)} ago`;
+    return crossedDay ? `${clockStr} (${relStr} · ${dateStr})` : `${clockStr} (${relStr})`;
+  }, [resolvedStart.date, child?.timezone, nowMs, timeMode, minutesAgo]);
 
   const carryOverExpiredForStart = useMemo(() => {
     if (!pendingCarryOver) return false;
@@ -225,6 +252,27 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
 
   const displayBottleVal = (ml: number) =>
     volUnit === 'oz' ? String(mlToLogOz(ml)) : String(roundClean(ml, 1));
+
+  const handleToggleScaleMode = () => {
+    if (!scaleMode) {
+      // Adopt a freshly typed positive value (e.g. 178) into scale weight without clearing
+      const raw = lastNfRawRef.current.trim();
+      const parsed = Number(raw);
+      if (nfEditedWhileOffRef.current && raw && Number.isFinite(parsed) && parsed > 0) {
+        setScaleWeightG(raw);
+      }
+      setScaleMode(true);
+      return;
+    }
+
+    // Exiting scale mode: carry valid leftover into normal input, and keep scaleWeightG & tare intact
+    nfEditedWhileOffRef.current = false;
+    if (scaleResult?.status === 'ok') {
+      setNotFinishedMl(scaleResult.ml);
+      lastNfRawRef.current = String(scaleResult.ml);
+    }
+    setScaleMode(false);
+  };
 
   const handleToggleTimer = () => {
     if (timerStartMs) {
@@ -323,8 +371,11 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
       setScaleMode(false);
       setScaleWeightG('');
       setSelectedTareLabel(null);
+      lastNfRawRef.current = '';
+      nfEditedWhileOffRef.current = false;
       setTimeMode('auto45');
       setMinutesAgo(45);
+      setNowMs(Date.now());
       if (leftoverActionToSubmit === 'tubed' || leftoverActionToSubmit === 'discarded') {
         setDefaultLeftoverAction(leftoverActionToSubmit);
         setFeedLeftoverAction(leftoverActionToSubmit);
@@ -617,11 +668,7 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
                   type="button"
                   className={scaleMode ? 'log-scale-toggle active' : 'log-scale-toggle'}
                   aria-pressed={scaleMode}
-                  onClick={() => {
-                    setScaleMode((v) => !v);
-                    setScaleWeightG('');
-                    setSelectedTareLabel(null);
-                  }}
+                  onClick={handleToggleScaleMode}
                 >
                   Scale (g)
                 </button>
@@ -636,7 +683,12 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
                   if (scaleMode) {
                     setScaleWeightG((v) => String(Math.max(0, (Number(v) || 0) - 1)));
                   } else {
-                    setNotFinishedMl((v) => Math.max(0, roundClean(v - nfStepMl, 1)));
+                    setNotFinishedMl((v) => {
+                      const next = Math.max(0, roundClean(v - nfStepMl, 1));
+                      lastNfRawRef.current = displayBottleVal(next);
+                      nfEditedWhileOffRef.current = true;
+                      return next;
+                    });
                   }
                 }}
               >
@@ -655,6 +707,8 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
                   if (scaleMode) {
                     setScaleWeightG(e.target.value);
                   } else {
+                    lastNfRawRef.current = e.target.value;
+                    nfEditedWhileOffRef.current = true;
                     const num = Number(e.target.value);
                     setNotFinishedMl(Number.isFinite(num) ? Math.max(0, volUnit === 'oz' ? logOzToMl(num) : num) : 0);
                   }
@@ -667,7 +721,12 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
                   if (scaleMode) {
                     setScaleWeightG((v) => String((Number(v) || 0) + 1));
                   } else {
-                    setNotFinishedMl((v) => roundClean(v + nfStepMl, 1));
+                    setNotFinishedMl((v) => {
+                      const next = roundClean(v + nfStepMl, 1);
+                      lastNfRawRef.current = displayBottleVal(next);
+                      nfEditedWhileOffRef.current = true;
+                      return next;
+                    });
                   }
                 }}
               >
@@ -691,7 +750,11 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
                       ]
                         .filter(Boolean)
                         .join(' ')}
-                      onClick={() => setNotFinishedMl(ml)}
+                      onClick={() => {
+                        lastNfRawRef.current = String(preset);
+                        nfEditedWhileOffRef.current = true;
+                        setNotFinishedMl(ml);
+                      }}
                     >
                       {preset === 0 ? '0 · All Finished' : preset}
                     </button>
@@ -872,13 +935,7 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
           <div className="log-field">
             <div className="log-field-head">
               <span className="log-label">Time Started</span>
-              <span className="log-time-preview">
-                {timeMode === 'auto45'
-                  ? '~45m ago (auto)'
-                  : timeMode === 'custom'
-                    ? `${customDate} ${customTime}`
-                    : `${minutesAgo}m ago`}
-              </span>
+              <span className="log-time-preview">{timePreviewLabel}</span>
             </div>
 
             <div className="log-chips log-chips-tight">
