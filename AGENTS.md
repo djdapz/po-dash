@@ -106,7 +106,9 @@ Context and invariants for coding agents working on this dashboard.
   - **Global `user-select: none`** on `body` (prevents accidental mobile text highlighting when scrubbing/tapping), with explicit `user-select: text` on numeric text inputs (`.fort-num`).
   - **At most one tooltip open across the entire page** (`singleTooltipPlugin`) + **tap outside any canvas or press `Escape` to dismiss** (`dismissAllTooltips`).
   - **Auto light/dark mode** via `prefers-color-scheme` with manual toggle persisted in `localStorage('po-theme')`.
-- **Git Workflow Gotcha:** User's `~/.ssh/id_ed25519` has a passphrase and `gh` CLI is not installed — never run interactive `git push` or hanging `ssh` checks. Commit locally and let the user push (`git push` or IDE `⌘⇧K`).
+- **Git Workflow Rules:**
+  - **Linear history only — NEVER merge or squash:** NEVER do pull merges, merge commits, or squash merges. Always rebase (`git pull --rebase`, `git rebase`, and rebase-and-merge) to preserve the full linear commit log. Keep `git config pull.rebase true` set locally.
+  - **No interactive pushes:** User's `~/.ssh/id_ed25519` has a passphrase and `gh` CLI is not installed — never run interactive `git push` or hanging `ssh` checks. Commit locally and let the user push (`git push` or IDE `⌘⇧K`).
 
 ---
 
