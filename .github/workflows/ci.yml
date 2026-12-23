@@ -103,8 +103,6 @@ jobs:
     needs: [build]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    outputs:
-      service_url: ${{ steps.smoke.outputs.service_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -169,11 +167,9 @@ jobs:
             --set-env-vars="^@^CLOUD_SQL_INSTANCE=${{ secrets.CLOUD_SQL_INSTANCE }}@DB_NAME=${{ secrets.DB_NAME }}@DB_USER=${{ secrets.DB_USER }}@DB_PASSWORD=${{ secrets.DB_PASSWORD }}@CORS_ORIGINS=https://djdapz.github.io,http://localhost:5173,http://127.0.0.1:5173@DEFAULT_CHILD_SLUG=siena"
 
       - name: Smoke-test deployed health endpoint
-        id: smoke
         run: |
           SERVICE_URL="$(gcloud run services describe "${{ secrets.CLOUD_RUN_SERVICE }}" --region="${{ secrets.GCP_REGION }}" --format='value(status.url)')"
           echo "Deployed API URL: ${SERVICE_URL}"
-          echo "service_url=${SERVICE_URL}" >> "$GITHUB_OUTPUT"
           curl -fsS --retry 5 --retry-delay 2 "${SERVICE_URL}/api/health"
 
   deploy_web:
@@ -191,6 +187,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -199,10 +203,15 @@ jobs:
       - run: npm ci
       - run: npm --workspace @po/shared run build
 
-      - name: Build @po/web SPA
-        env:
-          VITE_API_BASE_URL: ${{ needs.deploy.outputs.service_url }}
-        run: npm --workspace @po/web run build
+      - name: Resolve Cloud Run URL and build @po/web SPA
+        run: |
+          SERVICE_URL="$(gcloud run services describe "${{ secrets.CLOUD_RUN_SERVICE }}" --region="${{ secrets.GCP_REGION }}" --format='value(status.url)')"
+          if [ -z "${SERVICE_URL}" ] || [[ "${SERVICE_URL}" != https://* ]]; then
+            echo "::error::Failed to resolve Cloud Run service URL"
+            exit 1
+          fi
+          VITE_API_BASE_URL="${SERVICE_URL}" npm --workspace @po/web run build
+          grep -qF "${SERVICE_URL}" apps/web/dist/assets/*.js
 
       - name: Verify /log.html bookmark redirect exists
         run: test -f apps/web/dist/log.html
