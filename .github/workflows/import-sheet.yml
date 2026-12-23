@@ -1,0 +1,95 @@
+name: Import Historical Google Sheet
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run parity check without writing to Cloud SQL'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: import-sheet
+  cancel-in-progress: false
+
+jobs:
+  import:
+    name: Backfill Sheet -> Cloud SQL & Verify Parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm --workspace @po/shared run build
+
+      - name: Dry-run import & parity check
+        if: ${{ inputs.dry_run }}
+        run: node scripts/import-sheet.mjs --dry-run
+
+      - name: Authenticate to Google Cloud
+        if: ${{ !inputs.dry_run }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up gcloud CLI
+        if: ${{ !inputs.dry_run }}
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Start Cloud SQL Auth Proxy
+        if: ${{ !inputs.dry_run }}
+        run: |
+          curl -fsSL -o cloud-sql-proxy \
+            https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.14.3/cloud-sql-proxy.linux.amd64
+          chmod +x cloud-sql-proxy
+          ./cloud-sql-proxy --address 127.0.0.1 --port 5432 "${{ secrets.CLOUD_SQL_INSTANCE }}" > /tmp/proxy.log 2>&1 &
+          echo $! > /tmp/proxy.pid
+          for i in $(seq 1 30); do
+            if (echo > /dev/tcp/127.0.0.1/5432) >/dev/null 2>&1; then
+              echo "Cloud SQL Auth Proxy ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/proxy.log
+          exit 1
+
+      - name: Import historical Google Sheet into Cloud SQL (idempotent)
+        if: ${{ !inputs.dry_run }}
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '5432'
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: node scripts/import-sheet.mjs
+
+      - name: Verify parity against Cloud SQL
+        if: ${{ !inputs.dry_run }}
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '5432'
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: node scripts/verify-parity.mjs --db
+
+      - name: Stop Cloud SQL Auth Proxy
+        if: always()
+        run: |
+          if [ -f /tmp/proxy.pid ]; then
+            kill "$(cat /tmp/proxy.pid)" || true
+          fi
+
+      - name: Verify parity against live Cloud Run API
+        if: ${{ !inputs.dry_run }}
+        run: |
+          SERVICE_URL="$(gcloud run services describe "${{ secrets.CLOUD_RUN_SERVICE }}" --region="${{ secrets.GCP_REGION }}" --format='value(status.url)')"
+          echo "Checking parity against: ${SERVICE_URL}"
+          node scripts/verify-parity.mjs --api-url "${SERVICE_URL}"

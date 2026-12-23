@@ -47,12 +47,20 @@ async function loadDbDailyViaPostgres(childSlug) {
   pg.types.setTypeParser(1082, (v) => v);
   const pool = process.env.DATABASE_URL
     ? new pg.Pool({ connectionString: process.env.DATABASE_URL })
-    : new pg.Pool({
-        host: `/cloudsql/${process.env.CLOUD_SQL_INSTANCE}`,
-        database: process.env.DB_NAME ?? 'siena_po',
-        user: process.env.DB_USER ?? 'siena_po_app',
-        password: process.env.DB_PASSWORD ?? '',
-      });
+    : process.env.DB_HOST
+      ? new pg.Pool({
+          host: process.env.DB_HOST,
+          port: Number(process.env.DB_PORT ?? '5432'),
+          database: process.env.DB_NAME ?? 'siena_po',
+          user: process.env.DB_USER ?? 'siena_po_app',
+          password: process.env.DB_PASSWORD ?? '',
+        })
+      : new pg.Pool({
+          host: `/cloudsql/${process.env.CLOUD_SQL_INSTANCE}`,
+          database: process.env.DB_NAME ?? 'siena_po',
+          user: process.env.DB_USER ?? 'siena_po_app',
+          password: process.env.DB_PASSWORD ?? '',
+        });
 
   try {
     const childRes = await pool.query('SELECT id FROM children WHERE slug = $1 LIMIT 1', [

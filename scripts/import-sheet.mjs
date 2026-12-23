@@ -47,6 +47,15 @@ function createPgPool() {
   if (process.env.DATABASE_URL) {
     return new pg.Pool({ connectionString: process.env.DATABASE_URL });
   }
+  if (process.env.DB_HOST) {
+    return new pg.Pool({
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT ?? '5432'),
+      database: process.env.DB_NAME ?? 'siena_po',
+      user: process.env.DB_USER ?? 'siena_po_app',
+      password: process.env.DB_PASSWORD ?? '',
+    });
+  }
   if (process.env.CLOUD_SQL_INSTANCE) {
     return new pg.Pool({
       host: `/cloudsql/${process.env.CLOUD_SQL_INSTANCE}`,
@@ -55,7 +64,7 @@ function createPgPool() {
       password: process.env.DB_PASSWORD ?? '',
     });
   }
-  throw new Error('Set DATABASE_URL (or CLOUD_SQL_INSTANCE + DB_NAME/DB_USER/DB_PASSWORD).');
+  throw new Error('Set DATABASE_URL, DB_HOST + DB_*, or CLOUD_SQL_INSTANCE + DB_*.');
 }
 
 async function main() {
