@@ -573,6 +573,41 @@ describe('Real API -> PostgreSQL stack integration', () => {
       issues: unknown[];
     };
     assert.equal(allList.issues.length, 0);
+
+    // Top-down priority ordering & transactional reorder
+    const createIssue = async (title: string) => {
+      const r = await fetch(`${baseUrl}/api/issues`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title }),
+      });
+      assert.equal(r.status, 201);
+      return ((await r.json()) as { issue: { id: string; title: string; sortOrder: number } })
+        .issue;
+    };
+    const first = await createIssue('Priority A');
+    const second = await createIssue('Priority B');
+    const third = await createIssue('Priority C');
+    assert.ok(first.sortOrder < second.sortOrder && second.sortOrder < third.sortOrder);
+
+    const reorderRes = await fetch(`${baseUrl}/api/issues/reorder`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ issueIds: [third.id, first.id, second.id] }),
+    });
+    assert.equal(reorderRes.status, 200);
+
+    const afterReorder = (await (await fetch(`${baseUrl}/api/issues?status=open`)).json()) as {
+      issues: { title: string; sortOrder: number }[];
+    };
+    assert.deepEqual(
+      afterReorder.issues.map((i) => i.title),
+      ['Priority C', 'Priority A', 'Priority B']
+    );
+    assert.deepEqual(
+      afterReorder.issues.map((i) => i.sortOrder),
+      [10, 20, 30]
+    );
   });
 
   it('imports Sheet CSV idempotently into Postgres and passes verify-parity.mjs against live API and DB', async () => {

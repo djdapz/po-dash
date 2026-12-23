@@ -319,4 +319,64 @@ describe('@po/api HTTP endpoints', () => {
       400
     );
   });
+
+  it('reorders app backlog issues top-down and rejects invalid reorder payloads', async () => {
+    const { app } = makeTestApp();
+    const create = async (title: string) => {
+      const res = await app.request('/api/issues', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title }),
+      });
+      assert.equal(res.status, 201);
+      return ((await res.json()) as { issue: { id: string; title: string; sortOrder: number } })
+        .issue;
+    };
+
+    const a = await create('First');
+    const b = await create('Second');
+    const c = await create('Third');
+    assert.ok(a.sortOrder < b.sortOrder && b.sortOrder < c.sortOrder);
+
+    const reorderRes = await app.request('/api/issues/reorder', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ issueIds: [c.id, a.id, b.id] }),
+    });
+    assert.equal(reorderRes.status, 200);
+    const reordered = ((await reorderRes.json()) as { issues: { id: string; title: string }[] })
+      .issues;
+    assert.deepEqual(
+      reordered.map((i) => i.title),
+      ['Third', 'First', 'Second']
+    );
+
+    const listRes = await app.request('/api/issues');
+    const listed = ((await listRes.json()) as { issues: { title: string }[] }).issues;
+    assert.deepEqual(
+      listed.map((i) => i.title),
+      ['Third', 'First', 'Second']
+    );
+
+    assert.equal(
+      (
+        await app.request('/api/issues/reorder', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ issueIds: [] }),
+        })
+      ).status,
+      400
+    );
+    assert.equal(
+      (
+        await app.request('/api/issues/reorder', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ issueIds: [a.id, a.id] }),
+        })
+      ).status,
+      400
+    );
+  });
 });

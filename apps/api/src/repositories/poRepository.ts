@@ -63,6 +63,7 @@ export interface PoRepository {
   listIssues(status?: IssueStatus): Promise<AppIssue[]>;
   createIssue(input: CreateIssueInput): Promise<AppIssue>;
   updateIssue(issueId: string, input: UpdateIssueInput): Promise<AppIssue | null>;
+  reorderIssues(issueIds: string[]): Promise<AppIssue[]>;
   softDeleteIssue(issueId: string): Promise<AppIssue | null>;
 }
 
@@ -176,6 +177,7 @@ function mapIssueRow(row: Record<string, unknown>): AppIssue {
     details: row.details === null || row.details === undefined ? null : String(row.details),
     category: String(row.category) as IssueCategory,
     status: String(row.status) as IssueStatus,
+    sortOrder: Number(row.sort_order ?? 0),
     pagePath: row.page_path === null || row.page_path === undefined ? null : String(row.page_path),
     userAgent:
       row.user_agent === null || row.user_agent === undefined ? null : String(row.user_agent),
@@ -580,7 +582,7 @@ export function createPgRepository(pool: DbPool): PoRepository {
       const res = await pool.query(
         `SELECT * FROM app_issues
          ${where}
-         ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC, created_at DESC, id DESC`,
+         ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC, sort_order ASC, created_at ASC, id ASC`,
         params
       );
       return res.rows.map(mapIssueRow);
@@ -594,8 +596,12 @@ export function createPgRepository(pool: DbPool): PoRepository {
 
       if (input.id) {
         const res = await pool.query(
-          `INSERT INTO app_issues (id, title, details, category, page_path, user_agent)
-           VALUES ($1, $2, $3, $4, $5, $6)
+          `INSERT INTO app_issues (id, title, details, category, sort_order, page_path, user_agent)
+           VALUES (
+             $1, $2, $3, $4,
+             (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM app_issues WHERE deleted_at IS NULL),
+             $5, $6
+           )
            ON CONFLICT (id) DO NOTHING
            RETURNING *`,
           [input.id, input.title, details, category, pagePath, userAgent]
@@ -609,8 +615,12 @@ export function createPgRepository(pool: DbPool): PoRepository {
       }
 
       const res = await pool.query(
-        `INSERT INTO app_issues (title, details, category, page_path, user_agent)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO app_issues (title, details, category, sort_order, page_path, user_agent)
+         VALUES (
+           $1, $2, $3,
+           (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM app_issues WHERE deleted_at IS NULL),
+           $4, $5
+         )
          RETURNING *`,
         [input.title, details, category, pagePath, userAgent]
       );
@@ -658,6 +668,23 @@ export function createPgRepository(pool: DbPool): PoRepository {
         params
       );
       return res.rows[0] ? mapIssueRow(res.rows[0]) : null;
+    },
+
+    async reorderIssues(issueIds: string[]) {
+      return withTransaction(pool, async (client) => {
+        for (let i = 0; i < issueIds.length; i++) {
+          await client.query(
+            'UPDATE app_issues SET sort_order = $1 WHERE id = $2 AND deleted_at IS NULL',
+            [(i + 1) * 10, issueIds[i]]
+          );
+        }
+        const res = await client.query(
+          `SELECT * FROM app_issues
+           WHERE deleted_at IS NULL
+           ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC, sort_order ASC, created_at ASC, id ASC`
+        );
+        return res.rows.map(mapIssueRow);
+      });
     },
 
     async softDeleteIssue(issueId: string) {

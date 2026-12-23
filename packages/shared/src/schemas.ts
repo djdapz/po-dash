@@ -210,6 +210,7 @@ export const AppIssueSchema = z.object({
   details: z.string().nullable(),
   category: IssueCategorySchema,
   status: IssueStatusSchema,
+  sortOrder: z.number().int(),
   pagePath: z.string().nullable(),
   userAgent: z.string().nullable(),
   createdAt: IsoDateTimeSchema,
@@ -236,3 +237,14 @@ export const UpdateIssueInputSchema = z.object({
   status: IssueStatusSchema.optional(),
 });
 export type UpdateIssueInput = z.infer<typeof UpdateIssueInputSchema>;
+
+export const ReorderIssuesInputSchema = z.object({
+  issueIds: z
+    .array(z.string().uuid())
+    .min(1, 'Provide at least one issue ID')
+    .max(500)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: 'Issue IDs must be unique',
+    }),
+});
+export type ReorderIssuesInput = z.infer<typeof ReorderIssuesInputSchema>;

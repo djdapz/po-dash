@@ -161,3 +161,10 @@ export function deleteIssue(id: string): Promise<{ issue: AppIssue }> {
     method: 'DELETE',
   });
 }
+
+export function reorderIssues(issueIds: string[]): Promise<{ issues: AppIssue[] }> {
+  return apiJson<{ issues: AppIssue[] }>('/api/issues/reorder', {
+    method: 'PUT',
+    body: JSON.stringify({ issueIds }),
+  });
+}

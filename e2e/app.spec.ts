@@ -237,3 +237,38 @@ test('shows resolved time preview, preserves entered scale weight, and wraps cha
   await expect(scrollWrap).toBeVisible();
   await expect(scrollWrap).toHaveCSS('overflow-x', 'auto');
 });
+
+test('reorders backlog issues top-down via drag-and-drop and nudge controls', async ({ page }) => {
+  for (const title of ['First story', 'Second story', 'Third story']) {
+    const res = await page.request.post('/api/issues', { data: { title } });
+    expect(res.ok()).toBe(true);
+  }
+
+  await page.goto('/#/backlog');
+  const titles = page.locator('.backlog-item-title');
+  await expect(titles).toHaveText(['First story', 'Second story', 'Third story']);
+  await expect(page.locator('.backlog-rank-badge')).toHaveText(['#1', '#2', '#3']);
+
+  // Drag Third story's grip handle above First story
+  const handle = page.getByRole('button', { name: 'Drag to reorder Third story' });
+  const firstCard = page.locator('.backlog-item', { hasText: 'First story' });
+  const handleBox = await handle.boundingBox();
+  const firstBox = await firstCard.boundingBox();
+  expect(handleBox).not.toBeNull();
+  expect(firstBox).not.toBeNull();
+
+  await page.mouse.move(handleBox!.x + handleBox!.width / 2, handleBox!.y + handleBox!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(firstBox!.x + 20, firstBox!.y + 10, { steps: 14 });
+  await page.mouse.up();
+
+  await expect(titles).toHaveText(['Third story', 'First story', 'Second story']);
+  await page.reload();
+  await expect(titles).toHaveText(['Third story', 'First story', 'Second story']);
+
+  // Nudge Third story down one slot via quick button
+  await page.getByRole('button', { name: 'Move down Third story' }).click();
+  await expect(titles).toHaveText(['First story', 'Third story', 'Second story']);
+  await page.reload();
+  await expect(titles).toHaveText(['First story', 'Third story', 'Second story']);
+});

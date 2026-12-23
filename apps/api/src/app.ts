@@ -7,6 +7,7 @@ import {
   CreateIssueInputSchema,
   CreateWeightInputSchema,
   IssueStatusSchema,
+  ReorderIssuesInputSchema,
   ReplaceBottleTaresInputSchema,
   UpdateFeedInputSchema,
   UpdateIssueInputSchema,
@@ -266,6 +267,13 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     const input = CreateIssueInputSchema.parse(body);
     const issue = await repo.createIssue(input);
     return c.json({ issue }, 201);
+  });
+
+  app.put('/api/issues/reorder', async (c) => {
+    const body = await c.req.json();
+    const input = ReorderIssuesInputSchema.parse(body);
+    const issues = await repo.reorderIssues(input.issueIds);
+    return c.json({ issues });
   });
 
   app.patch('/api/issues/:id', async (c) => {

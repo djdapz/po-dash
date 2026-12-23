@@ -518,6 +518,72 @@
   color: var(--text-muted);
 }
 
+.backlog-hint {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.backlog-drag-handle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  flex-shrink: 0;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.backlog-drag-handle:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.backlog-drag-handle:active {
+  cursor: grabbing;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.backlog-rank-badge {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+}
+
+.backlog-item.is-dragging {
+  position: relative;
+  z-index: 20;
+  border-color: var(--accent);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.2);
+  user-select: none;
+}
+
+.backlog-nudge-btn {
+  padding: 6px 8px;
+  min-width: 28px;
+}
+
+.backlog-nudge-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .chart-scroll {
   width: 100%;
   height: 100%;

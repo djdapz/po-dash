@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  AppIssue,
   CreateFeedInput,
   CreateIssueInput,
   CreateWeightInput,
@@ -19,6 +20,7 @@ import {
   fetchBootstrap,
   fetchFeeds,
   fetchIssues,
+  reorderIssues,
   replaceBottleTares,
   restoreFeed,
   updateFeed,
@@ -182,6 +184,45 @@ export function useDeleteIssue() {
   return useMutation({
     mutationFn: (id: string) => deleteIssue(id),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: QUERY_KEYS.issues });
+    },
+  });
+}
+
+export function useReorderIssues() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (issueIds: string[]) => reorderIssues(issueIds),
+    onMutate: async (issueIds: string[]) => {
+      await qc.cancelQueries({ queryKey: QUERY_KEYS.issues });
+      const prev = qc.getQueryData<{ issues: AppIssue[] }>(QUERY_KEYS.issues);
+      if (prev) {
+        const orderMap = new Map(issueIds.map((id, idx) => [id, (idx + 1) * 10]));
+        const nextIssues = prev.issues
+          .map((item) =>
+            orderMap.has(item.id) ? { ...item, sortOrder: orderMap.get(item.id)! } : item
+          )
+          .sort((a, b) => {
+            const rankDiff = (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1);
+            if (rankDiff !== 0) return rankDiff;
+            if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+            const timeDiff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+            if (timeDiff !== 0) return timeDiff;
+            return a.id.localeCompare(b.id);
+          });
+        qc.setQueryData<{ issues: AppIssue[] }>(QUERY_KEYS.issues, { issues: nextIssues });
+      }
+      return { prev };
+    },
+    onError: (_err, _issueIds, ctx) => {
+      if (ctx?.prev) {
+        qc.setQueryData(QUERY_KEYS.issues, ctx.prev);
+      }
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(QUERY_KEYS.issues, data);
+    },
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: QUERY_KEYS.issues });
     },
   });

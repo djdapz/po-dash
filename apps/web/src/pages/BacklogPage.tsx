@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { IssueCategory } from '@po/shared';
 import { Topbar } from '../components/Topbar';
-import { useDeleteIssue, useIssues, useUpdateIssue } from '../lib/queries';
+import { useDeleteIssue, useIssues, useReorderIssues, useUpdateIssue } from '../lib/queries';
 
 interface BacklogPageProps {
   theme: 'light' | 'dark';
@@ -11,6 +11,14 @@ interface BacklogPageProps {
 }
 
 type FilterMode = 'open' | 'done' | 'all';
+
+interface DragState {
+  id: string;
+  pointerId: number;
+  startClientY: number;
+  initialOrder: string[];
+  currentOrder: string[];
+}
 
 const CATEGORY_META: Record<IssueCategory, { label: string; chipClass: string }> = {
   bug: { label: 'Bug', chipClass: 'web-chip web-chip-danger' },
@@ -29,6 +37,14 @@ function formatCreatedAt(iso: string): string {
   });
 }
 
+function ordersEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export function BacklogPage({
   theme,
   onToggleTheme,
@@ -36,20 +52,158 @@ export function BacklogPage({
   onReportIssue,
 }: BacklogPageProps) {
   const [filter, setFilter] = useState<FilterMode>('open');
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [draftOpenOrder, setDraftOpenOrder] = useState<string[] | null>(null);
+
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<DragState | null>(null);
+
   const issuesQuery = useIssues();
   const updateIssueMut = useUpdateIssue();
   const deleteIssueMut = useDeleteIssue();
+  const reorderIssueMut = useReorderIssues();
 
   const issues = issuesQuery.data?.issues ?? [];
-  const openCount = useMemo(() => issues.filter((i) => i.status === 'open').length, [issues]);
-  const doneCount = useMemo(() => issues.filter((i) => i.status === 'done').length, [issues]);
+
+  const openIssues = useMemo(() => {
+    const baseOpen = issues.filter((i) => i.status === 'open');
+    if (!draftOpenOrder) return baseOpen;
+    const byId = new Map(baseOpen.map((i) => [i.id, i]));
+    const ordered = draftOpenOrder
+      .map((id) => byId.get(id))
+      .filter((item): item is (typeof baseOpen)[number] => Boolean(item));
+    // Append any item not yet in draftOpenOrder (safety fallback)
+    for (const item of baseOpen) {
+      if (!draftOpenOrder.includes(item.id)) ordered.push(item);
+    }
+    return ordered;
+  }, [issues, draftOpenOrder]);
+
+  const doneIssues = useMemo(() => issues.filter((i) => i.status === 'done'), [issues]);
+  const openCount = openIssues.length;
+  const doneCount = doneIssues.length;
 
   const filteredIssues = useMemo(() => {
-    if (filter === 'all') return issues;
-    return issues.filter((i) => i.status === filter);
-  }, [issues, filter]);
+    if (filter === 'open') return openIssues;
+    if (filter === 'done') return doneIssues;
+    return [...openIssues, ...doneIssues];
+  }, [filter, openIssues, doneIssues]);
 
   const syncStatus = issuesQuery.error ? 'error' : issuesQuery.isFetching ? 'syncing' : 'live';
+
+  const commitOrderIfChanged = (nextOrder: string[], prevOrder: string[]) => {
+    if (!ordersEqual(nextOrder, prevOrder)) {
+      reorderIssueMut.mutate(nextOrder);
+    }
+  };
+
+  const nudgeIssue = (issueId: string, delta: -1 | 1) => {
+    const currentOrder = openIssues.map((i) => i.id);
+    const idx = currentOrder.indexOf(issueId);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= currentOrder.length) return;
+    const nextOrder = [...currentOrder];
+    const [moved] = nextOrder.splice(idx, 1);
+    nextOrder.splice(targetIdx, 0, moved);
+    commitOrderIfChanged(nextOrder, currentOrder);
+  };
+
+  const handleDragStart = (e: React.PointerEvent<HTMLButtonElement>, issueId: string) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (openIssues.length < 2) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Pointer capture may be unsupported in synthetic environments
+    }
+    const initialOrder = openIssues.map((i) => i.id);
+    dragStateRef.current = {
+      id: issueId,
+      pointerId: e.pointerId,
+      startClientY: e.clientY,
+      initialOrder,
+      currentOrder: [...initialOrder],
+    };
+    setDraggingId(issueId);
+    setDragOffsetY(0);
+    setDraftOpenOrder([...initialOrder]);
+  };
+
+  const handleDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    const listEl = listRef.current;
+    if (!listEl) return;
+
+    const getEl = (id: string) =>
+      listEl.querySelector<HTMLElement>(`[data-open-issue-id="${id}"]`);
+
+    const curIdx = st.currentOrder.indexOf(st.id);
+    const curEl = getEl(st.id);
+    if (curIdx >= 0 && curEl) {
+      const curRect = curEl.getBoundingClientRect();
+      const currentOffset = e.clientY - st.startClientY;
+      const curLayoutTop = curRect.top - currentOffset;
+      const curLayoutBottom = curRect.bottom - currentOffset;
+
+      if (curIdx > 0) {
+        const aboveId = st.currentOrder[curIdx - 1];
+        const aboveEl = getEl(aboveId);
+        // Ensure DOM matches currentOrder before allowing another swap
+        if (
+          aboveEl &&
+          (aboveEl.compareDocumentPosition(curEl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+        ) {
+          const aboveRect = aboveEl.getBoundingClientRect();
+          if (e.clientY < aboveRect.top + aboveRect.height / 2) {
+            const nextOrder = [...st.currentOrder];
+            [nextOrder[curIdx - 1], nextOrder[curIdx]] = [nextOrder[curIdx], nextOrder[curIdx - 1]];
+            st.currentOrder = nextOrder;
+            st.startClientY -= curLayoutTop - aboveRect.top;
+            setDraftOpenOrder(nextOrder);
+          }
+        }
+      }
+
+      if (curIdx < st.currentOrder.length - 1) {
+        const belowId = st.currentOrder[curIdx + 1];
+        const belowEl = getEl(belowId);
+        if (
+          belowEl &&
+          (curEl.compareDocumentPosition(belowEl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+        ) {
+          const belowRect = belowEl.getBoundingClientRect();
+          if (e.clientY > belowRect.top + belowRect.height / 2) {
+            const nextOrder = [...st.currentOrder];
+            [nextOrder[curIdx], nextOrder[curIdx + 1]] = [nextOrder[curIdx + 1], nextOrder[curIdx]];
+            st.currentOrder = nextOrder;
+            st.startClientY += belowRect.bottom - curLayoutBottom;
+            setDraftOpenOrder(nextOrder);
+          }
+        }
+      }
+    }
+
+    setDragOffsetY(e.clientY - st.startClientY);
+  };
+
+  const handleDragEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore release errors
+    }
+    const { currentOrder, initialOrder } = st;
+    dragStateRef.current = null;
+    setDraggingId(null);
+    setDragOffsetY(0);
+    setDraftOpenOrder(null);
+    commitOrderIfChanged(currentOrder, initialOrder);
+  };
 
   return (
     <div className="app-shell">
@@ -105,6 +259,9 @@ export function BacklogPage({
               All ({issues.length})
             </button>
           </div>
+          {filter !== 'done' && openCount > 1 && (
+            <span className="backlog-hint">Drag ⋮⋮ to prioritize top-down</span>
+          )}
         </div>
 
         {issuesQuery.isLoading ? (
@@ -123,21 +280,88 @@ export function BacklogPage({
             </button>
           </div>
         ) : (
-          <div className="backlog-list">
+          <div ref={listRef} className="backlog-list">
             {filteredIssues.map((issue) => {
               const cat = CATEGORY_META[issue.category] ?? CATEGORY_META.bug;
               const isDone = issue.status === 'done';
+              const openIdx = isDone ? -1 : openIssues.findIndex((i) => i.id === issue.id);
+              const isDragging = draggingId === issue.id;
+
               return (
                 <article
                   key={issue.id}
-                  className={isDone ? 'backlog-item is-done' : 'backlog-item'}
+                  data-open-issue-id={isDone ? undefined : issue.id}
+                  className={[
+                    'backlog-item',
+                    isDone ? 'is-done' : '',
+                    isDragging ? 'is-dragging' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  style={isDragging ? { transform: `translateY(${dragOffsetY}px)` } : undefined}
                 >
                   <div className="backlog-item-head">
                     <div className="web-feed-tags">
+                      {!isDone && (
+                        <button
+                          type="button"
+                          className="backlog-drag-handle"
+                          aria-label={`Drag to reorder ${issue.title}`}
+                          title="Drag to reorder"
+                          onPointerDown={(e) => handleDragStart(e, issue.id)}
+                          onPointerMove={handleDragMove}
+                          onPointerUp={handleDragEnd}
+                          onPointerCancel={handleDragEnd}
+                        >
+                          <svg
+                            viewBox="0 0 16 16"
+                            width="14"
+                            height="14"
+                            fill="currentColor"
+                            aria-hidden="true"
+                          >
+                            <circle cx="5.5" cy="3.5" r="1.25" />
+                            <circle cx="10.5" cy="3.5" r="1.25" />
+                            <circle cx="5.5" cy="8" r="1.25" />
+                            <circle cx="10.5" cy="8" r="1.25" />
+                            <circle cx="5.5" cy="12.5" r="1.25" />
+                            <circle cx="10.5" cy="12.5" r="1.25" />
+                          </svg>
+                        </button>
+                      )}
+                      {!isDone && openIdx >= 0 && (
+                        <span className="backlog-rank-badge" aria-label={`Priority ${openIdx + 1}`}>
+                          #{openIdx + 1}
+                        </span>
+                      )}
                       <span className={cat.chipClass}>{cat.label}</span>
                       {isDone && <span className="web-chip web-chip-good">Done</span>}
                     </div>
                     <div className="backlog-item-actions">
+                      {!isDone && openCount > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            className="feed-action-btn backlog-nudge-btn"
+                            aria-label={`Move up ${issue.title}`}
+                            title="Move up"
+                            disabled={openIdx <= 0 || reorderIssueMut.isPending}
+                            onClick={() => nudgeIssue(issue.id, -1)}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="feed-action-btn backlog-nudge-btn"
+                            aria-label={`Move down ${issue.title}`}
+                            title="Move down"
+                            disabled={openIdx >= openCount - 1 || reorderIssueMut.isPending}
+                            onClick={() => nudgeIssue(issue.id, 1)}
+                          >
+                            ↓
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         className="feed-action-btn"
