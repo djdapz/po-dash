@@ -68,7 +68,7 @@ test('dashboard loads cleanly at mobile width without dream-feed column', async 
   await expect(page.getByText('3-Day Avg Intake')).toBeVisible();
   await expect(page.getByText('Latest Day % Held Down')).toBeVisible();
   await expect(page.getByRole('columnheader', { name: '9A–12A' })).toHaveCount(0);
-  await expect(page.getByText('Live')).toBeVisible();
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -87,14 +87,22 @@ test('logs a feed in Postgres and persists on Dashboard reload', async ({ page }
   await expect(page.getByText('Feed logged!')).toBeVisible();
 
   await page.getByRole('link', { name: /View Dashboard/ }).click();
-  await expect(page.getByText('100 mL digested')).toBeVisible();
+  await expect(page.getByText('100 mL digested', { exact: true })).toBeVisible();
   await expect(page.getByText('E2E test feed')).toBeVisible();
   await expect(page.getByRole('img', { name: 'Daily Intake vs Goal chart' })).toBeVisible();
   await expect(page.getByRole('img', { name: 'Emesis and % Held Down chart' })).toBeVisible();
 
   await page.reload();
-  await expect(page.getByText('100 mL digested')).toBeVisible();
+  await expect(page.getByText('100 mL digested', { exact: true })).toBeVisible();
   await expect(page.getByText('E2E test feed')).toBeVisible();
+
+  // Open collapsible Archival & Care Team Analysis drawer and verify all 5 tools render
+  await page.getByText('Archival & Care Team Analysis').click();
+  await expect(page.getByRole('heading', { name: 'Trial Decision Dials' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Fortification Impact/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '%PO Ranges by Day' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Emesis by Feed Window' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bottle & Nipple Comparison' })).toBeVisible();
 });
 
 test('handles carry-over bottle flow and clears 2-hour expiry banner', async ({ page }) => {
@@ -109,7 +117,7 @@ test('handles carry-over bottle flow and clears 2-hour expiry banner', async ({ 
   // Dashboard shows 2-hour carry-over banner
   await page.goto('/');
   await expect(page.getByLabel('Carry-over milk expiration')).toBeVisible();
-  await expect(page.getByText(/25 mL remaining/)).toBeVisible();
+  await expect(page.getByText(/25 mL carryover/)).toBeVisible();
 
   // Log continuation feed opting into carry-over + 40 mL fresh milk
   await page.goto('/#/log');

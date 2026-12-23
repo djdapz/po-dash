@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { gramsToLbsOz, type ChildProfile, type DailySummary, type WeightLog } from '@po/shared';
 import { computeTodayPace } from '../lib/dashboardMath';
-import { formatClockTime, formatShortDate, formatVol, formatVolNum, formatVolRange, type VolUnit } from '../lib/format';
+import { formatClockTime, formatDurationMs, formatShortDate, formatVol, formatVolNum, formatVolRange, type VolUnit } from '../lib/format';
 import { useCreateWeight, useDeleteWeight, useUpdateSettings } from '../lib/queries';
 
 interface HeroIntakeCardProps {
@@ -58,14 +58,9 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
   const clockTickPct = Math.max(10, Math.min(88, expectedPct));
   const lurieTargetNum = formatVolNum(child.nicuDailyGoalMl, volUnit);
 
-  const badgeClass =
-    pace.statusKind === 'good'
-      ? 'kpi-badge is-good'
-      : pace.statusKind === 'warn'
-        ? 'kpi-badge is-warn'
-        : pace.statusKind === 'danger'
-          ? 'kpi-badge is-danger'
-          : 'kpi-badge';
+  const badgeClass = `kpi-badge ${pace.statusClass}`;
+  const timeLeftStr = formatDurationMs(pace.remainingMs);
+  const isEveningOrOvernight = pace.elapsedMinutes >= 14 * 60 || pace.digestedMl >= pace.daytimeTargetMl;
 
   const planLabel =
     child.overnightFeedsPlanned === 0
@@ -92,7 +87,7 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
           aria-expanded={openDrawer === 'weight'}
           onClick={() => toggleDrawer('weight')}
         >
-          <span>{latestWeightGrams} g</span>
+          <span>{latestWeightGrams} g · {weightDisplay.lbs} lb {weightDisplay.oz.toFixed(1)} oz</span>
           <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <polyline points="4 6 8 10 12 6" />
           </svg>
@@ -229,24 +224,58 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
             <div className="kpi-hero-divider" aria-hidden="true" />
             <div className="kpi-hero-stat">
               <span className="kpi-hero-stat-label">Calories</span>
-              <span className="kpi-value kpi-hero-value-sec">{Math.round(pace.digestedKcal)} kcal</span>
+              <span className="kpi-value kpi-hero-value-sec">
+                {pace.hasKcal ? `${Math.round(pace.digestedKcal)} kcal` : '—'}
+              </span>
             </div>
           </div>
           <div className="kpi-meta">
-            {pace.deltaMl >= 0
-              ? `${formatVol(pace.deltaMl, volUnit)} ahead of weighted pace`
-              : `${formatVol(Math.abs(pace.deltaMl), volUnit)} behind weighted pace`}
+            {pace.isFreshCycleEmpty
+              ? 'New 7 AM cycle started'
+              : `${pace.activeFeeds.length} feed${pace.activeFeeds.length === 1 ? '' : 's'} • ${
+                  pace.deltaMl >= 0
+                    ? `${formatVol(pace.deltaMl, volUnit)} ahead`
+                    : `${formatVol(Math.abs(pace.deltaMl), volUnit)} behind`
+                } of ${nowTimeLabel} pace (~${formatVol(pace.paceTargetMl, volUnit)})`}
           </div>
         </div>
 
-        <div className="kpi-hero-need">
+        <div className={pace.neededMl <= 0 ? 'kpi-hero-need is-met' : 'kpi-hero-need is-need'}>
           {pace.neededMl <= 0 ? (
-            <div className="kpi-submeta"><strong>Daily min goal reached!</strong></div>
+            <>
+              <span className="kpi-need-kicker">Daily Min Reached</span>
+              <span className="kpi-need-val">
+                ✓ {formatVolNum(guideline.mlMin, volUnit)}+ {volUnit === 'ml' ? 'mL' : 'oz'} met
+              </span>
+              <span className="kpi-need-sub">
+                {pace.mlToMax > 0
+                  ? `${timeLeftStr} to 7 AM reset • +${formatVol(pace.mlToMax, volUnit)} to max (${guideline.kcalMin}–${guideline.kcalMax} kcal)`
+                  : `${timeLeftStr} to 7 AM reset • ${Math.round(pace.digestedMl / guideline.weightKg)} mL/kg`}
+              </span>
+            </>
           ) : (
-            <div className="kpi-submeta">
-              <strong>{formatVol(pace.neededMl, volUnit)}</strong> needed before 7 AM
-              {pace.neededKcal > 0 ? ` (~${Math.round(pace.neededKcal)} kcal)` : ''}
-            </div>
+            <>
+              <span className="kpi-need-kicker">Needed Before 7 AM Reset</span>
+              <span className="kpi-need-val">
+                {formatVol(Math.ceil(pace.neededMl), volUnit)}
+                {pace.hasKcal && (
+                  <span className="kpi-need-ml"> (~{Math.round(pace.neededKcal)} kcal)</span>
+                )}
+              </span>
+              <span className="kpi-need-sub">
+                {pace.overnight.remainingCount > 0 && isEveningOrOvernight
+                  ? `~${formatVol(Math.ceil(pace.mlPerRemainingNightFeed), volUnit)}/feed • ${
+                      pace.overnight.remainingCount === 1
+                        ? `1 night feed left (${pace.overnight.remainingSlots[0]?.label ?? ''})`
+                        : `${pace.overnight.remainingCount} night feeds left`
+                    }`
+                  : `${timeLeftStr} left${
+                      pace.mlPerHourForVolMin > 0
+                        ? ` • ~${formatVol(Math.ceil(pace.mlPerHourForVolMin), volUnit)}/hr`
+                        : ''
+                    }`}
+              </span>
+            </>
           )}
         </div>
       </div>
@@ -325,19 +354,68 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
       </div>
 
       {pace.overnight.slots.length > 0 && (
-        <div className="overnight-pills" aria-label="Overnight plan status">
-          {pace.overnight.slots.map((slot) => (
-            <span key={slot.id} className={slot.done ? 'overnight-pill is-done' : 'overnight-pill'}>
-              <span>{slot.done ? '✓' : '○'}</span>
-              <span>{slot.label}</span>
-              {slot.done && slot.timeIso && <span>· {formatClockTime(slot.timeIso, child.timezone)}</span>}
-            </span>
-          ))}
+        <div className="kpi-dream-box is-plan" aria-label="Overnight plan status">
+          <div className="hero-plan-top">
+            <div className="hero-plan-left">
+              <span className="hero-plan-title">
+                Overnight Plan · <strong>{pace.overnight.summaryLabel}</strong>
+              </span>
+              <div className="hero-plan-slots">
+                {pace.overnight.slots.map((slot) => (
+                  <span
+                    key={slot.id}
+                    className={`hero-plan-slot${slot.done ? ' is-done' : slot.missed ? ' is-missed' : ''}`}
+                  >
+                    {slot.done ? '✓' : slot.missed ? '—' : '○'} {slot.label}
+                    {slot.done && slot.timeIso && (
+                      <span className="hero-plan-slot-meta">
+                        {' '}
+                        {formatClockTime(slot.timeIso, child.timezone)} · {formatVol(slot.digestedMl, volUnit)}
+                      </span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="hero-plan-right">
+              {pace.neededMl <= 0 ? (
+                <>
+                  <span className="hero-plan-status">✓ Daily min reached</span>
+                  <span className="hero-plan-sub">
+                    {pace.overnight.remainingCount > 0
+                      ? `${pace.overnight.remainingCount} planned night feed${pace.overnight.remainingCount === 1 ? '' : 's'} ahead`
+                      : 'Overnight feeds complete'}
+                  </span>
+                </>
+              ) : pace.overnight.remainingCount > 0 && isEveningOrOvernight ? (
+                <>
+                  <span className="hero-plan-status">
+                    ~{formatVol(Math.ceil(pace.mlPerRemainingNightFeed), volUnit)}/feed needed
+                  </span>
+                  <span className="hero-plan-sub">
+                    {pace.overnight.remainingCount} planned night feed{pace.overnight.remainingCount === 1 ? '' : 's'} left
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="hero-plan-status">
+                    {pace.daytimePctLabel} by 11 PM (~{formatVol(pace.daytimeTargetMl, volUnit)})
+                  </span>
+                  <span className="hero-plan-sub">
+                    Leaves ~{formatVol(pace.perNightFeedMl, volUnit)} × {child.overnightFeedsPlanned} overnight
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
       <div className="kpi-submeta kpi-hero-footer">
-        24h goal: {formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} ({guideline.kcalMin}–{guideline.kcalMax} kcal) • {pace.activeFeeds.length} feed{pace.activeFeeds.length === 1 ? '' : 's'} logged
+        <span>
+          <strong>Goal:</strong> {formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} ({guideline.kcalMin}–{guideline.kcalMax} kcal
+          {pace.hasKcal && pace.currentKcalPerOz ? ` • ${pace.currentKcalPerOz} kcal/oz` : ''})
+        </span>
       </div>
     </article>
   );

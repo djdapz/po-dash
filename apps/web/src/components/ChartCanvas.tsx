@@ -4,6 +4,7 @@ import {
   BarElement,
   CategoryScale,
   Chart,
+  Filler,
   Legend,
   LinearScale,
   LineController,
@@ -22,7 +23,37 @@ export interface TargetBandOptions {
   fillColor: string;
   strokeColor: string;
   textColor: string;
+  pillBgColor?: string;
 }
+
+export interface GoalLinesOptions {
+  enabled: boolean;
+  value?: number;
+  label?: string;
+  strokeColor?: string;
+  pillBgColor?: string;
+}
+
+export interface EmesisEpisodeLabelsOptions {
+  enabled: boolean;
+  labels: string[];
+  textColor?: string;
+}
+
+export interface FortBarLabelItem {
+  digLabel: string;
+  subLabel?: string;
+  topLabel?: string;
+}
+
+export interface FortBarLabelsOptions {
+  enabled: boolean;
+  items: FortBarLabelItem[];
+  onPrimaryColor?: string;
+  mutedColor?: string;
+}
+
+const CHART_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 const targetRangeBandPlugin: Plugin = {
   id: 'targetRangeBand',
@@ -43,21 +74,186 @@ const targetRangeBandPlugin: Plugin = {
     ctx.fillStyle = opts.fillColor;
     ctx.fillRect(chartArea.left, yTop, chartArea.right - chartArea.left, height);
     ctx.strokeStyle = opts.strokeColor;
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.25;
     ctx.setLineDash([4, 4]);
+    for (const yLine of [yTop, yBottom]) {
+      if (yLine > chartArea.top + 1 && yLine < chartArea.bottom - 1) {
+        ctx.beginPath();
+        ctx.moveTo(chartArea.left, yLine);
+        ctx.lineTo(chartArea.right, yLine);
+        ctx.stroke();
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  },
+  afterDatasetsDraw(chart) {
+    const opts = (chart.options.plugins as Record<string, unknown> | undefined)
+      ?.targetRangeBand as TargetBandOptions | undefined;
+    if (!opts?.enabled || !opts.label) return;
+    const yScale = chart.scales.y;
+    const { chartArea, ctx } = chart;
+    if (!yScale || !chartArea) return;
+
+    const yTop = Math.max(chartArea.top, yScale.getPixelForValue(opts.max));
+
+    ctx.save();
+    ctx.font = `600 10px ${CHART_FONT}`;
+    const textW = ctx.measureText(opts.label).width;
+    const padX = 6;
+    const boxW = textW + padX * 2;
+    const boxH = 16;
+    const boxX = chartArea.right - boxW - 4;
+    const boxY = Math.max(chartArea.top + 2, yTop - boxH - 3);
+
+    ctx.fillStyle = opts.pillBgColor ?? 'rgba(255, 255, 255, 0.88)';
     ctx.beginPath();
-    ctx.moveTo(chartArea.left, yTop);
-    ctx.lineTo(chartArea.right, yTop);
-    ctx.moveTo(chartArea.left, yBottom);
-    ctx.lineTo(chartArea.right, yBottom);
+    if (ctx.roundRect) {
+      ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+    } else {
+      ctx.rect(boxX, boxY, boxW, boxH);
+    }
+    ctx.fill();
+
+    ctx.fillStyle = opts.textColor;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(opts.label, chartArea.right - 4 - padX, boxY + boxH / 2 + 0.5);
+    ctx.restore();
+  },
+};
+
+const goalLinesPlugin: Plugin = {
+  id: 'goalLines',
+  afterDatasetsDraw(chart) {
+    const opts = (chart.options.plugins as Record<string, unknown> | undefined)
+      ?.goalLines as GoalLinesOptions | undefined;
+    if (!opts?.enabled) return;
+    const yScale = chart.scales.y;
+    const { chartArea, ctx } = chart;
+    if (!yScale || !chartArea) return;
+
+    const y = yScale.getPixelForValue(opts.value ?? 80);
+    if (y < chartArea.top || y > chartArea.bottom) return;
+
+    const color = opts.strokeColor ?? '#227a52';
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.65;
+    ctx.moveTo(chartArea.left, y);
+    ctx.lineTo(chartArea.right, y);
     ctx.stroke();
 
-    ctx.setLineDash([]);
-    ctx.fillStyle = opts.textColor;
-    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(opts.label, chartArea.left + 8, yTop + 4);
+    if (opts.label) {
+      ctx.globalAlpha = 0.95;
+      ctx.font = `600 10px ${CHART_FONT}`;
+      const textW = ctx.measureText(opts.label).width;
+      const padX = 6;
+      const boxW = textW + padX * 2;
+      const boxH = 16;
+      const boxX = chartArea.right - boxW - 4;
+      const boxY = y - boxH - 3;
+
+      ctx.fillStyle = opts.pillBgColor ?? 'rgba(255, 255, 255, 0.88)';
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+      } else {
+        ctx.rect(boxX, boxY, boxW, boxH);
+      }
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(opts.label, chartArea.right - 4 - padX, boxY + boxH / 2 + 0.5);
+    }
+    ctx.restore();
+  },
+};
+
+const emesisEpisodeLabelsPlugin: Plugin = {
+  id: 'emesisEpisodeLabels',
+  afterDatasetsDraw(chart) {
+    const opts = (chart.options.plugins as Record<string, unknown> | undefined)
+      ?.emesisEpisodeLabels as EmesisEpisodeLabelsOptions | undefined;
+    if (!opts?.enabled || !Array.isArray(opts.labels)) return;
+    const meta = chart.getDatasetMeta(0);
+    if (!meta?.data) return;
+
+    const { ctx, chartArea } = chart;
+    ctx.save();
+    ctx.font = `600 10px ${CHART_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = opts.textColor ?? '#56606b';
+
+    meta.data.forEach((bar, i) => {
+      const text = opts.labels[i];
+      if (!text || !bar) return;
+      const y = Math.max(chartArea.top + 12, bar.y - 4);
+      ctx.fillText(text, bar.x, y);
+    });
+    ctx.restore();
+  },
+};
+
+const fortBarLabelsPlugin: Plugin = {
+  id: 'fortBarLabels',
+  afterDatasetsDraw(chart) {
+    const opts = (chart.options.plugins as Record<string, unknown> | undefined)
+      ?.fortBarLabels as FortBarLabelsOptions | undefined;
+    if (!opts?.enabled || !Array.isArray(opts.items)) return;
+
+    const digMeta = chart.getDatasetMeta(0);
+    if (!digMeta?.data) return;
+
+    const { ctx, chartArea } = chart;
+    ctx.save();
+    ctx.textAlign = 'center';
+
+    digMeta.data.forEach((digBar, i) => {
+      const item = opts.items[i];
+      if (!item || !digBar) return;
+
+      const barEl = digBar as unknown as { x: number; y: number; base: number };
+      const barH = Math.abs(barEl.base - barEl.y);
+      if (barH >= 28) {
+        const midY = (barEl.y + barEl.base) / 2;
+        ctx.fillStyle = opts.onPrimaryColor ?? '#ffffff';
+        ctx.textBaseline = 'middle';
+        ctx.font = `700 12px ${CHART_FONT}`;
+        if (barH >= 48 && item.subLabel) {
+          ctx.globalAlpha = 1;
+          ctx.fillText(item.digLabel, barEl.x, midY - 7);
+          ctx.font = `600 10px ${CHART_FONT}`;
+          ctx.globalAlpha = 0.85;
+          ctx.fillText(item.subLabel, barEl.x, midY + 8);
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.fillText(item.digLabel, barEl.x, midY);
+        }
+      }
+
+      let topY = barEl.y;
+      for (let dsIdx = 1; dsIdx < chart.data.datasets.length; dsIdx++) {
+        const m = chart.getDatasetMeta(dsIdx);
+        const val = Number(chart.data.datasets[dsIdx].data[i] ?? 0);
+        if (m && !m.hidden && m.data[i] && val > 0 && m.data[i].y < topY) {
+          topY = m.data[i].y;
+        }
+      }
+      if (item.topLabel) {
+        const y = Math.max(chartArea.top + 12, topY - 6);
+        ctx.font = `600 10.5px ${CHART_FONT}`;
+        ctx.fillStyle = opts.mutedColor ?? '#56606b';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(item.topLabel, barEl.x, y);
+      }
+    });
+
     ctx.restore();
   },
 };
@@ -70,9 +266,13 @@ Chart.register(
   PointElement,
   CategoryScale,
   LinearScale,
+  Filler,
   Tooltip,
   Legend,
-  targetRangeBandPlugin
+  targetRangeBandPlugin,
+  goalLinesPlugin,
+  emesisEpisodeLabelsPlugin,
+  fortBarLabelsPlugin
 );
 
 interface ChartCanvasProps {

@@ -1,8 +1,16 @@
 import { useMemo, useState } from 'react';
 import { computeCycleDate, computeIntakeGuideline, type ComputedFeed } from '@po/shared';
-import { computeRollingStats } from '../lib/dashboardMath';
+import { getExportCsvUrl } from '../lib/api';
+import { computeQuietWarnings, computeRollingStats } from '../lib/dashboardMath';
 import { formatVol, formatVolRange, type VolUnit } from '../lib/format';
-import { useBootstrap, useDeleteFeed, useFeeds, useRestoreFeed } from '../lib/queries';
+import {
+  useBootstrap,
+  useClearDismissedWarnings,
+  useDeleteFeed,
+  useFeeds,
+  useRestoreFeed,
+} from '../lib/queries';
+import { ArchivalDrawer } from '../components/ArchivalDrawer';
 import { CarryOverBanner } from '../components/CarryOverBanner';
 import { DailyCharts } from '../components/DailyCharts';
 import { DailySummaryTable } from '../components/DailySummaryTable';
@@ -36,6 +44,7 @@ export function DashboardPage({
   const feedsQuery = useFeeds('all');
   const deleteMut = useDeleteFeed();
   const restoreMut = useRestoreFeed();
+  const clearWarningsMut = useClearDismissedWarnings();
 
   const isLoading = bootQuery.isPending || feedsQuery.isPending;
   const error = bootQuery.error || feedsQuery.error;
@@ -62,6 +71,10 @@ export function DashboardPage({
   const rolling3 = useMemo(() => computeRollingStats(daily, 3), [daily]);
   const rolling7 = useMemo(() => computeRollingStats(daily, 7), [daily]);
   const latestDay = daily[daily.length - 1] ?? null;
+  const hiddenWarningCount = useMemo(() => {
+    const dismissedSet = new Set(dismissedWarnings);
+    return computeQuietWarnings(allFeeds, daily).filter((w) => dismissedSet.has(w.key)).length;
+  }, [allFeeds, daily, dismissedWarnings]);
 
   const handleRefresh = () => {
     void bootQuery.refetch();
@@ -126,7 +139,7 @@ export function DashboardPage({
                 <span className="kpi-label">3-Day Avg Intake</span>
                 <span
                   className={`kpi-badge ${
-                    rolling3 && rolling3.avgDigestedMl >= guideline.mlMin ? 'is-good' : 'is-warn'
+                    rolling3 && rolling3.avgDigestedMl >= guideline.mlMin ? 'good' : 'warn'
                   }`}
                 >
                   {rolling3 && rolling3.avgDigestedMl >= guideline.mlMin ? 'In Goal' : 'Below Min'}
@@ -199,8 +212,39 @@ export function DashboardPage({
           />
 
           <LogCheckWarnings feeds={allFeeds} daily={daily} dismissedKeys={dismissedWarnings} />
+
+          <ArchivalDrawer
+            allFeeds={allFeeds}
+            daily={daily}
+            range={range}
+            volUnit={volUnit}
+            isDark={theme === 'dark'}
+            guideline={guideline}
+            dob={child.dob}
+            timeZone={child.timezone}
+          />
         </main>
       )}
+
+      <footer className="footer">
+        <span>Live data from PostgreSQL</span>
+        <span className="sep">•</span>
+        <a href={getExportCsvUrl()} download="siena-feeds.csv">
+          Export CSV
+        </a>
+        {hiddenWarningCount > 0 && (
+          <>
+            <span className="sep">•</span>
+            <button
+              type="button"
+              className="footer-restore-btn"
+              onClick={() => clearWarningsMut.mutate()}
+            >
+              Restore {hiddenWarningCount} dismissed alert{hiddenWarningCount === 1 ? '' : 's'}
+            </button>
+          </>
+        )}
+      </footer>
 
       <EditFeedModal
         feed={editingFeed}

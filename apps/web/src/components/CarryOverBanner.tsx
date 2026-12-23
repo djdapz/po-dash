@@ -23,37 +23,43 @@ export function CarryOverBanner({ feeds, volUnit, timeZone }: CarryOverBannerPro
   const approx = expiry.isApprox ? '~' : '';
   const startClock = `${approx}${formatClockTime(expiry.originStartTime, timeZone)}`;
   const expClock = `${approx}${formatClockTime(expiry.expiresAt, timeZone)}`;
-  const statusClass =
-    expiry.status === 'expired' ? 'is-expired' : expiry.status === 'soon' ? 'is-soon' : 'is-fresh';
+  const volText = formatVol(expiry.amountMl, volUnit);
+  const startPrefix = expiry.isChained ? 'Bottle started' : 'Started';
+  const approxNote = expiry.isApprox ? ' (inferred)' : '';
 
-  const heading = expiry.isExpired
-    ? `Carry-over expired at ${expClock}`
-    : expiry.status === 'soon'
-      ? `Carry-over expires ${expClock}`
-      : `Carry-over good until ${expClock}`;
-
-  const pillText = expiry.isExpired
-    ? `Expired ${formatDurationMs(expiry.expiredAgoMs)} ago`
-    : `${formatDurationMs(expiry.remainingMs)} left`;
+  let headline: string;
+  let sub: string;
+  let pill: string;
+  if (expiry.isExpired) {
+    const agoStr = expiry.expiredAgoMs < 60_000 ? 'just now' : `${formatDurationMs(expiry.expiredAgoMs)} ago`;
+    headline = `${volText} carryover · Expired at ${expClock}`;
+    sub = `${startPrefix} ${startClock}${approxNote} · Past 2h limit — discard leftover`;
+    pill = expiry.expiredAgoMs < 60_000 ? 'Expired' : `Expired ${agoStr}`;
+  } else if (expiry.status === 'soon') {
+    headline = `${volText} carryover · Expires ${expClock}`;
+    sub = `${startPrefix} ${startClock}${approxNote} · Use soon (2h limit)`;
+    pill = `${formatDurationMs(expiry.remainingMs)} left`;
+  } else {
+    headline = `${volText} carryover · Good until ${expClock}`;
+    sub = `${startPrefix} ${startClock}${approxNote} · 2h limit`;
+    pill = `${formatDurationMs(expiry.remainingMs)} left`;
+  }
 
   return (
     <section
-      className={`carryover-expiry-banner ${statusClass}`}
+      className={`carryover-expiry-banner is-${expiry.status}`}
       aria-live="polite"
       aria-label="Carry-over milk expiration"
     >
-      <div className="carryover-expiry-top">
-        <div>
-          <strong>{heading}</strong>
-          <div className="carryover-expiry-sub">
-            {formatVol(expiry.amountMl, volUnit)} remaining • {expiry.isChained ? 'Bottle started' : 'Started'} {startClock}
-            {expiry.isApprox ? ' (inferred)' : ''}
-          </div>
+      <div className="carryover-expiry-row">
+        <div className="carryover-expiry-copy">
+          <span className="carryover-expiry-headline">{headline}</span>
+          <span className="carryover-expiry-sub">{sub}</span>
         </div>
-        <span className="carryover-expiry-pill">{pillText}</span>
+        <span className="carryover-expiry-pill">{pill}</span>
       </div>
       <div className="carryover-expiry-track" aria-hidden="true">
-        <div className="carryover-expiry-fill" style={{ width: `${expiry.progressPct}%` }} />
+        <div className="carryover-expiry-fill" style={{ width: `${expiry.progressPct.toFixed(1)}%` }} />
       </div>
     </section>
   );

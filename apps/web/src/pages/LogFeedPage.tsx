@@ -583,6 +583,21 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate }: LogFeedPagePro
                   </button>
                 );
               })}
+              {usingCarryOver &&
+                pendingCarryOver &&
+                (child?.defaultBottleMl ?? 100) > pendingCarryOver.amountMl + 0.5 && (
+                  <button
+                    type="button"
+                    className="log-chip log-chip-accent"
+                    onClick={() =>
+                      setAddedFreshMl(
+                        roundClean((child?.defaultBottleMl ?? 100) - pendingCarryOver.amountMl, 1)
+                      )
+                    }
+                  >
+                    Top to {displayBottleVal(child?.defaultBottleMl ?? 100)}
+                  </button>
+                )}
             </div>
           </div>
 
@@ -737,14 +752,31 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate }: LogFeedPagePro
                         />
                       </label>
                     </div>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      disabled={replaceTaresMut.isPending}
-                      onClick={() => void handleSaveTares()}
-                    >
-                      Save tares
-                    </button>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={replaceTaresMut.isPending}
+                        onClick={() => void handleSaveTares()}
+                      >
+                        Save tares
+                      </button>
+                      <button
+                        type="button"
+                        className="log-scale-reset-btn"
+                        disabled={replaceTaresMut.isPending}
+                        onClick={() => {
+                          setDraftGlassG('160');
+                          setDraftPlasticG('54.54');
+                          void replaceTaresMut.mutateAsync([
+                            { label: 'Glass', tareGrams: 160, sortOrder: 1 },
+                            { label: 'Plastic', tareGrams: 54.54, sortOrder: 2 },
+                          ]);
+                        }}
+                      >
+                        Reset defaults
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1080,6 +1112,26 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate }: LogFeedPagePro
                   </div>
                 </div>
               </div>
+
+              {child &&
+                (defaultLeftoverAction !== child.defaultLeftoverAction ||
+                  fortKcal !== child.defaultFortificationKcal ||
+                  bottleType !== child.defaultBottleType ||
+                  nippleType !== child.defaultNippleType) && (
+                  <button
+                    type="button"
+                    className="log-reset-settings-btn"
+                    onClick={() => {
+                      setDefaultLeftoverAction(child.defaultLeftoverAction);
+                      if (effectiveLeftoverMl === 0) setFeedLeftoverAction(child.defaultLeftoverAction);
+                      setFortKcal(child.defaultFortificationKcal);
+                      setBottleType(child.defaultBottleType);
+                      setNippleType(child.defaultNippleType);
+                    }}
+                  >
+                    Reset to saved defaults
+                  </button>
+                )}
             </div>
           )}
         </section>

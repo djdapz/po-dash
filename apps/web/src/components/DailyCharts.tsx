@@ -101,6 +101,7 @@ export function DailyCharts({
       fillColor: palette.bandFill,
       strokeColor: palette.bandStroke,
       textColor: palette.bandText,
+      pillBgColor: isDark ? 'rgba(24, 27, 31, 0.92)' : 'rgba(255, 255, 255, 0.92)',
     };
 
     return {

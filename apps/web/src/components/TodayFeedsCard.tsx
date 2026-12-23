@@ -144,6 +144,7 @@ export function TodayFeedsCard({
 }: TodayFeedsCardProps) {
   const totalKcal = feeds.reduce((s, f) => s + (f.digestedKcal ?? 0), 0);
   const totalDigested = feeds.reduce((s, f) => s + f.amountDigested, 0);
+  const totalEmesis = feeds.reduce((s, f) => s + f.emesisMl, 0);
 
   return (
     <section className="card today-feeds-card" aria-label="Today's feeds">
@@ -151,8 +152,9 @@ export function TodayFeedsCard({
         <div>
           <h2>Today&apos;s Feeds</h2>
           <p className="card-sub">
-            Cycle {cycleDate} • {feeds.length} feed{feeds.length === 1 ? '' : 's'} • {formatVol(totalDigested, volUnit)}
-            {totalKcal > 0 ? ` (${Math.round(totalKcal)} kcal)` : ''}
+            Cycle {cycleDate} • {feeds.length} feed{feeds.length === 1 ? '' : 's'} • {formatVol(totalDigested, volUnit)} digested
+            {totalKcal > 0 ? ` • ${Math.round(totalKcal)} kcal` : ''}
+            {totalEmesis > 0 ? ` • ${formatVol(totalEmesis, volUnit)} emesis` : ''}
           </p>
         </div>
         <button type="button" className="btn-secondary" onClick={onLogNew}>

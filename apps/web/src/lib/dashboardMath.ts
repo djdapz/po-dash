@@ -87,6 +87,7 @@ export interface OvernightSlotStatus {
 
 export interface OvernightPlanStatus {
   slots: OvernightSlotStatus[];
+  remainingSlots: OvernightSlotStatus[];
   doneCount: number;
   remainingCount: number;
   summaryLabel: string;
@@ -136,10 +137,12 @@ export function computeOvernightPlanStatus(
     summaryLabel = '1 overnight feed';
   }
 
+  const remainingSlots = isActiveCycle ? slots.filter((s) => !s.done && !s.missed) : [];
   return {
     slots,
+    remainingSlots,
     doneCount: slots.filter((s) => s.done).length,
-    remainingCount: isActiveCycle ? slots.filter((s) => !s.done && !s.missed).length : 0,
+    remainingCount: remainingSlots.length,
     summaryLabel,
   };
 }
@@ -151,17 +154,28 @@ export interface TodayPace {
   activeFeeds: ComputedFeed[];
   digestedMl: number;
   digestedKcal: number;
+  hasKcal: boolean;
+  currentKcalPerOz: number | null;
+  kcalPerMl: number | null;
   guideline: IntakeGuideline;
   elapsedMinutes: number;
+  remainingMs: number;
   weightedFraction: number;
+  daytimeTargetMl: number;
+  perNightFeedMl: number;
+  nightPct: number;
+  daytimePctLabel: string;
   paceTargetMl: number;
   deltaMl: number;
   luriePaceMl: number;
   yesterdaySameTimeMl: number | null;
   neededMl: number;
+  mlToMax: number;
   neededKcal: number;
+  mlPerHourForVolMin: number;
+  mlPerRemainingNightFeed: number;
   statusLabel: string;
-  statusKind: 'good' | 'warn' | 'danger' | 'neutral';
+  statusClass: 'good' | 'mid' | 'warn';
   overnight: OvernightPlanStatus;
 }
 
@@ -173,6 +187,10 @@ export function computeTodayPace(
 ): TodayPace {
   const currentCycleDate = computeCycleDate(now, child.timezone, child.dayStartHour);
   const elapsedMinutes = getCycleMinutes(now, child.timezone, child.dayStartHour);
+  const remainingMinutes = Math.max(0, 24 * 60 - elapsedMinutes);
+  const remainingMs = remainingMinutes * 60_000;
+  const remainingHours = remainingMinutes / 60;
+
   const activeDay = daily.find((d) => d.cycleDate === currentCycleDate) ?? null;
   const activeFeeds = activeDay ? activeDay.feeds : [];
   const digestedMl = activeDay ? activeDay.totalDigested : 0;
@@ -180,6 +198,14 @@ export function computeTodayPace(
 
   const guideline = computeIntakeGuideline(weightGrams, child.dob, currentCycleDate);
   const weightedFraction = computeWeightedCycleFraction(elapsedMinutes, child.overnightFeedsPlanned);
+  const nightShare = child.overnightFeedsPlanned * NIGHT_FEED_SHARE;
+  const daytimeShare = 1 - nightShare;
+  const nightPct = Math.round(nightShare * 100);
+  const daytimePctLabel = child.overnightFeedsPlanned === 1 ? '87.5%' : `${100 - nightPct}%`;
+  const daytimeTargetMl = guideline.mlMin * daytimeShare;
+  const perNightFeedMl =
+    child.overnightFeedsPlanned > 0 ? (guideline.mlMin * nightShare) / child.overnightFeedsPlanned : 0;
+
   const paceTargetMl = guideline.mlMin * weightedFraction;
   const deltaMl = digestedMl - paceTargetMl;
   const luriePaceMl = child.nicuDailyGoalMl * weightedFraction;
@@ -193,7 +219,7 @@ export function computeTodayPace(
     : null;
 
   const neededMl = Math.max(0, guideline.mlMin - digestedMl);
-  const neededKcal = Math.max(0, guideline.kcalMin - digestedKcal);
+  const mlToMax = Math.max(0, guideline.mlMax - digestedMl);
   const overnight = computeOvernightPlanStatus(
     activeFeeds,
     elapsedMinutes,
@@ -202,24 +228,46 @@ export function computeTodayPace(
     child.timezone,
     child.dayStartHour
   );
+  const mlPerHourForVolMin = remainingHours > 0 && neededMl > 0 ? neededMl / remainingHours : 0;
+  const mlPerRemainingNightFeed =
+    overnight.remainingCount > 0 && neededMl > 0 ? neededMl / overnight.remainingCount : 0;
 
-  let statusLabel = 'Morning reset';
-  let statusKind: TodayPace['statusKind'] = 'neutral';
-  if (digestedMl >= guideline.mlMin) {
-    statusLabel = 'Goal Met';
-    statusKind = 'good';
-  } else if (activeFeeds.length === 0 && elapsedMinutes < 180) {
-    statusLabel = 'New cycle';
-    statusKind = 'neutral';
-  } else if (deltaMl >= -20) {
-    statusLabel = deltaMl >= 25 ? 'Ahead of pace' : 'On track';
-    statusKind = 'good';
-  } else if (deltaMl >= -75) {
-    statusLabel = 'Slightly behind';
-    statusKind = 'warn';
+  // Latest recorded fortification density across active day (or prior days if morning reset)
+  let refKcal: number | null = null;
+  for (let i = activeFeeds.length - 1; i >= 0; i--) {
+    if (activeFeeds[i].fortificationKcal !== null) {
+      refKcal = activeFeeds[i].fortificationKcal;
+      break;
+    }
+  }
+  if (refKcal === null) {
+    for (let i = daily.length - 1; i >= 0 && refKcal === null; i--) {
+      for (let j = daily[i].feeds.length - 1; j >= 0; j--) {
+        if (daily[i].feeds[j].fortificationKcal !== null) {
+          refKcal = daily[i].feeds[j].fortificationKcal;
+          break;
+        }
+      }
+    }
+  }
+  const hasKcal = refKcal !== null;
+  const kcalPerMl = refKcal !== null ? refKcal / 29.5735 : null;
+  const neededKcal = kcalPerMl !== null ? neededMl * kcalPerMl : 0;
+
+  let statusLabel: string;
+  let statusClass: TodayPace['statusClass'];
+  if (neededMl <= 0) {
+    statusClass = 'good';
+    statusLabel = digestedMl > guideline.mlMax ? '✓ Above Daily Goal' : '✓ Daily Goal Hit';
+  } else if (deltaMl >= -guideline.mlMin * 0.04) {
+    statusClass = 'good';
+    statusLabel = 'On Track · Daily Goal';
+  } else if (deltaMl >= -guideline.mlMin * 0.15) {
+    statusClass = 'mid';
+    statusLabel = 'Close · Daily Goal';
   } else {
-    statusLabel = 'Behind pace';
-    statusKind = 'danger';
+    statusClass = 'warn';
+    statusLabel = 'Behind · Daily Goal';
   }
 
   return {
@@ -229,17 +277,28 @@ export function computeTodayPace(
     activeFeeds,
     digestedMl,
     digestedKcal,
+    hasKcal,
+    currentKcalPerOz: refKcal,
+    kcalPerMl,
     guideline,
     elapsedMinutes,
+    remainingMs,
     weightedFraction,
+    daytimeTargetMl,
+    perNightFeedMl,
+    nightPct,
+    daytimePctLabel,
     paceTargetMl,
     deltaMl,
     luriePaceMl,
     yesterdaySameTimeMl,
     neededMl,
+    mlToMax,
     neededKcal,
+    mlPerHourForVolMin,
+    mlPerRemainingNightFeed,
     statusLabel,
-    statusKind,
+    statusClass,
     overnight,
   };
 }
