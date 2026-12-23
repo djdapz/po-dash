@@ -1,29 +1,18 @@
-name: CI
+name: CI & Deploy
 
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-deploy-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  test:
-    name: Typecheck, Build & Test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run build
-      - run: npm test
-
-  migrations:
-    name: Flyway & Postgres Integration Tests
+  verify:
+    name: 1. Test & Verify
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -47,7 +36,12 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Run Flyway migrate & validate
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+
+      - name: Run Flyway migrate & validate (ephemeral Postgres)
         run: |
           docker run --rm --network host \
             -v "$PWD/migrations:/flyway/sql:ro" \
@@ -57,7 +51,7 @@ jobs:
             -password=ci_password \
             migrate validate
 
-      - name: Verify seeded rows exist
+      - name: Verify seeded rows exist (ephemeral Postgres)
         env:
           PGPASSWORD: ci_password
         run: |
@@ -66,8 +60,6 @@ jobs:
             -c "SELECT label, tare_grams FROM bottle_tares ORDER BY sort_order;" \
             -c "SELECT weight_grams FROM weight_logs LIMIT 1;"
 
-      - run: npm ci
-      - run: npm run build
       - name: Run real API -> Postgres stack integration tests
         env:
           DATABASE_URL: postgresql://siena_po_app:ci_password@127.0.0.1:5432/siena_po
@@ -80,3 +72,102 @@ jobs:
         env:
           DATABASE_URL: postgresql://siena_po_app:ci_password@127.0.0.1:5432/siena_po
         run: npm run test:e2e
+
+  build:
+    name: 2. Build Artifacts
+    needs: [verify]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push API container image
+        env:
+          IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ secrets.GCP_AR_REPO }}/${{ secrets.CLOUD_RUN_SERVICE }}
+        run: |
+          gcloud auth configure-docker "${{ secrets.GCP_REGION }}-docker.pkg.dev" --quiet
+          docker build -f apps/api/Dockerfile -t "${IMAGE}:${{ github.sha }}" -t "${IMAGE}:latest" .
+          docker push "${IMAGE}:${{ github.sha }}"
+          docker push "${IMAGE}:latest"
+
+  deploy:
+    name: 3. Migrate Prod DB & Deploy API
+    needs: [build]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Start Cloud SQL Auth Proxy
+        run: |
+          curl -fsSL -o cloud-sql-proxy \
+            https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.14.3/cloud-sql-proxy.linux.amd64
+          chmod +x cloud-sql-proxy
+          ./cloud-sql-proxy --address 127.0.0.1 --port 5432 "${{ secrets.CLOUD_SQL_INSTANCE }}" > /tmp/proxy.log 2>&1 &
+          echo $! > /tmp/proxy.pid
+          for i in $(seq 1 30); do
+            if (echo > /dev/tcp/127.0.0.1/5432) >/dev/null 2>&1; then
+              echo "Cloud SQL Auth Proxy ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/proxy.log
+          exit 1
+
+      - name: Run Flyway migrations (production Cloud SQL)
+        run: |
+          docker run --rm --network host \
+            -v "$PWD/migrations:/flyway/sql:ro" \
+            flyway/flyway:11 \
+            -url="jdbc:postgresql://127.0.0.1:5432/${{ secrets.DB_NAME }}" \
+            -user="${{ secrets.DB_USER }}" \
+            -password="${{ secrets.DB_PASSWORD }}" \
+            -connectRetries=5 \
+            migrate
+
+      - name: Stop Cloud SQL Auth Proxy
+        if: always()
+        run: |
+          if [ -f /tmp/proxy.pid ]; then
+            kill "$(cat /tmp/proxy.pid)" || true
+          fi
+
+      - name: Deploy to Cloud Run
+        env:
+          IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ secrets.GCP_AR_REPO }}/${{ secrets.CLOUD_RUN_SERVICE }}:${{ github.sha }}
+        run: |
+          gcloud run deploy "${{ secrets.CLOUD_RUN_SERVICE }}" \
+            --image="${IMAGE}" \
+            --region="${{ secrets.GCP_REGION }}" \
+            --platform=managed \
+            --allow-unauthenticated \
+            --min-instances=0 \
+            --max-instances=3 \
+            --memory=256Mi \
+            --cpu=1 \
+            --port=8080 \
+            --add-cloudsql-instances="${{ secrets.CLOUD_SQL_INSTANCE }}" \
+            --set-env-vars="^@^CLOUD_SQL_INSTANCE=${{ secrets.CLOUD_SQL_INSTANCE }}@DB_NAME=${{ secrets.DB_NAME }}@DB_USER=${{ secrets.DB_USER }}@DB_PASSWORD=${{ secrets.DB_PASSWORD }}@CORS_ORIGINS=https://djdapz.github.io,http://localhost:5173,http://127.0.0.1:5173@DEFAULT_CHILD_SLUG=siena"
+
+      - name: Smoke-test deployed health endpoint
+        run: |
+          SERVICE_URL="$(gcloud run services describe "${{ secrets.CLOUD_RUN_SERVICE }}" --region="${{ secrets.GCP_REGION }}" --format='value(status.url)')"
+          echo "Deployed API URL: ${SERVICE_URL}"
+          curl -fsS --retry 5 --retry-delay 2 "${SERVICE_URL}/api/health"

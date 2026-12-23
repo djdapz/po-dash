@@ -96,8 +96,7 @@ po-dashboard/
 │   ├── verify-parity.mjs                              # Compares Sheet daily totals vs API or Postgres
 │   └── tests/sheet-parity.test.mjs                    # Fixture parity tests (0.00 discrepancy)
 ├── .github/workflows/
-│   ├── ci.yml                                         # PR/push typecheck + build + tests + Flyway container check
-│   └── deploy-api.yml                                 # Flyway migrate + Artifact Registry + Cloud Run deploy
+│   └── ci.yml                                         # Unified pipeline: 1. Test & Verify -> 2. Build -> 3. Migrate & Deploy
 ├── docker-compose.yml                                 # Local Postgres 16 + Flyway 11
 ├── tsconfig.base.json
 ├── .dockerignore
@@ -331,7 +330,7 @@ Every calculation in `@po/shared/src/clinical.ts` matches `app.js` `processRows(
    - Ensure the Cloud Run runtime service account also has `roles/cloudsql.client`.
 
 > **Networking note for Flyway in GitHub Actions:**
-> - **Public IP enabled (default in `.github/workflows/deploy-api.yml`):** Starts `cloud-sql-proxy` v2 inside the workflow using `GCP_SA_KEY` and runs `flyway/flyway:11 migrate` over `127.0.0.1:5432`.
+> - **Public IP enabled (default in `.github/workflows/ci.yml`):** Starts `cloud-sql-proxy` v2 inside the workflow using `GCP_SA_KEY` and runs `flyway/flyway:11 migrate` over `127.0.0.1:5432`.
 > - **Private-IP only:** Replace the proxy+Flyway steps with a tiny Cloud Run Job (`migrate-db`) attached to the VPC/Cloud SQL socket, and run `gcloud run jobs execute migrate-db --wait` before `gcloud run deploy`.
 
 ### Exact 9 GitHub Actions Repository Secrets
@@ -366,7 +365,7 @@ Add under **GitHub Repo → Settings → Secrets and variables → Actions → R
 - [x] `packages/shared` (`@po/shared`): Zod schemas, TS types, DST-safe 7 AM cycle helpers, clinical math, unit tests.
 - [x] `apps/api` (`@po/api`): Hono + `pg` REST API, Cloud SQL socket + local `DATABASE_URL`, `Dockerfile`, full API test suite.
 - [x] Real API → Postgres stack integration tests (`apps/api/tests-integration/pg.integration.test.ts`), runnable via `npm run test:stack` / `DATABASE_URL=... npm run test:integration` and wired into CI after Flyway.
-- [x] GitHub Actions workflows (`.github/workflows/ci.yml`, `.github/workflows/deploy-api.yml`).
+- [x] GitHub Actions unified pipeline (`.github/workflows/ci.yml`: `verify` → `build` → `deploy`).
 - [x] Run local `docker compose up` / verify migrations against live local Postgres container (Postgres 16.16 + Flyway v2 + all 4 integration tests passing).
 - [ ] Push branch, open PR, merge to `main`, confirm green Cloud Run deploy & `GET /api/health`.
 
