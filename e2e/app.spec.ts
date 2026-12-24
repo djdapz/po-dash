@@ -272,3 +272,50 @@ test('reorders backlog issues top-down via drag-and-drop and nudge controls', as
   await page.reload();
   await expect(titles).toHaveText(['First story', 'Third story', 'Second story']);
 });
+
+test('adapts hero pacer volume target to mixed fortification and toggles kcal/mL/Both', async ({ page }) => {
+  const now = Date.now();
+  // Seed a mixed day inside the current 7 AM cycle: 100 mL @ 20 kcal/oz followed by 100 mL @ 22 kcal/oz
+  const r1 = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(now - 15 * 60 * 1000).toISOString(),
+      bottleMl: 100,
+      notFinishedMl: 0,
+      leftoverAction: 'discarded',
+      fortificationKcal: 20,
+    },
+  });
+  expect(r1.ok()).toBe(true);
+  const r2 = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(now - 5 * 60 * 1000).toISOString(),
+      bottleMl: 100,
+      notFinishedMl: 0,
+      leftoverAction: 'discarded',
+      fortificationKcal: 22,
+    },
+  });
+  expect(r2.ok()).toBe(true);
+
+  await page.goto('/');
+  // Default Both mode shows both Volume and Calories progress tracks + blended density
+  await expect(page.getByLabel('Volume progress')).toBeVisible();
+  await expect(page.getByLabel('Calories progress')).toBeVisible();
+  await expect(page.getByText(/21\.0 kcal\/oz avg \(20 & 22\)/)).toBeVisible();
+  await expect(page.getByText(/assuming 22 kcal\/oz/)).toBeVisible();
+
+  // Toggle to kcal-only mode and verify persistence across reload
+  const paceToggle = page.getByRole('group', { name: 'Today pace view' });
+  await paceToggle.getByRole('button', { name: 'kcal', exact: true }).click();
+  await expect(page.getByLabel('Calories progress')).toBeVisible();
+  await expect(page.getByLabel('Volume progress')).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByLabel('Calories progress')).toBeVisible();
+  await expect(page.getByLabel('Volume progress')).toHaveCount(0);
+
+  // Switch to mL-only mode
+  await paceToggle.getByRole('button', { name: 'mL', exact: true }).click();
+  await expect(page.getByLabel('Volume progress')).toBeVisible();
+  await expect(page.getByLabel('Calories progress')).toHaveCount(0);
+});

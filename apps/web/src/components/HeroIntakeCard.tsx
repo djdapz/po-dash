@@ -1,7 +1,18 @@
 import { useState } from 'react';
 import { gramsToLbsOz, type ChildProfile, type DailySummary, type WeightLog } from '@po/shared';
 import { computeTodayPace } from '../lib/dashboardMath';
-import { formatClockTime, formatDurationMs, formatShortDate, formatVol, formatVolNum, formatVolRange, type VolUnit } from '../lib/format';
+import {
+  formatClockTime,
+  formatDurationMs,
+  formatShortDate,
+  formatVol,
+  formatVolNum,
+  formatVolRange,
+  formatVolUnitLabel,
+  safeLocalStorageGet,
+  safeLocalStorageSet,
+  type VolUnit,
+} from '../lib/format';
 import { useCreateWeight, useDeleteWeight, useUpdateSettings } from '../lib/queries';
 
 interface HeroIntakeCardProps {
@@ -11,8 +22,18 @@ interface HeroIntakeCardProps {
   volUnit: VolUnit;
 }
 
+type HeroPaceMode = 'kcal' | 'vol' | 'both';
+const HERO_PACE_MODE_KEY = 'po-hero-pace-mode';
+
+function getInitialPaceMode(): HeroPaceMode {
+  const saved = safeLocalStorageGet(HERO_PACE_MODE_KEY);
+  if (saved === 'kcal' || saved === 'vol' || saved === 'both') return saved;
+  return 'both';
+}
+
 export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCardProps) {
   const [openDrawer, setOpenDrawer] = useState<'none' | 'weight' | 'plan'>('none');
+  const [paceMode, setPaceMode] = useState<HeroPaceMode>(getInitialPaceMode);
   const latestWeightGrams = weights[0]?.weightGrams ?? 4624;
   const [draftGrams, setDraftGrams] = useState<string>(String(latestWeightGrams));
 
@@ -23,6 +44,15 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
   const pace = computeTodayPace(daily, child, latestWeightGrams);
   const { guideline } = pace;
   const weightDisplay = gramsToLbsOz(latestWeightGrams);
+
+  const effectivePaceMode: HeroPaceMode = pace.hasKcal ? paceMode : 'vol';
+  const showVolTrack = effectivePaceMode === 'vol' || effectivePaceMode === 'both';
+  const showKcalTrack = pace.hasKcal && (effectivePaceMode === 'kcal' || effectivePaceMode === 'both');
+
+  const handleChangePaceMode = (next: HeroPaceMode) => {
+    setPaceMode(next);
+    safeLocalStorageSet(HERO_PACE_MODE_KEY, next);
+  };
 
   const toggleDrawer = (which: 'weight' | 'plan') => {
     if (which === 'weight' && openDrawer !== 'weight') {
@@ -37,26 +67,52 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
     await createWeightMut.mutateAsync({ weightGrams: parsed, source: 'home_scale' });
   };
 
-  const scaleMax = Math.max(
-    guideline.mlMax * 1.22,
+  // Volume track geometry (uses fortification-adjusted volume target when recorded)
+  const volScaleMax = Math.max(
+    pace.targetMlMax * 1.18,
     pace.digestedMl * 1.08,
     child.nicuDailyGoalMl * 1.08,
     pace.yesterdaySameTimeMl !== null ? pace.yesterdaySameTimeMl * 1.08 : 0,
     700
   );
-  const winLeft = Math.max(0, Math.min(100, (guideline.mlMin / scaleMax) * 100));
-  const winWidth = Math.max(2, Math.min(100 - winLeft, ((guideline.mlMax - guideline.mlMin) / scaleMax) * 100));
-  const actualPct = Math.max(0, Math.min(100, (pace.digestedMl / scaleMax) * 100));
-  const expectedPct = Math.max(1.5, Math.min(98.5, (pace.paceTargetMl / scaleMax) * 100));
-  const luriePct = Math.max(1.5, Math.min(98.5, (pace.luriePaceMl / scaleMax) * 100));
-  const yestPct =
+  const volWinLeft = Math.max(0, Math.min(100, (pace.targetMlMin / volScaleMax) * 100));
+  const volWinWidth = Math.max(
+    2,
+    Math.min(100 - volWinLeft, ((pace.targetMlMax - pace.targetMlMin) / volScaleMax) * 100)
+  );
+  const volActualPct = Math.max(0, Math.min(100, (pace.digestedMl / volScaleMax) * 100));
+  const volExpectedPct = Math.max(1.5, Math.min(98.5, (pace.paceTargetMl / volScaleMax) * 100));
+  const luriePct = Math.max(1.5, Math.min(98.5, (pace.luriePaceMl / volScaleMax) * 100));
+  const volYestPct =
     pace.yesterdaySameTimeMl !== null && pace.yesterdaySameTimeMl > 0
-      ? Math.max(1.5, Math.min(98.5, (pace.yesterdaySameTimeMl / scaleMax) * 100))
+      ? Math.max(1.5, Math.min(98.5, (pace.yesterdaySameTimeMl / volScaleMax) * 100))
       : null;
-  const actualMet = pace.neededMl <= 0;
+
+  // Calorie track geometry
+  const kcalScaleMax = Math.max(
+    guideline.kcalMax * 1.18,
+    pace.digestedKcal * 1.08,
+    pace.yesterdaySameTimeKcal !== null ? pace.yesterdaySameTimeKcal * 1.08 : 0,
+    500
+  );
+  const kcalWinLeft = Math.max(0, Math.min(100, (guideline.kcalMin / kcalScaleMax) * 100));
+  const kcalWinWidth = Math.max(
+    2,
+    Math.min(100 - kcalWinLeft, ((guideline.kcalMax - guideline.kcalMin) / kcalScaleMax) * 100)
+  );
+  const kcalActualPct = Math.max(0, Math.min(100, (pace.digestedKcal / kcalScaleMax) * 100));
+  const kcalExpectedPct = Math.max(1.5, Math.min(98.5, (pace.paceTargetKcal / kcalScaleMax) * 100));
+  const kcalYestPct =
+    pace.yesterdaySameTimeKcal !== null && pace.yesterdaySameTimeKcal > 0
+      ? Math.max(1.5, Math.min(98.5, (pace.yesterdaySameTimeKcal / kcalScaleMax) * 100))
+      : null;
+
+  const actualMet = pace.neededMl <= 0.5;
   const nowTimeLabel = formatClockTime(new Date(), child.timezone);
-  const clockTickPct = Math.max(10, Math.min(88, expectedPct));
+  const volClockTickPct = Math.max(10, Math.min(88, volExpectedPct));
+  const kcalClockTickPct = Math.max(10, Math.min(88, kcalExpectedPct));
   const lurieTargetNum = formatVolNum(child.nicuDailyGoalMl, volUnit);
+  const volUnitLabel = formatVolUnitLabel(volUnit);
 
   const badgeClass = `kpi-badge ${pace.statusClass}`;
   const timeLeftStr = formatDurationMs(pace.remainingMs);
@@ -68,6 +124,8 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
       : child.overnightFeedsPlanned === 1
         ? '1 night feed'
         : '2 night feeds';
+
+  const fortSuffix = pace.currentKcalPerOz ? ` @ ${pace.currentKcalPerOz} cal` : '';
 
   return (
     <article className="kpi-card kpi-hero card-highlight">
@@ -104,6 +162,26 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
             <polyline points="4 6 8 10 12 6" />
           </svg>
         </button>
+
+        {pace.hasKcal && (
+          <div className="mini-segmented hero-pace-toggle" role="group" aria-label="Today pace view">
+            {([
+              { value: 'kcal' as const, label: 'kcal' },
+              { value: 'vol' as const, label: volUnitLabel },
+              { value: 'both' as const, label: 'Both' },
+            ]).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={effectivePaceMode === opt.value ? 'mini-seg-btn active' : 'mini-seg-btn'}
+                aria-pressed={effectivePaceMode === opt.value}
+                onClick={() => handleChangePaceMode(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {openDrawer === 'weight' && (
@@ -111,7 +189,7 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
           <div className="hero-weight-info">
             <span className="hero-weight-title">Siena&apos;s Weight (synced)</span>
             <span className="hero-weight-meta">
-              DOB {child.dob} • {guideline.weightKg.toFixed(2)} kg • AAP {guideline.mlPerKgMin}–{guideline.mlPerKgMax} mL/kg/d
+              DOB {child.dob} • {guideline.weightKg.toFixed(2)} kg • AAP {guideline.kcalPerKgMin}–{guideline.kcalPerKgMax} kcal/kg/d
             </span>
           </div>
           <div className="weight-control">
@@ -232,20 +310,28 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
           <div className="kpi-meta">
             {pace.isFreshCycleEmpty
               ? 'New 7 AM cycle started'
-              : `${pace.activeFeeds.length} feed${pace.activeFeeds.length === 1 ? '' : 's'} • ${
-                  pace.deltaMl >= 0
-                    ? `${formatVol(pace.deltaMl, volUnit)} ahead`
-                    : `${formatVol(Math.abs(pace.deltaMl), volUnit)} behind`
-                } of ${nowTimeLabel} pace (~${formatVol(pace.paceTargetMl, volUnit)})`}
+              : effectivePaceMode === 'kcal' && pace.hasKcal
+                ? `${pace.activeFeeds.length} feed${pace.activeFeeds.length === 1 ? '' : 's'} • ${
+                    pace.deltaKcal >= 0
+                      ? `${Math.round(pace.deltaKcal)} kcal ahead`
+                      : `${Math.round(Math.abs(pace.deltaKcal))} kcal behind`
+                  } of ${nowTimeLabel} pace (~${Math.round(pace.paceTargetKcal)} kcal)`
+                : `${pace.activeFeeds.length} feed${pace.activeFeeds.length === 1 ? '' : 's'} • ${
+                    pace.deltaMl >= 0
+                      ? `${formatVol(pace.deltaMl, volUnit)} ahead`
+                      : `${formatVol(Math.abs(pace.deltaMl), volUnit)} behind`
+                  } of ${nowTimeLabel} pace (~${formatVol(pace.paceTargetMl, volUnit)})`}
           </div>
         </div>
 
-        <div className={pace.neededMl <= 0 ? 'kpi-hero-need is-met' : 'kpi-hero-need is-need'}>
-          {pace.neededMl <= 0 ? (
+        <div className={actualMet ? 'kpi-hero-need is-met' : 'kpi-hero-need is-need'}>
+          {actualMet ? (
             <>
               <span className="kpi-need-kicker">Daily Min Reached</span>
               <span className="kpi-need-val">
-                ✓ {formatVolNum(guideline.mlMin, volUnit)}+ {volUnit === 'ml' ? 'mL' : 'oz'} met
+                {effectivePaceMode === 'kcal' && pace.hasKcal
+                  ? `✓ ${guideline.kcalMin}+ kcal met`
+                  : `✓ ${formatVolNum(pace.targetMlMin, volUnit)}+ ${volUnitLabel} met`}
               </span>
               <span className="kpi-need-sub">
                 {pace.mlToMax > 0
@@ -257,9 +343,24 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
             <>
               <span className="kpi-need-kicker">Needed Before 7 AM Reset</span>
               <span className="kpi-need-val">
-                {formatVol(Math.ceil(pace.neededMl), volUnit)}
-                {pace.hasKcal && (
-                  <span className="kpi-need-ml"> (~{Math.round(pace.neededKcal)} kcal)</span>
+                {effectivePaceMode === 'kcal' && pace.hasKcal ? (
+                  <>
+                    {Math.ceil(pace.neededKcal)} kcal
+                    <span className="kpi-need-ml">
+                      {' '}
+                      (~{formatVol(Math.ceil(pace.neededMl), volUnit)}{fortSuffix})
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    {formatVol(Math.ceil(pace.neededMl), volUnit)}
+                    {pace.hasKcal && (
+                      <span className="kpi-need-ml">
+                        {' '}
+                        ({Math.ceil(pace.neededKcal)} kcal{fortSuffix})
+                      </span>
+                    )}
+                  </>
                 )}
               </span>
               <span className="kpi-need-sub">
@@ -280,77 +381,171 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
         </div>
       </div>
 
-      <div className="kpi-cal-track-wrap">
-        <div className="kpi-cal-track" aria-hidden="true">
-          <div
-            className="kpi-cal-window"
-            style={{ left: `${winLeft.toFixed(1)}%`, width: `${winWidth.toFixed(1)}%` }}
-          />
-          <div
-            className={actualMet ? 'kpi-cal-actual is-met' : 'kpi-cal-actual'}
-            style={{ width: `${actualPct.toFixed(1)}%` }}
-          />
-          {yestPct !== null && (
-            <div
-              className="kpi-cal-marker is-yesterday"
-              style={{ left: `${yestPct.toFixed(1)}%` }}
-              title={`Yesterday by ${nowTimeLabel}: ${formatVol(pace.yesterdaySameTimeMl ?? 0, volUnit)}`}
-            />
-          )}
-          <div
-            className="kpi-cal-marker is-clock"
-            style={{ left: `${expectedPct.toFixed(1)}%` }}
-            title={`Weighted ${nowTimeLabel} pace: ~${formatVol(pace.paceTargetMl, volUnit)}`}
-          />
-          <div
-            className="kpi-cal-marker is-lurie"
-            style={{ left: `${luriePct.toFixed(1)}%` }}
-            title={`Lurie ${nowTimeLabel} pace (${formatVol(child.nicuDailyGoalMl, volUnit)}/day): ~${formatVol(pace.luriePaceMl, volUnit)}`}
-          />
-        </div>
-
-        <div className="kpi-cal-ticks" aria-hidden="true">
-          {Math.abs(expectedPct - winLeft) > 12 && (
-            <span className="kpi-cal-tick is-clock" style={{ left: `${clockTickPct.toFixed(1)}%` }}>
-              {nowTimeLabel} pace
-            </span>
-          )}
-          <span className="kpi-cal-tick is-goal" style={{ left: `${winLeft.toFixed(1)}%` }}>
-            {formatVolNum(guideline.mlMin, volUnit)}
-          </span>
-          <span className="kpi-cal-tick is-goal" style={{ left: `${(winLeft + winWidth).toFixed(1)}%` }}>
-            {formatVolNum(guideline.mlMax, volUnit)}
-          </span>
-        </div>
-
-        <div className="kpi-cal-legend">
-          <div className="kpi-cal-legend-primary">
-            <span className="kpi-cal-leg-item">
-              <span className={actualMet ? 'kpi-cal-swatch is-actual is-met' : 'kpi-cal-swatch is-actual'} />
-              Digested: <strong>{formatVol(pace.digestedMl, volUnit)}</strong>
-            </span>
-            <span className="kpi-cal-leg-item">
-              <span className="kpi-cal-swatch is-goal" />
-              24h goal: <strong>{formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)}</strong> ({guideline.kcalMin}–{guideline.kcalMax} kcal)
-            </span>
-          </div>
-          <div className="kpi-cal-legend-paces">
-            <span className="kpi-cal-leg-item">
-              <span className="kpi-cal-swatch is-pace" />
-              {nowTimeLabel} pace: <strong>~{formatVol(pace.paceTargetMl, volUnit)}</strong>
-            </span>
-            <span className="kpi-cal-leg-item">
-              <span className="kpi-cal-swatch is-lurie" />
-              Lurie ({lurieTargetNum}): <strong>~{formatVol(pace.luriePaceMl, volUnit)}</strong>
-            </span>
-            {pace.yesterdaySameTimeMl !== null && (
-              <span className="kpi-cal-leg-item">
-                <span className="kpi-cal-swatch is-yesterday" />
-                Yesterday: <strong>{formatVol(pace.yesterdaySameTimeMl, volUnit)}</strong>
-              </span>
+      <div className={effectivePaceMode === 'both' ? 'kpi-cal-track-wrap hero-dual-tracks' : 'kpi-cal-track-wrap'}>
+        {showVolTrack && (
+          <div className="hero-track-block" aria-label="Volume progress">
+            {effectivePaceMode === 'both' && (
+              <div className="hero-track-head">
+                <span className="hero-track-title">
+                  Volume{pace.isFortAdjustedTarget && pace.currentKcalPerOz ? ` (@ ${pace.currentKcalPerOz} cal)` : ''}
+                </span>
+                <span className="hero-track-goal">
+                  <strong>{formatVol(pace.digestedMl, volUnit)}</strong> / {formatVolRange(pace.targetMlMin, pace.targetMlMax, volUnit)}
+                </span>
+              </div>
             )}
+
+            <div className="kpi-cal-track" aria-hidden="true">
+              <div
+                className="kpi-cal-window"
+                style={{ left: `${volWinLeft.toFixed(1)}%`, width: `${volWinWidth.toFixed(1)}%` }}
+              />
+              <div
+                className={actualMet ? 'kpi-cal-actual is-met' : 'kpi-cal-actual'}
+                style={{ width: `${volActualPct.toFixed(1)}%` }}
+              />
+              {volYestPct !== null && (
+                <div
+                  className="kpi-cal-marker is-yesterday"
+                  style={{ left: `${volYestPct.toFixed(1)}%` }}
+                  title={`Yesterday by ${nowTimeLabel}: ${formatVol(pace.yesterdaySameTimeMl ?? 0, volUnit)}`}
+                />
+              )}
+              <div
+                className="kpi-cal-marker is-clock"
+                style={{ left: `${volExpectedPct.toFixed(1)}%` }}
+                title={`Weighted ${nowTimeLabel} pace: ~${formatVol(pace.paceTargetMl, volUnit)}`}
+              />
+              <div
+                className="kpi-cal-marker is-lurie"
+                style={{ left: `${luriePct.toFixed(1)}%` }}
+                title={`Lurie ${nowTimeLabel} pace (${formatVol(child.nicuDailyGoalMl, volUnit)}/day): ~${formatVol(pace.luriePaceMl, volUnit)}`}
+              />
+            </div>
+
+            <div className="kpi-cal-ticks" aria-hidden="true">
+              {Math.abs(volExpectedPct - volWinLeft) > 12 && (
+                <span className="kpi-cal-tick is-clock" style={{ left: `${volClockTickPct.toFixed(1)}%` }}>
+                  {nowTimeLabel} pace
+                </span>
+              )}
+              <span className="kpi-cal-tick is-goal" style={{ left: `${volWinLeft.toFixed(1)}%` }}>
+                {formatVolNum(pace.targetMlMin, volUnit)}
+              </span>
+              <span className="kpi-cal-tick is-goal" style={{ left: `${(volWinLeft + volWinWidth).toFixed(1)}%` }}>
+                {formatVolNum(pace.targetMlMax, volUnit)}
+              </span>
+            </div>
+
+            <div className="kpi-cal-legend">
+              {effectivePaceMode !== 'both' && (
+                <div className="kpi-cal-legend-primary">
+                  <span className="kpi-cal-leg-item">
+                    <span className={actualMet ? 'kpi-cal-swatch is-actual is-met' : 'kpi-cal-swatch is-actual'} />
+                    Digested: <strong>{formatVol(pace.digestedMl, volUnit)}</strong>
+                  </span>
+                  <span className="kpi-cal-leg-item">
+                    <span className="kpi-cal-swatch is-goal" />
+                    24h goal{fortSuffix}: <strong>{formatVolRange(pace.targetMlMin, pace.targetMlMax, volUnit)}</strong> ({guideline.kcalMin}–{guideline.kcalMax} kcal)
+                  </span>
+                </div>
+              )}
+              <div className="kpi-cal-legend-paces">
+                <span className="kpi-cal-leg-item">
+                  <span className="kpi-cal-swatch is-pace" />
+                  {nowTimeLabel} pace: <strong>~{formatVol(pace.paceTargetMl, volUnit)}</strong>
+                </span>
+                <span className="kpi-cal-leg-item">
+                  <span className="kpi-cal-swatch is-lurie" />
+                  Lurie ({lurieTargetNum}): <strong>~{formatVol(pace.luriePaceMl, volUnit)}</strong>
+                </span>
+                {pace.yesterdaySameTimeMl !== null && (
+                  <span className="kpi-cal-leg-item">
+                    <span className="kpi-cal-swatch is-yesterday" />
+                    Yesterday: <strong>{formatVol(pace.yesterdaySameTimeMl, volUnit)}</strong>
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
+        )}
+
+        {showKcalTrack && (
+          <div className="hero-track-block" aria-label="Calories progress">
+            {effectivePaceMode === 'both' && (
+              <div className="hero-track-head">
+                <span className="hero-track-title">Calories</span>
+                <span className="hero-track-goal">
+                  <strong>{Math.round(pace.digestedKcal)} kcal</strong> / {guideline.kcalMin}–{guideline.kcalMax} kcal
+                </span>
+              </div>
+            )}
+
+            <div className="kpi-cal-track" aria-hidden="true">
+              <div
+                className="kpi-cal-window"
+                style={{ left: `${kcalWinLeft.toFixed(1)}%`, width: `${kcalWinWidth.toFixed(1)}%` }}
+              />
+              <div
+                className={actualMet ? 'kpi-cal-actual is-met' : 'kpi-cal-actual'}
+                style={{ width: `${kcalActualPct.toFixed(1)}%` }}
+              />
+              {kcalYestPct !== null && (
+                <div
+                  className="kpi-cal-marker is-yesterday"
+                  style={{ left: `${kcalYestPct.toFixed(1)}%` }}
+                  title={`Yesterday by ${nowTimeLabel}: ${Math.round(pace.yesterdaySameTimeKcal ?? 0)} kcal`}
+                />
+              )}
+              <div
+                className="kpi-cal-marker is-clock"
+                style={{ left: `${kcalExpectedPct.toFixed(1)}%` }}
+                title={`Weighted ${nowTimeLabel} pace: ~${Math.round(pace.paceTargetKcal)} kcal`}
+              />
+            </div>
+
+            <div className="kpi-cal-ticks" aria-hidden="true">
+              {Math.abs(kcalExpectedPct - kcalWinLeft) > 12 && (
+                <span className="kpi-cal-tick is-clock" style={{ left: `${kcalClockTickPct.toFixed(1)}%` }}>
+                  {nowTimeLabel} pace
+                </span>
+              )}
+              <span className="kpi-cal-tick is-goal" style={{ left: `${kcalWinLeft.toFixed(1)}%` }}>
+                {guideline.kcalMin}
+              </span>
+              <span className="kpi-cal-tick is-goal" style={{ left: `${(kcalWinLeft + kcalWinWidth).toFixed(1)}%` }}>
+                {guideline.kcalMax}
+              </span>
+            </div>
+
+            <div className="kpi-cal-legend">
+              {effectivePaceMode !== 'both' && (
+                <div className="kpi-cal-legend-primary">
+                  <span className="kpi-cal-leg-item">
+                    <span className={actualMet ? 'kpi-cal-swatch is-actual is-met' : 'kpi-cal-swatch is-actual'} />
+                    Digested: <strong>{Math.round(pace.digestedKcal)} kcal</strong>
+                  </span>
+                  <span className="kpi-cal-leg-item">
+                    <span className="kpi-cal-swatch is-goal" />
+                    24h goal: <strong>{guideline.kcalMin}–{guideline.kcalMax} kcal</strong> ({formatVolRange(pace.targetMlMin, pace.targetMlMax, volUnit)}{fortSuffix})
+                  </span>
+                </div>
+              )}
+              <div className="kpi-cal-legend-paces">
+                <span className="kpi-cal-leg-item">
+                  <span className="kpi-cal-swatch is-pace" />
+                  {nowTimeLabel} pace: <strong>~{Math.round(pace.paceTargetKcal)} kcal</strong>
+                </span>
+                {pace.yesterdaySameTimeKcal !== null && (
+                  <span className="kpi-cal-leg-item">
+                    <span className="kpi-cal-swatch is-yesterday" />
+                    Yesterday: <strong>{Math.round(pace.yesterdaySameTimeKcal)} kcal</strong>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {pace.overnight.slots.length > 0 && (
@@ -378,7 +573,7 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
               </div>
             </div>
             <div className="hero-plan-right">
-              {pace.neededMl <= 0 ? (
+              {actualMet ? (
                 <>
                   <span className="hero-plan-status">✓ Daily min reached</span>
                   <span className="hero-plan-sub">
@@ -413,8 +608,12 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
 
       <div className="kpi-submeta kpi-hero-footer">
         <span>
-          <strong>Goal:</strong> {formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} ({guideline.kcalMin}–{guideline.kcalMax} kcal
-          {pace.hasKcal && pace.currentKcalPerOz ? ` • ${pace.currentKcalPerOz} kcal/oz` : ''})
+          <strong>Goal:</strong> {guideline.kcalMin}–{guideline.kcalMax} kcal
+          {pace.isFortAdjustedTarget && pace.currentKcalPerOz
+            ? ` (${formatVolRange(pace.targetMlMin, pace.targetMlMax, volUnit)} assuming ${pace.currentKcalPerOz} kcal/oz)`
+            : ` (${formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)})`}
+          {pace.densityLabel ? ` • Today: ${pace.densityLabel}` : ''}
+          {pace.isFortAdjustedTarget ? ` • Fluid ref: ${formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)}` : ''}
         </span>
       </div>
     </article>

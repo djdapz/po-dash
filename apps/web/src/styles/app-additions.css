@@ -602,3 +602,41 @@
 .chart-scroll canvas {
   touch-action: pan-x pan-y;
 }
+
+.hero-pace-toggle {
+  margin-left: auto;
+}
+
+.hero-dual-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hero-track-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hero-track-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.hero-track-title {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.hero-track-goal {
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-track-goal strong {
+  color: var(--text-primary);
+}

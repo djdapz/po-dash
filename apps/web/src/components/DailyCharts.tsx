@@ -19,6 +19,7 @@ interface DailyChartsProps {
   volUnit: VolUnit;
   isDark: boolean;
   guideline: IntakeGuideline;
+  latestFortKcal: number | null;
 }
 
 export function DailyCharts({
@@ -28,6 +29,7 @@ export function DailyCharts({
   volUnit,
   isDark,
   guideline,
+  latestFortKcal,
 }: DailyChartsProps) {
   const [intakeMode, setIntakeMode] = useState<'vol' | 'kcal'>('vol');
   const palette = getChartPalette(isDark);
@@ -42,11 +44,21 @@ export function DailyCharts({
 
   const intakeConfig = useMemo<ChartConfiguration>(() => {
     const isKcal = intakeMode === 'kcal';
-    const bandMin = isKcal ? guideline.kcalMin : toDashboardVol(guideline.mlMin, volUnit);
-    const bandMax = isKcal ? guideline.kcalMax : toDashboardVol(guideline.mlMax, volUnit);
+    const fortMlMin =
+      latestFortKcal !== null
+        ? Math.round(guideline.kcalMin / (latestFortKcal / 29.5735))
+        : guideline.mlMin;
+    const fortMlMax =
+      latestFortKcal !== null
+        ? Math.round(guideline.kcalMax / (latestFortKcal / 29.5735))
+        : guideline.mlMax;
+    const bandMin = isKcal ? guideline.kcalMin : toDashboardVol(fortMlMin, volUnit);
+    const bandMax = isKcal ? guideline.kcalMax : toDashboardVol(fortMlMax, volUnit);
     const bandLabel = isKcal
       ? `Goal: ${guideline.kcalMin}–${guideline.kcalMax} kcal`
-      : `Goal: ${formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} (${guideline.kcalMin}–${guideline.kcalMax} kcal)`;
+      : latestFortKcal !== null
+        ? `Goal @ ${latestFortKcal} cal: ${formatVolRange(fortMlMin, fortMlMax, volUnit)} (${guideline.kcalMin}–${guideline.kcalMax} kcal)`
+        : `Goal: ${formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} (${guideline.kcalMin}–${guideline.kcalMax} kcal)`;
 
     const digestedData = visibleDays.map((d) =>
       isKcal ? Math.round(d.totalDigestedPOKcal ?? 0) : Number(toDashboardVol(d.totalDigestedPO, volUnit).toFixed(1))
@@ -120,6 +132,33 @@ export function DailyCharts({
             callbacks: {
               label: (ctx: { dataset: { label?: string }; parsed: { y: number | null } }) =>
                 `${ctx.dataset.label ?? ''}: ${ctx.parsed.y ?? 0} ${isKcal ? 'kcal' : formatVolUnitLabel(volUnit)}`,
+              afterBody: (items: Array<{ dataIndex: number }>) => {
+                if (!items.length) return [];
+                const day = visibleDays[items[0].dataIndex];
+                if (!day) return [];
+                const levels = Array.from(
+                  new Set(
+                    day.feeds
+                      .map((f) => f.fortificationKcal)
+                      .filter((v): v is number => v !== null)
+                  )
+                ).sort((a, b) => a - b);
+                const fortTag =
+                  levels.length > 1
+                    ? ` (mixed ${levels.join('/')} cal)`
+                    : levels.length === 1
+                      ? ` (${levels[0]} cal)`
+                      : '';
+                const lines: string[] = [];
+                if (isKcal) {
+                  lines.push(
+                    `Digested vol: ${formatVolNum(day.totalDigested, volUnit)} ${formatVolUnitLabel(volUnit)}${fortTag}`
+                  );
+                } else if (day.totalDigestedKcal !== null) {
+                  lines.push(`Digested kcal: ${Math.round(day.totalDigestedKcal)} kcal${fortTag}`);
+                }
+                return lines;
+              },
             },
           },
           targetRangeBand: targetBand,
@@ -140,7 +179,7 @@ export function DailyCharts({
         },
       },
     };
-  }, [visibleDays, labels, hasTubed, intakeMode, volUnit, guideline, palette]);
+  }, [visibleDays, labels, hasTubed, intakeMode, volUnit, guideline, latestFortKcal, palette, isDark]);
 
   const emesisHeldConfig = useMemo<ChartConfiguration>(() => {
     const emesisData = visibleDays.map((d) => Number(formatVolNum(d.emesis, volUnit)));
@@ -236,7 +275,11 @@ export function DailyCharts({
             <div>
               <h2>Daily Intake vs. Goal</h2>
               <p className="card-sub">
-                Daily digested {intakeMode === 'kcal' ? 'calories' : 'volume'} vs. shaded AAP goal range
+                {intakeMode === 'kcal'
+                  ? 'Daily digested calories (per-feed fortification) vs. shaded AAP goal range'
+                  : latestFortKcal !== null
+                    ? `Daily digested volume vs. AAP calorie goal at ${latestFortKcal} kcal/oz`
+                    : 'Daily digested volume vs. shaded AAP goal range'}
               </p>
             </div>
             <div className="chart-header-controls">
