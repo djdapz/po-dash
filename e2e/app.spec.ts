@@ -66,8 +66,9 @@ test('dashboard loads cleanly at mobile width without dream-feed column', async 
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Siena Feeding Overview' })).toBeVisible();
   await expect(page.getByText("Today's Intake (7 AM Cycle)")).toBeVisible();
+  await expect(page.getByText('Next Feed', { exact: true })).toBeVisible();
   await expect(page.getByText('3-Day Avg Intake')).toBeVisible();
-  await expect(page.getByText('Latest Day % Held Down')).toBeVisible();
+  await expect(page.getByText('Latest Day % Held Down')).toHaveCount(0);
   await expect(page.getByRole('columnheader', { name: '9A–12A' })).toHaveCount(0);
   await expect(page.getByText('Live', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
@@ -323,7 +324,8 @@ test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggle
   await expect(page.getByRole('group', { name: 'Daily intake chart unit' })).toHaveCount(0);
   await expect(page.getByText(/Lurie/)).toHaveCount(0);
 
-  await expect(page.getByText(/Goal \(2–2\.5 oz\/lb, max 24–30 oz\)/)).toBeVisible();
+  await expect(page.getByText(/2–2\.5 oz\/lb, max 24–30 oz/)).toBeVisible();
+  await expect(page.locator('.kpi-cal-marker.is-clock')).toHaveCount(0);
   await expect(page.getByText(/612–765 mL/).first()).toBeVisible();
   await expect(page.getByText(/414–517 kcal/).first()).toBeVisible();
   await expect(page.locator('.kpi-cal-bonus')).toBeVisible();
@@ -599,17 +601,17 @@ test('predicts next feed timing, suggests +1 oz when bottles are finished, and p
   await expect(extraChip).toBeVisible();
   await expect(card.getByText(/Usually finishes bottles around/)).toBeVisible();
 
-  // Tap +1 oz chip -> bottle switches from ~125 mL to ~155 mL, then tap +5 -> 160 mL
+  // Tap +1 oz chip -> bottle switches from 120 mL (4 oz) to 150 mL (5 oz), then tap +5 -> 155 mL
   await extraChip.click();
-  await expect(card.locator('.next-feed-vol-val')).toHaveText('155 mL');
+  await expect(card.locator('.next-feed-vol-val')).toHaveText('150 mL');
   await card.getByRole('button', { name: 'Increase suggested bottle by 5 ml' }).click();
-  await expect(card.locator('.next-feed-vol-val')).toHaveText('160 mL');
+  await expect(card.locator('.next-feed-vol-val')).toHaveText('155 mL');
 
-  // Tap Log This Feed -> navigates to /#/log pre-filled with 160 mL and timer NOT running
-  await card.getByRole('button', { name: /Log This Feed \(160 mL\)/ }).click();
+  // Tap Log This Feed -> navigates to /#/log pre-filled with 155 mL and timer NOT running
+  await card.getByRole('button', { name: /Log This Feed \(155 mL\)/ }).click();
   await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
-  await expect(page.locator('#input-bottle-ml')).toHaveValue('160');
-  await expect(page.getByText('Suggested 160 mL')).toBeVisible();
+  await expect(page.locator('#input-bottle-ml')).toHaveValue('155');
+  await expect(page.getByText('Suggested 155 mL')).toBeVisible();
   await expect(page.getByText('Feed timer running')).toHaveCount(0);
   expect(errors).toEqual([]);
 });

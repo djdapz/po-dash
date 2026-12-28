@@ -20,6 +20,7 @@ interface DailyChartsProps {
   volUnit: VolUnit;
   isDark: boolean;
   guideline: IntakeGuideline;
+  aboveCharts?: ReactNode;
   betweenCharts?: ReactNode;
 }
 
@@ -30,6 +31,7 @@ export function DailyCharts({
   volUnit,
   isDark,
   guideline,
+  aboveCharts,
   betweenCharts,
 }: DailyChartsProps) {
   const palette = getChartPalette(isDark);
@@ -296,6 +298,8 @@ export function DailyCharts({
       </div>
 
       <section className="charts-grid" aria-label="Daily feeding trends">
+        {aboveCharts}
+
         <article className="card card-full card-highlight">
           <div className="card-header">
             <div>

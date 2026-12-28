@@ -11,6 +11,7 @@ import {
   useRestoreFeed,
 } from '../lib/queries';
 import { ArchivalDrawer } from '../components/ArchivalDrawer';
+import { AssumptionsCard } from '../components/AssumptionsCard';
 import { CarryOverBanner } from '../components/CarryOverBanner';
 import { DailyCharts } from '../components/DailyCharts';
 import { DailySummaryTable } from '../components/DailySummaryTable';
@@ -84,7 +85,6 @@ export function DashboardPage({
         ? rolling3.avgDigestedKcal >= guideline.kcalMin
         : rolling3.avgDigestedMl >= guideline.mlMin)
   );
-  const latestDay = daily[daily.length - 1] ?? null;
   const hiddenWarningCount = useMemo(() => {
     const dismissedSet = new Set(dismissedWarnings);
     return computeQuietWarnings(allFeeds, daily).filter((w) => dismissedSet.has(w.key)).length;
@@ -145,51 +145,13 @@ export function DashboardPage({
         <main id="dashboard" className="dashboard">
           <CarryOverBanner feeds={allFeeds} volUnit={volUnit} timeZone={child.timezone} />
 
-          <section className="kpi-grid" aria-label="Key metrics">
-            <HeroIntakeCard child={child} weights={weights} daily={daily} volUnit={volUnit} />
-
-            <article className="kpi-card">
-              <div className="kpi-header">
-                <span className="kpi-label">3-Day Avg Intake</span>
-                <span className={`kpi-badge ${rolling3InGoal ? 'good' : 'warn'}`}>
-                  {rolling3InGoal ? 'In Goal' : 'Below Min'}
-                </span>
-              </div>
-              <div className="kpi-value">
-                {rolling3 ? `${formatVol(rolling3.avgDigestedMl, volUnit)}/d` : '—'}
-              </div>
-              <div className="kpi-meta">
-                {rolling3
-                  ? `${rolling3.avgDigestedKcal !== null ? `~${Math.round(rolling3.avgDigestedKcal)} kcal/day • ` : ''}${rolling3.avgFeedsPerDay.toFixed(1)} feeds/day`
-                  : 'No completed days yet'}
-              </div>
-              <div className="kpi-submeta">
-                Goal: {formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} ({guideline.kcalMin}–{guideline.kcalMax} kcal)
-                {rolling7 ? ` • 7d avg: ${formatVol(rolling7.avgDigestedMl, volUnit)}` : ''}
-              </div>
-            </article>
-
-            <article className="kpi-card">
-              <div className="kpi-header">
-                <span className="kpi-label">Latest Day % Held Down</span>
-                <span className="kpi-badge">{latestDay ? latestDay.cycleDate : '—'}</span>
-              </div>
-              <div className="kpi-value">
-                {latestDay && latestDay.pctHeldDown !== null
-                  ? `${(latestDay.pctHeldDown * 100).toFixed(1)}%`
-                  : '—'}
-              </div>
-              <div className="kpi-meta">
-                {latestDay
-                  ? `${formatVol(latestDay.emesis, volUnit)} emesis logged`
-                  : 'No feeds logged yet'}
-              </div>
-              <div className="kpi-submeta">
-                {rolling3 && rolling3.pctHeldDown !== null
-                  ? `3d avg: ${(rolling3.pctHeldDown * 100).toFixed(1)}% (${formatVol(rolling3.avgEmesisMl, volUnit)}/d)`
-                  : 'Waiting for more days'}
-              </div>
-            </article>
+          <section className="hero-section-wrap" aria-label="Today's intake">
+            <HeroIntakeCard
+              child={child}
+              latestWeightGrams={latestWeightGrams}
+              daily={daily}
+              volUnit={volUnit}
+            />
           </section>
 
           <NextFeedCard
@@ -227,6 +189,28 @@ export function DashboardPage({
             volUnit={volUnit}
             isDark={theme === 'dark'}
             guideline={guideline}
+            aboveCharts={
+              <article className="kpi-card card-full rolling-avg-card">
+                <div className="kpi-header">
+                  <span className="kpi-label">3-Day Avg Intake</span>
+                  <span className={`kpi-badge ${rolling3InGoal ? 'good' : 'warn'}`}>
+                    {rolling3InGoal ? 'In Goal' : 'Below Min'}
+                  </span>
+                </div>
+                <div className="kpi-value">
+                  {rolling3 ? `${formatVol(rolling3.avgDigestedMl, volUnit)}/d` : '—'}
+                </div>
+                <div className="kpi-meta">
+                  {rolling3
+                    ? `${rolling3.avgDigestedKcal !== null ? `~${Math.round(rolling3.avgDigestedKcal)} kcal/day • ` : ''}${rolling3.avgFeedsPerDay.toFixed(1)} feeds/day`
+                    : 'No completed days yet'}
+                </div>
+                <div className="kpi-submeta">
+                  Goal: {formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} ({guideline.kcalMin}–{guideline.kcalMax} kcal)
+                  {rolling7 ? ` • 7d avg: ${formatVol(rolling7.avgDigestedMl, volUnit)}` : ''}
+                </div>
+              </article>
+            }
             betweenCharts={
               <GrowthChartCard
                 child={child}
@@ -246,6 +230,8 @@ export function DashboardPage({
             onEdit={setEditingFeed}
             onDelete={handleDelete}
           />
+
+          <AssumptionsCard child={child} weights={weights} guideline={guideline} />
 
           <LogCheckWarnings feeds={allFeeds} daily={daily} dismissedKeys={dismissedWarnings} />
 

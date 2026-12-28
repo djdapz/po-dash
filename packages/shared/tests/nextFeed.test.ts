@@ -149,8 +149,29 @@ describe('@po/shared next feed recommendation', () => {
     assert.equal(rec.usuallyFinishesBottle, true);
     assert.equal(rec.finishCount, 3);
     assert.equal(rec.nearbyCount, 3);
-    assert.ok(rec.gapAdjustmentMl > 0, `Expected positive gap adjustment, got ${rec.gapAdjustmentMl}`);
-    assert.equal(rec.offerExtraOzMl, Math.round((rec.recommendedMl + 30) / 5) * 5);
+    assert.equal(rec.recommendedMl, 135); // 120 mL (4 oz) + 15 mL nudge for 3h 45m (> 3h 30m) gap
+    assert.equal(rec.gapAdjustmentMl, 15);
+    assert.equal(rec.offerExtraOzMl, 165); // +30 mL (+1 oz)
+  });
+
+  it('rounds 110 mL usual intake up to a full 120 mL (4 oz) bottle without over-indexing on normal gaps', () => {
+    const raw = [
+      makeFeed('00000000-0000-4000-8000-000000000201', '2026-12-26T16:30:00-06:00', '2026-12-26', 130, 20), // 110 mL PO
+      makeFeed('00000000-0000-4000-8000-000000000202', '2026-12-27T16:30:00-06:00', '2026-12-27', 130, 20), // 110 mL PO
+      // Last feed was 3h 10m ago (within normal 2h–3h 30m window -> 0 gap nudge)
+      makeFeed('00000000-0000-4000-8000-000000000203', '2026-12-28T13:20:00-06:00', '2026-12-28', 130, 20),
+    ];
+    const { feeds, daily } = computeFeedAndDailyMetrics(raw);
+    const rec = computeNextFeedRecommendation({
+      child: CHILD,
+      feeds,
+      daily,
+      now: new Date('2026-12-28T16:30:00-06:00'),
+    });
+
+    assert.equal(rec.gapAdjustmentMl, 0);
+    assert.equal(rec.recommendedMl, 120); // full 4 oz bottle!
+    assert.equal(rec.usuallyFinishesBottle, false);
   });
 
   it('handles empty feed history cleanly', () => {

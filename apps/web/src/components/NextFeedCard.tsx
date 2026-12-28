@@ -142,7 +142,7 @@ export function NextFeedCard({
         <div className="next-feed-extra-oz">
           <span>
             Usually finishes bottles around {formatHourLabel(rec.targetHour)} ({rec.finishCount}/
-            {rec.nearbyCount}) — could offer +1 oz
+            {rec.nearbyCount}) — could offer an additional oz
           </span>
           <button
             type="button"

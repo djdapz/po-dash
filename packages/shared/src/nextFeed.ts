@@ -292,16 +292,19 @@ export function computeNextFeedRecommendation({
   if (lastFeedStartMs !== null && Number.isFinite(lastFeedStartMs)) {
     const effectiveGapMin = (effectiveFeedMs - lastFeedStartMs) / 60_000;
     const isOvernight = phase === 'overnight_1' || phase === 'overnight_2';
-    const gapMinBound = isOvernight ? 210 : MIN_DAYTIME_GAP_MIN;
-    const gapMaxBound = isOvernight ? 270 : MAX_DAYTIME_GAP_MIN;
+    // Only nudge when the gap is materially outside normal range so we don't over-index on timing
+    const gapMinBound = isOvernight ? 180 : 120;
+    const gapMaxBound = isOvernight ? 300 : 210;
     if (effectiveGapMin > gapMaxBound) {
-      gapAdjustmentMl = Math.min(15, Math.floor((effectiveGapMin - gapMaxBound) / 30) * 5 + 5);
+      gapAdjustmentMl = 15;
     } else if (effectiveGapMin < gapMinBound) {
-      gapAdjustmentMl = -Math.min(15, Math.floor((gapMinBound - effectiveGapMin) / 30) * 5 + 5);
+      gapAdjustmentMl = -15;
     }
   }
 
-  const recommendedMl = Math.max(30, roundTo5(baseUsualMl + gapAdjustmentMl + 5));
+  // Round up to clean 0.5 oz (15 mL) bottle marks (e.g., 110 mL -> 120 mL / 4.0 oz)
+  const baseBottleMl = Math.ceil(baseUsualMl / 15) * 15;
+  const recommendedMl = Math.max(30, baseBottleMl + gapAdjustmentMl);
 
   // Finish-rate check over the last 7 cycle days within ±1.5h of targetHour
   const recentCycleDates = new Set(daily.slice(-HOURLY_LOOKBACK_DAYS).map((d) => d.cycleDate));

@@ -948,6 +948,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  margin-bottom: var(--space-4);
 }
 
 .hourly-now-btn {
@@ -1053,6 +1054,7 @@
   flex-direction: column;
   gap: 12px;
   border-color: var(--accent-border);
+  margin-bottom: var(--space-4);
 }
 
 .next-feed-head {
@@ -1186,5 +1188,137 @@
 @media (min-width: 520px) {
   .next-feed-cta {
     width: auto;
+  }
+}
+
+/* Above-the-fold Hero cleanup & Assumptions card */
+.hero-section-wrap {
+  margin-bottom: var(--space-4);
+}
+
+.kpi-cal-legend-paces.is-stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.kpi-hero-goal-box {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.kpi-hero-goal-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+}
+
+.kpi-hero-goal-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.kpi-hero-goal-range {
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-hero-goal-kcal {
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-hero-goal-sub {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.assumptions-card {
+  margin-top: var(--space-4);
+  margin-bottom: var(--space-4);
+  padding: 0;
+  overflow: hidden;
+}
+
+.assumptions-toggle {
+  appearance: none;
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+
+.assumptions-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.assumptions-title {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.assumptions-summary {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.assumptions-body {
+  border-top: 1px solid var(--border-subtle);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.assumptions-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.assumptions-formula-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+
+@media (min-width: 640px) {
+  .hero-section-wrap,
+  .next-feed-card,
+  .hourly-card,
+  .assumptions-card {
+    margin-bottom: var(--space-5);
+  }
+  .assumptions-card {
+    margin-top: var(--space-5);
   }
 }
