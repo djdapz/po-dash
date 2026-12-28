@@ -2,7 +2,7 @@ import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createPool } from './db.js';
-import { createPgRepository } from './repositories/poRepository.js';
+import { createPgRepository } from './repositories/index.js';
 
 const config = loadConfig();
 const pool = createPool(config.db);

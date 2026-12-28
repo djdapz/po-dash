@@ -15,7 +15,7 @@ import {
   computeHourlyIntakeProfile,
   hourToSlotIndex,
 } from './hourlyIntake.js';
-import type { ChildProfile } from './schemas.js';
+import type { ChildProfile } from './schemas/index.js';
 
 export const MIN_DAYTIME_GAP_MIN = 150; // 2h 30m
 export const MAX_DAYTIME_GAP_MIN = 180; // 3h 00m

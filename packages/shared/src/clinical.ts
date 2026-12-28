@@ -1,4 +1,4 @@
-import type { FeedRecord } from './schemas.js';
+import type { FeedRecord } from './schemas/index.js';
 
 export const VOLUMETRIC_ML_PER_OZ = 29.5735;
 export const CLINICAL_ML_PER_OZ = 30;

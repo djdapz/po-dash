@@ -1,0 +1,183 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeTestApp } from './helpers.js';
+
+describe('@po/api issues endpoints', () => {
+  it('creates, lists, filters, updates, and soft-deletes app backlog issues', async () => {
+    const { app } = makeTestApp();
+
+    const createdRes = await app.request('/api/issues', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Chart legend is cramped',
+        details: 'On iPhone Safari it wraps awkwardly',
+        category: 'ui',
+        pagePath: '/#/',
+        userAgent: 'TestAgent/1.0',
+      }),
+    });
+    assert.equal(createdRes.status, 201);
+    const created = ((await createdRes.json()) as {
+      issue: {
+        id: string;
+        title: string;
+        category: string;
+        status: string;
+        pagePath: string;
+        resolvedAt: string | null;
+      };
+    }).issue;
+    assert.equal(created.title, 'Chart legend is cramped');
+    assert.equal(created.category, 'ui');
+    assert.equal(created.status, 'new');
+    assert.equal(created.pagePath, '/#/');
+    assert.equal(created.resolvedAt, null);
+
+    // List & filter
+    const allRes = await app.request('/api/issues');
+    assert.equal(allRes.status, 200);
+    assert.equal(((await allRes.json()) as { issues: unknown[] }).issues.length, 1);
+
+    const newRes = await app.request('/api/issues?status=new');
+    assert.equal(newRes.status, 200);
+    assert.equal(((await newRes.json()) as { issues: unknown[] }).issues.length, 1);
+
+    const invalidFilter = await app.request('/api/issues?status=invalid');
+    assert.equal(invalidFilter.status, 400);
+
+    // Transition new -> in_flight -> pushed -> verified
+    const inFlightRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'in_flight' }),
+    });
+    assert.equal(inFlightRes.status, 200);
+    assert.equal(
+      ((await inFlightRes.json()) as { issue: { status: string; resolvedAt: string | null } }).issue
+        .status,
+      'in_flight'
+    );
+
+    const pushedRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'pushed' }),
+    });
+    assert.equal(pushedRes.status, 200);
+    const pushedIssue = ((await pushedRes.json()) as {
+      issue: { status: string; resolvedAt: string | null };
+    }).issue;
+    assert.equal(pushedIssue.status, 'pushed');
+    assert.equal(pushedIssue.resolvedAt, null);
+
+    const verifiedRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'verified' }),
+    });
+    assert.equal(verifiedRes.status, 200);
+    const verifiedIssue = ((await verifiedRes.json()) as {
+      issue: { status: string; resolvedAt: string | null };
+    }).issue;
+    assert.equal(verifiedIssue.status, 'verified');
+    assert.ok(verifiedIssue.resolvedAt);
+
+    // Moving back to new clears resolvedAt
+    const reopenRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'new' }),
+    });
+    assert.equal(reopenRes.status, 200);
+    const reopened = ((await reopenRes.json()) as {
+      issue: { status: string; resolvedAt: string | null };
+    }).issue;
+    assert.equal(reopened.status, 'new');
+    assert.equal(reopened.resolvedAt, null);
+
+    // Soft-delete
+    const delRes = await app.request(`/api/issues/${created.id}`, { method: 'DELETE' });
+    assert.equal(delRes.status, 200);
+    const afterDel = (await (await app.request('/api/issues')).json()) as { issues: unknown[] };
+    assert.equal(afterDel.issues.length, 0);
+
+    // Error handling
+    assert.equal((await app.request('/api/issues/not-a-uuid', { method: 'DELETE' })).status, 400);
+    assert.equal(
+      (await app.request('/api/issues/99999999-9999-4999-8999-999999999999', { method: 'DELETE' }))
+        .status,
+      404
+    );
+    assert.equal(
+      (
+        await app.request('/api/issues', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: '   ' }),
+        })
+      ).status,
+      400
+    );
+  });
+
+  it('reorders app backlog issues top-down and rejects invalid reorder payloads', async () => {
+    const { app } = makeTestApp();
+    const create = async (title: string) => {
+      const res = await app.request('/api/issues', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title }),
+      });
+      assert.equal(res.status, 201);
+      return ((await res.json()) as { issue: { id: string; title: string; sortOrder: number } })
+        .issue;
+    };
+
+    const a = await create('First');
+    const b = await create('Second');
+    const c = await create('Third');
+    assert.ok(a.sortOrder < b.sortOrder && b.sortOrder < c.sortOrder);
+
+    const reorderRes = await app.request('/api/issues/reorder', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ issueIds: [c.id, a.id, b.id] }),
+    });
+    assert.equal(reorderRes.status, 200);
+    const reordered = ((await reorderRes.json()) as { issues: { id: string; title: string }[] })
+      .issues;
+    assert.deepEqual(
+      reordered.map((i) => i.title),
+      ['Third', 'First', 'Second']
+    );
+
+    const listRes = await app.request('/api/issues');
+    const listed = ((await listRes.json()) as { issues: { title: string }[] }).issues;
+    assert.deepEqual(
+      listed.map((i) => i.title),
+      ['Third', 'First', 'Second']
+    );
+
+    assert.equal(
+      (
+        await app.request('/api/issues/reorder', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ issueIds: [] }),
+        })
+      ).status,
+      400
+    );
+    assert.equal(
+      (
+        await app.request('/api/issues/reorder', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ issueIds: [a.id, a.id] }),
+        })
+      ).status,
+      400
+    );
+  });
+});

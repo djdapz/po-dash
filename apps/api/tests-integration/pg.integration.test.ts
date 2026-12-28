@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { serve, type ServerType } from '@hono/node-server';
 import { createApp } from '../src/app.js';
 import { createPool, type DbPool } from '../src/db.js';
-import { createPgRepository } from '../src/repositories/poRepository.js';
+import { createPgRepository } from '../src/repositories/index.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

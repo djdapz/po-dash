@@ -1,6 +1,6 @@
 ---
 title: Modularize App for Lower Merge Conflicts & Parallel Agent Work
-status: in_progress
+status: done
 priority: medium
 created: 2026-12-28
 ---
@@ -70,9 +70,9 @@ Directly unblocks cleaner work on logging backlog items (form reset, first-class
 
 ### Step 4 — Slice Backend & Shared by Domain (`feeds`, `profile`, `issues`)
 
-- [ ] **`packages/shared/src/schemas/`:** Split `schemas.ts` into `common.ts`, `feeds.ts`, `profile.ts`, `issues.ts`, re-exported via `packages/shared/src/index.ts` (no consumer import changes).
-- [ ] **`apps/api/src/repositories/`:** Split `poRepository.ts` (~700 lines) into `feedsRepo.ts`, `profileRepo.ts` (children/weights/tares/warnings), and `issuesRepo.ts`, composed by a thin `index.ts` (`createPgRepository`). Mirror the split for `apps/api/tests/inMemoryRepository.ts`.
-- [ ] **`apps/api/src/routes/`:** Split `app.ts` (~315 lines) into Hono sub-routers (`feeds.ts`, `profile.ts`, `issues.ts`) mounted in `app.ts`, and split `apps/api/tests/api.test.ts` into `feeds.test.ts`, `profile.test.ts`, and `issues.test.ts`.
+- [x] **`packages/shared/src/schemas/`:** Split `schemas.ts` into `common.ts`, `feeds.ts`, `profile.ts`, `issues.ts`, re-exported via `packages/shared/src/index.ts` (no consumer import changes).
+- [x] **`apps/api/src/repositories/`:** Split `poRepository.ts` (~700 lines) into `feedsRepo.ts`, `profileRepo.ts` (children/weights/tares/warnings), and `issuesRepo.ts`, composed by a thin `index.ts` (`createPgRepository`). Mirror the split for `apps/api/tests/inMemoryRepository.ts`.
+- [x] **`apps/api/src/routes/`:** Split `app.ts` (~315 lines) into Hono sub-routers (`feeds.ts`, `profile.ts`, `issues.ts`) mounted in `app.ts`, and split `apps/api/tests/api.test.ts` into `feeds.test.ts`, `profile.test.ts`, and `issues.test.ts`.
 
 ---
 

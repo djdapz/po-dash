@@ -1,4 +1,4 @@
-import type { WeightLog } from './schemas.js';
+import type { WeightLog } from './schemas/index.js';
 
 export interface WhoLmsRow {
   month: number;
