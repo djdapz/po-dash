@@ -632,3 +632,59 @@ test('predicts next feed timing, suggests +1 oz when bottles are finished, and p
   await expect(page.getByText('Feed timer running')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('keeps chart Y-axes and legend fixed while horizontally scrolling across 10+ days', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  // Seed 10 days of feeds so 14D view overflows 390px mobile width
+  for (let d = 0; d < 10; d++) {
+    const dt = new Date(Date.now() - d * 86_400_000);
+    const dayStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Chicago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(dt);
+    const res = await page.request.post('/api/feeds', {
+      data: {
+        startedAt: `${dayStr}T12:00:00-06:00`,
+        cycleDate: dayStr,
+        bottleMl: 120,
+        notFinishedMl: 10,
+      },
+    });
+    expect(res.ok()).toBe(true);
+  }
+
+  await page.goto('/');
+  await page.getByRole('button', { name: '14D' }).click();
+
+  const frame = page.locator('.chart-scroll-frame').first();
+  const scrollWrap = frame.locator('.chart-scroll');
+  const leftAxis = frame.locator('.chart-axis-overlay.is-left');
+  const rightAxis = frame.locator('.chart-axis-overlay.is-right');
+  const fixedLegend = page.locator('.chart-fixed-legend').first();
+
+  await expect(leftAxis).toBeVisible();
+  await expect(rightAxis).toBeVisible();
+  await expect(fixedLegend).toBeVisible();
+
+  const frameBoxBefore = await frame.boundingBox();
+  const leftBoxBefore = await leftAxis.boundingBox();
+  expect(frameBoxBefore).not.toBeNull();
+  expect(leftBoxBefore).not.toBeNull();
+
+  // Scroll all the way left and verify left Y-axis stays pinned to the frame edge
+  await scrollWrap.evaluate((el) => {
+    el.scrollLeft = 0;
+  });
+  const leftBoxAfter = await leftAxis.boundingBox();
+  expect(leftBoxAfter).not.toBeNull();
+  expect(Math.abs(leftBoxAfter!.x - frameBoxBefore!.x)).toBeLessThan(2);
+  expect(Math.abs(leftBoxAfter!.x - leftBoxBefore!.x)).toBeLessThan(2);
+  expect(errors).toEqual([]);
+});

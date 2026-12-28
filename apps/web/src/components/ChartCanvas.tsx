@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   BarController,
   BarElement,
@@ -444,7 +444,10 @@ export function ChartCanvas({
   activeMarker,
   onScrubX,
 }: ChartCanvasProps) {
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const leftAxisRef = useRef<HTMLCanvasElement | null>(null);
+  const rightAxisRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
   const activeMarkerRef = useRef<ActiveHourMarkerOptions | undefined>(activeMarker);
@@ -452,6 +455,118 @@ export function ChartCanvas({
   const onScrubXRef = useRef<((xValue: number) => void) | undefined>(onScrubX);
   onScrubXRef.current = onScrubX;
   const scrubPointerIdRef = useRef<number | null>(null);
+  const isScrollable = Boolean(minWidth && minWidth > 0);
+
+  const fixedLegendItems = useMemo(() => {
+    if (!isScrollable) return [];
+    const legendOpts = (
+      config.options?.plugins as { legend?: { display?: boolean } } | undefined
+    )?.legend;
+    if (legendOpts?.display === false) return [];
+    return (config.data?.datasets ?? [])
+      .filter((ds) => typeof ds.label === 'string' && ds.label.length > 0)
+      .map((ds) => {
+        const bg = (ds as { backgroundColor?: unknown }).backgroundColor;
+        const border = (ds as { borderColor?: unknown }).borderColor;
+        const color =
+          typeof bg === 'string' && bg !== 'transparent'
+            ? bg
+            : typeof border === 'string'
+              ? border
+              : '#1e5c78';
+        return {
+          label: ds.label as string,
+          color,
+          isLine: (ds as { type?: string }).type === 'line',
+        };
+      });
+  }, [config, isScrollable]);
+
+  const syncFrozenAxes = useCallback((chart: Chart | null) => {
+    const leftCanvas = leftAxisRef.current;
+    const rightCanvas = rightAxisRef.current;
+    const scrollEl = scrollRef.current;
+    const frameEl = frameRef.current;
+    const srcCanvas = chart?.canvas;
+    if (!leftCanvas || !rightCanvas) return;
+
+    if (!chart || !scrollEl || !frameEl || !srcCanvas || !chart.chartArea) {
+      leftCanvas.style.display = 'none';
+      rightCanvas.style.display = 'none';
+      return;
+    }
+
+    const overflows = scrollEl.scrollWidth > scrollEl.clientWidth + 2;
+    if (!overflows) {
+      leftCanvas.style.display = 'none';
+      rightCanvas.style.display = 'none';
+      return;
+    }
+
+    const dpr = chart.currentDevicePixelRatio || window.devicePixelRatio || 1;
+    const cssW = chart.width;
+    const cssH = chart.height;
+    if (!(cssW > 0 && cssH > 0 && srcCanvas.width > 0 && srcCanvas.height > 0)) {
+      leftCanvas.style.display = 'none';
+      rightCanvas.style.display = 'none';
+      return;
+    }
+
+    const bgColor =
+      getComputedStyle(frameEl).getPropertyValue('--bg-surface').trim() || '#ffffff';
+
+    const leftW = Math.max(0, Math.min(cssW, Math.ceil(chart.chartArea.left)));
+    if (leftW > 8) {
+      const targetW = Math.round(leftW * dpr);
+      const targetH = Math.round(cssH * dpr);
+      if (leftCanvas.width !== targetW || leftCanvas.height !== targetH) {
+        leftCanvas.width = targetW;
+        leftCanvas.height = targetH;
+      }
+      leftCanvas.style.width = `${leftW}px`;
+      leftCanvas.style.height = `${cssH}px`;
+      leftCanvas.style.display = 'block';
+      const lCtx = leftCanvas.getContext('2d');
+      if (lCtx) {
+        lCtx.setTransform(1, 0, 0, 1, 0, 0);
+        lCtx.fillStyle = bgColor;
+        lCtx.fillRect(0, 0, targetW, targetH);
+        const srcW = Math.min(srcCanvas.width, targetW);
+        const srcH = Math.min(srcCanvas.height, targetH);
+        lCtx.drawImage(srcCanvas, 0, 0, srcW, srcH, 0, 0, srcW, srcH);
+      }
+    } else {
+      leftCanvas.style.display = 'none';
+    }
+
+    const rightStart = Math.max(0, Math.floor(chart.chartArea.right));
+    const rightW = Math.max(0, Math.ceil(cssW - rightStart));
+    if (rightW > 14) {
+      const targetW = Math.round(rightW * dpr);
+      const targetH = Math.round(cssH * dpr);
+      if (rightCanvas.width !== targetW || rightCanvas.height !== targetH) {
+        rightCanvas.width = targetW;
+        rightCanvas.height = targetH;
+      }
+      rightCanvas.style.width = `${rightW}px`;
+      rightCanvas.style.height = `${cssH}px`;
+      rightCanvas.style.display = 'block';
+      const rCtx = rightCanvas.getContext('2d');
+      if (rCtx) {
+        rCtx.setTransform(1, 0, 0, 1, 0, 0);
+        rCtx.fillStyle = bgColor;
+        rCtx.fillRect(0, 0, targetW, targetH);
+        const srcX = Math.max(0, Math.round(rightStart * dpr));
+        const srcW = Math.min(srcCanvas.width - srcX, targetW);
+        const srcH = Math.min(srcCanvas.height, targetH);
+        if (srcW > 0 && srcH > 0) {
+          rCtx.drawImage(srcCanvas, srcX, 0, srcW, srcH, 0, 0, srcW, srcH);
+        }
+      }
+    } else {
+      rightCanvas.style.display = 'none';
+    }
+  }, []);
 
   const emitScrubAtClientX = (clientX: number) => {
     const chart = chartRef.current;
@@ -502,7 +617,32 @@ export function ChartCanvas({
     const canvas = canvasRef.current;
     if (!canvas) return;
     chartRef.current?.destroy();
-    const chart = new Chart(canvas, config) as Chart & {
+
+    let effectiveConfig: ChartConfiguration = config;
+    if (isScrollable) {
+      const origPlugins = (config.options?.plugins ?? {}) as Record<string, unknown>;
+      const origLegend = origPlugins.legend as Record<string, unknown> | undefined;
+      const shouldHideLegend = fixedLegendItems.length > 0;
+      const axisSyncPlugin: Plugin = {
+        id: 'frozenAxisSync',
+        afterRender(instance) {
+          syncFrozenAxes(instance);
+        },
+      };
+      effectiveConfig = {
+        ...config,
+        options: {
+          ...config.options,
+          plugins: {
+            ...origPlugins,
+            ...(shouldHideLegend ? { legend: { ...(origLegend ?? {}), display: false } } : {}),
+          },
+        } as ChartConfiguration['options'],
+        plugins: [...(config.plugins ?? []), axisSyncPlugin],
+      };
+    }
+
+    const chart = new Chart(canvas, effectiveConfig) as Chart & {
       _activeHourMarker?: ActiveHourMarkerOptions;
     };
     canvas.dataset.chartMounts = String((Number(canvas.dataset.chartMounts) || 0) + 1);
@@ -511,11 +651,25 @@ export function ChartCanvas({
       chart.render();
     }
     chartRef.current = chart;
+    if (isScrollable) {
+      window.requestAnimationFrame(() => syncFrozenAxes(chart));
+    }
     return () => {
       chartRef.current?.destroy();
       chartRef.current = null;
     };
-  }, [config]);
+  }, [config, isScrollable, fixedLegendItems.length, syncFrozenAxes]);
+
+  useEffect(() => {
+    if (!isScrollable) return;
+    const frameEl = frameRef.current;
+    if (!frameEl || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      syncFrozenAxes(chartRef.current);
+    });
+    ro.observe(frameEl);
+    return () => ro.disconnect();
+  }, [isScrollable, syncFrozenAxes]);
 
   useEffect(() => {
     const chart = chartRef.current as (Chart & {
@@ -538,15 +692,34 @@ export function ChartCanvas({
     return () => window.cancelAnimationFrame(frame);
   }, [scrollToEnd, minWidth, config]);
 
-  if (minWidth && minWidth > 0) {
+  if (isScrollable) {
     return (
-      <div ref={scrollRef} className="chart-scroll">
-        <div
-          className="chart-scroll-inner"
-          style={{ width: '100%', minWidth: `${minWidth}px`, height: '100%', position: 'relative' }}
-        >
-          <canvas ref={canvasRef} aria-label={ariaLabel} role="img" />
+      <div className="chart-scroll-shell">
+        <div ref={frameRef} className="chart-scroll-frame">
+          <div ref={scrollRef} className="chart-scroll">
+            <div
+              className="chart-scroll-inner"
+              style={{ width: '100%', minWidth: `${minWidth}px`, height: '100%', position: 'relative' }}
+            >
+              <canvas ref={canvasRef} aria-label={ariaLabel} role="img" />
+            </div>
+          </div>
+          <canvas ref={leftAxisRef} className="chart-axis-overlay is-left" aria-hidden="true" />
+          <canvas ref={rightAxisRef} className="chart-axis-overlay is-right" aria-hidden="true" />
         </div>
+        {fixedLegendItems.length > 0 && (
+          <div className="chart-fixed-legend" aria-hidden="true">
+            {fixedLegendItems.map((item) => (
+              <span key={item.label} className="chart-fixed-legend-item">
+                <span
+                  className={item.isLine ? 'chart-fixed-legend-line' : 'chart-fixed-legend-swatch'}
+                  style={{ backgroundColor: item.color }}
+                />
+                <span>{item.label}</span>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
     );
   }

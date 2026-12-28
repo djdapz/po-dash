@@ -675,6 +675,70 @@
   scrollbar-width: thin;
 }
 
+.chart-scroll-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.chart-scroll-frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.chart-axis-overlay {
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+  z-index: 2;
+  display: none;
+}
+
+.chart-axis-overlay.is-left {
+  left: 0;
+  box-shadow: 4px 0 6px -4px rgba(0, 0, 0, 0.14);
+}
+
+.chart-axis-overlay.is-right {
+  right: 0;
+  box-shadow: -4px 0 6px -4px rgba(0, 0, 0, 0.14);
+}
+
+.chart-fixed-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 14px;
+  padding-top: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.chart-fixed-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chart-fixed-legend-swatch {
+  width: 12px;
+  height: 10px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.chart-fixed-legend-line {
+  width: 14px;
+  height: 2.5px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
 .chart-scroll-inner {
   height: 100%;
   position: relative;
