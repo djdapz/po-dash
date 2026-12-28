@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type { ChartConfiguration } from 'chart.js';
 import type { DailySummary, IntakeGuideline } from '@po/shared';
 import { getChartPalette } from '../lib/dashboardMath';
@@ -20,6 +20,7 @@ interface DailyChartsProps {
   volUnit: VolUnit;
   isDark: boolean;
   guideline: IntakeGuideline;
+  betweenCharts?: ReactNode;
 }
 
 export function DailyCharts({
@@ -29,6 +30,7 @@ export function DailyCharts({
   volUnit,
   isDark,
   guideline,
+  betweenCharts,
 }: DailyChartsProps) {
   const palette = getChartPalette(isDark);
 
@@ -316,6 +318,8 @@ export function DailyCharts({
             )}
           </div>
         </article>
+
+        {betweenCharts}
 
         <article className="card card-full">
           <div className="card-header">

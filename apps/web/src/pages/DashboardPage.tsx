@@ -206,14 +206,15 @@ export function DashboardPage({
             volUnit={volUnit}
             isDark={theme === 'dark'}
             guideline={guideline}
-          />
-
-          <GrowthChartCard
-            child={child}
-            weights={weights}
-            volUnit={volUnit}
-            isDark={theme === 'dark'}
-            guideline={guideline}
+            betweenCharts={
+              <GrowthChartCard
+                child={child}
+                weights={weights}
+                volUnit={volUnit}
+                isDark={theme === 'dark'}
+                guideline={guideline}
+              />
+            }
           />
 
           <DailySummaryTable
