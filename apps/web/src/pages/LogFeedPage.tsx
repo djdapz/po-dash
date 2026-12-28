@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import '../styles/feeds.css';
+import '../styles/backlog.css';
 import {
   computeCycleDate,
   computeHourlyIntakeProfile,

@@ -1,3 +1,4 @@
+import '../styles/feeds.css';
 import type { ComputedFeed } from '@po/shared';
 import { buildDayFeedChainMeta, computeCarryOverExpiry } from '../lib/dashboardMath';
 import { formatClockTime, formatVol, type VolUnit } from '../lib/format';

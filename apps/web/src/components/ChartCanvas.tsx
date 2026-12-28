@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import '../styles/hero-charts.css';
 import {
   BarController,
   BarElement,

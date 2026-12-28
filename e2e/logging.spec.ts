@@ -1,0 +1,170 @@
+import { expect, test } from '@playwright/test';
+import { resetDb } from './helpers/db';
+
+test.beforeEach(async () => {
+  await resetDb();
+});
+
+test('logs a feed in Postgres and persists on Dashboard reload', async ({ page }) => {
+  await page.goto('/#/log');
+  await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
+
+  await page.locator('#input-bottle-ml').fill('105');
+  await page.locator('#input-not-finished').fill('10');
+  await page.getByRole('button', { name: 'Tubed', exact: true }).click();
+  await page.getByLabel(/Emesis/).fill('5');
+  await page.getByRole('button', { name: /Additions & note/ }).click();
+  await page.getByLabel('Note').fill('E2E test feed');
+
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  await page.getByRole('link', { name: /View Dashboard/ }).click();
+  await expect(page.getByText('100 mL digested', { exact: true })).toBeVisible();
+  await expect(page.getByText('E2E test feed')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Daily Intake vs Goal chart' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Emesis and % Held Down chart' })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText('100 mL digested', { exact: true })).toBeVisible();
+  await expect(page.getByText('E2E test feed')).toBeVisible();
+
+  // Open collapsible Archival & Care Team Analysis drawer and verify all 5 tools render
+  await page.getByText('Archival & Care Team Analysis').click();
+  await expect(page.getByRole('heading', { name: 'Trial Decision Dials' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Fortification Impact/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '%PO Ranges by Day' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Emesis by Feed Window' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bottle & Nipple Comparison' })).toBeVisible();
+});
+
+test('handles carry-over bottle flow and clears 2-hour expiry banner', async ({ page }) => {
+  // Log feed 1 with 25 mL left carried over
+  await page.goto('/#/log');
+  await page.locator('#input-bottle-ml').fill('100');
+  await page.locator('#input-not-finished').fill('25');
+  await page.getByRole('button', { name: 'Carry Over', exact: true }).click();
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  // Dashboard shows 2-hour carry-over banner
+  await page.goto('/');
+  await expect(page.getByLabel('Carry-over milk expiration')).toBeVisible();
+  await expect(page.getByText(/25 mL carryover/)).toBeVisible();
+
+  // Log continuation feed opting into carry-over + 40 mL fresh milk
+  await page.goto('/#/log');
+  await page.getByRole('button', { name: /\+ Use 25 mL carryover/ }).click();
+  await page.getByLabel(/Fresh Milk Added/).fill('40');
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  // Banner clears and continuation feed renders with combined total
+  await page.goto('/');
+  await expect(page.getByLabel('Carry-over milk expiration')).toHaveCount(0);
+  await expect(page.getByText(/incl\. 25 mL carryover/)).toBeVisible();
+});
+
+test('edits, soft-deletes, and restores a feed via Undo toast', async ({ page }) => {
+  await page.goto('/#/log');
+  await page.getByLabel(/Amount in Bottle/).fill('90');
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /^Edit feed at/ }).first().click();
+  await expect(page.getByRole('dialog', { name: 'Edit Feed' })).toBeVisible();
+  await page.getByLabel('Note').fill('Updated via modal');
+  await page.getByLabel('Emesis (mL)').fill('10');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByRole('dialog', { name: 'Edit Feed' })).toBeHidden();
+
+  await expect(page.getByText('Updated via modal')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Updated via modal')).toBeVisible();
+
+  await page.getByRole('button', { name: /^Delete feed at/ }).first().click();
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+  await expect(page.getByText('No feeds logged yet for this 7 AM cycle.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByText('Updated via modal')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Updated via modal')).toBeVisible();
+});
+
+test('shows resolved time preview, preserves entered scale weight, and wraps charts in horizontal scroller', async ({ page }) => {
+  await page.goto('/#/log');
+  await expect(page.locator('.log-time-preview')).toContainText(/auto · \d{1,2}:\d{2}\s[AP]M/);
+  await page.getByRole('button', { name: '30m', exact: true }).click();
+  await expect(page.locator('.log-time-preview')).toContainText(/\d{1,2}:\d{2}\s[AP]M \(30m ago\)/);
+
+  // First-class Glass/Plastic selector + 1-click bottle weight on BOTH fields
+  const materialGroup = page.getByRole('group', { name: 'Bottle material' });
+  await expect(materialGroup.getByRole('button', { name: /Glass · 160g/ })).toBeVisible();
+  await expect(materialGroup.getByRole('button', { name: /Plastic · 54.54g/ })).toBeVisible();
+
+  const bottleInput = page.locator('#input-bottle-ml');
+  await bottleInput.fill('280');
+  await page.getByRole('button', { name: 'Include bottle weight in Amount in Bottle' }).click();
+  await expect(bottleInput).toHaveValue('280');
+  await expect(page.getByText('280g − 160g = 120 mL milk')).toBeVisible();
+
+  // Typing 178 before toggling leftover bottle weight preserves 178 and toggling off/on retains it
+  const nfInput = page.locator('#input-not-finished');
+  await nfInput.fill('178');
+  await page.getByRole('button', { name: 'Include bottle weight in Amount Not Finished' }).click();
+  await expect(nfInput).toHaveValue('178');
+  await expect(page.getByText('178g − 160g = 18 mL left')).toBeVisible();
+  await page.getByRole('button', { name: 'Include bottle weight in Amount Not Finished' }).click();
+  await expect(nfInput).toHaveValue('18');
+  await page.getByRole('button', { name: 'Include bottle weight in Amount Not Finished' }).click();
+  await expect(nfInput).toHaveValue('178');
+
+  // Switching bottle material recalculates both fields live
+  await materialGroup.getByRole('button', { name: /Plastic/ }).click();
+  await expect(page.getByText('280g − 54.54g = 225.5 mL milk')).toBeVisible();
+  await expect(page.getByText('178g − 54.54g = 123.5 mL left')).toBeVisible();
+  await materialGroup.getByRole('button', { name: /Glass/ }).click();
+
+  // Log the feed (120 mL - 18 mL = 102 mL digested) and confirm Dashboard renders scroller
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+  await page.getByRole('link', { name: /View Dashboard/ }).click();
+  await expect(page.getByText('102 mL digested', { exact: true })).toBeVisible();
+  const scrollWrap = page.locator('.chart-scroll').first();
+  await expect(scrollWrap).toBeVisible();
+  await expect(scrollWrap).toHaveCSS('overflow-x', 'auto');
+});
+
+test('resets log form to defaults after submit and guards against double submission', async ({ page }) => {
+  await page.goto('/#/log');
+  await page.locator('#input-bottle-ml').fill('105');
+  await page.locator('#input-not-finished').fill('15');
+  await page.getByLabel(/Emesis/).fill('5');
+  await page.getByRole('button', { name: '30m', exact: true }).click();
+  await page.getByRole('button', { name: /Additions & note/ }).click();
+  await page.getByLabel('Note').fill('First feed note');
+  await page.getByRole('button', { name: 'Reflux Meds' }).click();
+
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  // Per-feed fields and panels reset back to defaults; submit is locked
+  await expect(page.locator('#input-not-finished')).toHaveValue('0');
+  await expect(page.locator('#input-emesis')).toHaveValue('');
+  await expect(page.getByRole('button', { name: /Additions & note/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Feed Logged ✓' })).toBeDisabled();
+  await expect(page.getByText(/Form cleared to defaults\./)).toBeVisible();
+
+  // Tapping Log Another unlocks the button and clears the banner
+  await page.getByRole('button', { name: 'Log Another' }).click();
+  await expect(page.getByText('Feed logged!')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Log Feed' })).toBeEnabled();
+
+  // Re-submitting and editing a field also unlocks submission
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByRole('button', { name: 'Feed Logged ✓' })).toBeDisabled();
+  await page.locator('#input-not-finished').fill('5');
+  await expect(page.getByRole('button', { name: 'Log Feed' })).toBeEnabled();
+});

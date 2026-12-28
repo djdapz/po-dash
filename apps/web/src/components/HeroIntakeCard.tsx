@@ -1,3 +1,4 @@
+import '../styles/hero-charts.css';
 import { type ChildProfile, type DailySummary } from '@po/shared';
 import { computeTodayPace } from '../lib/dashboardMath';
 import {

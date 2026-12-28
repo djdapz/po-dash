@@ -1,6 +1,6 @@
 ---
 title: Modularize App for Lower Merge Conflicts & Parallel Agent Work
-status: ready
+status: in_progress
 priority: medium
 created: 2026-12-28
 ---
@@ -26,14 +26,14 @@ Each step can be landed independently as its own commit (or PR).
 
 ### Step 1 — Eliminate the Every-PR Append-Only Magnets (~20 min, ~75% of conflicts)
 
-- [ ] **Split Playwright E2E suite (`e2e/`):**
+- [x] **Split Playwright E2E suite (`e2e/`):**
   - Extract `resetDb()` into `e2e/helpers/db.ts`.
   - Split `e2e/app.spec.ts` into feature-focused specs:
     - `e2e/dashboard.spec.ts` (hero pacer, fortification, unit/theme toggle, weight)
     - `e2e/logging.spec.ts` (log feed, carry-over flow, scale tare, time preview, edit/delete/undo)
     - `e2e/charts.spec.ts` (daily charts, horizontal scroll, archival drawer)
     - `e2e/backlog.spec.ts` (report issue modal, `/backlog`, 4-stage status workflow, drag-and-drop)
-- [ ] **Split `apps/web/src/styles/app-additions.css` (~680 lines) by feature:**
+- [x] **Split `apps/web/src/styles/app-additions.css` (~680 lines) by feature:**
   - Replace the single global append file with feature stylesheets imported directly by their components (bundled automatically by Vite):
     - `apps/web/src/styles/modals-toast.css` (`.modal-*`, `.undo-toast*`, `.btn-*`)
     - `apps/web/src/styles/feeds.css` (`.web-feed-*`, `.feed-action-*`, `.summary-table`, `.expanded-day-*`)
@@ -47,7 +47,6 @@ Directly unblocks cleaner work on logging backlog items (form reset, first-class
 - [ ] Move into `apps/web/src/features/log/`:
   - `LogFeedPage.tsx` (state, submit orchestration, top-level layout)
   - `logMath.ts` (pure helpers: presets, time resolution, scale/tare calculations)
-  - `FeedTimerBar.tsx` (1-tap feed start timer)
   - `BottleAmountField.tsx` (bottle volume + opt-in carry-over chip & expiry guard)
   - `LeftoverField.tsx` (Amount Not Finished + optional `Scale (g)` tare calculator + disposition)
   - `EmesisField.tsx` (emesis chips + input)

@@ -1,0 +1,266 @@
+import { expect, test } from '@playwright/test';
+import { dayKeyChicago, resetDb } from './helpers/db';
+
+test.beforeEach(async () => {
+  await resetDb();
+});
+
+test('dashboard loads cleanly at mobile width without dream-feed column', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Siena Feeding Overview' })).toBeVisible();
+  await expect(page.getByText("Today's Intake (7 AM Cycle)")).toBeVisible();
+  await expect(page.getByText('Next Feed', { exact: true })).toBeVisible();
+  await expect(page.getByText('3-Day Avg Intake')).toBeVisible();
+  await expect(page.getByText('Latest Day % Held Down')).toHaveCount(0);
+  await expect(page.getByRole('columnheader', { name: '9A–12A' })).toHaveCount(0);
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('persists unit toggle, dark theme, and weight updates to Postgres', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'oz', exact: true }).click();
+  await expect(page.getByText('0.0 oz').first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'Toggle color theme' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+  await page.getByRole('button', { name: /4624 g/ }).click();
+  await page.getByLabel('Weight in grams').fill('4700');
+  await page.getByRole('button', { name: 'Save Weight' }).click();
+  await expect(page.getByRole('button', { name: /4700 g/ })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: /4700 g/ })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});
+
+test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggles', async ({ page }) => {
+  const now = Date.now();
+  // Seed a mixed day inside the current 7 AM cycle: 100 mL @ 20 kcal/oz followed by 100 mL @ 22 kcal/oz
+  const r1 = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(now - 15 * 60 * 1000).toISOString(),
+      bottleMl: 100,
+      notFinishedMl: 0,
+      leftoverAction: 'discarded',
+      fortificationKcal: 20,
+    },
+  });
+  expect(r1.ok()).toBe(true);
+  const r2 = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(now - 5 * 60 * 1000).toISOString(),
+      bottleMl: 100,
+      notFinishedMl: 0,
+      leftoverAction: 'discarded',
+      fortificationKcal: 22,
+    },
+  });
+  expect(r2.ok()).toBe(true);
+
+  await page.goto('/');
+  // Toggles and Lurie marker are removed; single stacked bar uses weight-based 2–2.5 oz/lb baseline
+  await expect(page.getByRole('group', { name: 'Today pace view' })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Daily intake chart unit' })).toHaveCount(0);
+  await expect(page.getByText(/Lurie/)).toHaveCount(0);
+
+  await expect(page.getByText(/2–2\.5 oz\/lb, max 24–30 oz/)).toBeVisible();
+  await expect(page.locator('.kpi-cal-marker.is-clock')).toHaveCount(0);
+  await expect(page.getByText(/612–765 mL/).first()).toBeVisible();
+  await expect(page.getByText(/414–517 kcal/).first()).toBeVisible();
+  await expect(page.locator('.kpi-cal-bonus')).toBeVisible();
+  await expect(page.getByText(/Fort\. bonus:/)).toBeVisible();
+  await expect(page.getByText(/\+10 mL eq/)).toBeVisible();
+  await expect(page.getByText(/21\.0 kcal\/oz avg \(20 & 22\)/)).toBeVisible();
+  await expect(page.getByText(/@ 21 cal/)).toBeVisible();
+});
+
+test('tracks daily weights on the WHO growth chart and updates intake goals', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  await page.goto('/');
+  const growthCard = page.locator('#growth-chart-card');
+  await expect(growthCard.getByRole('heading', { name: 'Weight & Growth' })).toBeVisible();
+  await expect(growthCard.getByRole('img', { name: 'WHO Girls Weight-for-Age growth chart' })).toBeVisible();
+  await expect(growthCard.getByText('4,624 g').first()).toBeVisible();
+
+  // Backfill an earlier clinic weigh-in — should NOT overwrite latest weight
+  await growthCard.getByRole('button', { name: '+ Log Weight' }).click();
+  await growthCard.getByLabel('Log weight in grams').fill('4450');
+  await growthCard.getByLabel('Weigh-in date').fill('2026-12-12');
+  await growthCard.getByRole('button', { name: 'Doctor / Clinic' }).click();
+  await growthCard.getByLabel('Weight note').fill('2-mo checkup');
+  await growthCard.getByRole('button', { name: 'Save Weigh-in' }).click();
+
+  await expect(growthCard.getByText('2-mo checkup')).toBeVisible();
+  await expect(growthCard.getByText('Clinic')).toBeVisible();
+  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('4,624 g');
+
+  // Log a newer weight in lb & oz (11 lb 0 oz = 4990 g) and confirm goal preview + live Hero update
+  await growthCard.getByRole('button', { name: '+ Log Weight' }).click();
+  await growthCard.getByRole('group', { name: 'Weight input unit' }).getByRole('button', { name: 'lb & oz' }).click();
+  await growthCard.getByLabel('Weight pounds').fill('11');
+  await growthCard.getByLabel('Weight ounces').fill('0');
+  await expect(growthCard.locator('.growth-goal-preview')).toContainText('4,990 g');
+  await expect(growthCard.locator('.growth-goal-preview')).toContainText('660–825 mL');
+  await growthCard.getByRole('button', { name: 'Save Weigh-in' }).click();
+
+  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('4,990 g');
+  await expect(growthCard.getByText(/g\/day/)).toBeVisible();
+  await expect(growthCard.getByText(/%ile/)).toBeVisible();
+
+  // Hero weight pill and daily intake goals updated automatically
+  await expect(page.getByRole('button', { name: /4990 g/ })).toBeVisible();
+  await expect(page.getByText(/660–825 mL/).first()).toBeVisible();
+  await expect(page.getByText(/446–558 kcal/).first()).toBeVisible();
+
+  // Toggle lb display and 0–6m range cleanly
+  await growthCard.getByRole('group', { name: 'Weight display unit' }).getByRole('button', { name: 'lb' }).click();
+  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('11 lb 0.0 oz');
+  await growthCard.getByRole('group', { name: 'Growth chart age range' }).getByRole('button', { name: '0–6m' }).click();
+
+  // Switch back to g, edit historical Dec 12 weigh-in, and confirm persistence after reload
+  await growthCard.getByRole('group', { name: 'Weight display unit' }).getByRole('button', { name: 'g' }).click();
+  await growthCard.getByRole('button', { name: 'Edit weigh-in on Dec 12' }).click();
+  await expect(growthCard.getByText('Edit Weigh-in')).toBeVisible();
+  await growthCard.getByLabel('Log weight in grams').fill('4500');
+  await growthCard.getByLabel('Weight note').fill('2-mo clinic visit');
+  await growthCard.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(growthCard.getByText('4,500 g').first()).toBeVisible();
+  await expect(growthCard.getByText('2-mo clinic visit')).toBeVisible();
+
+  await page.reload();
+  await expect(growthCard.getByText('Weigh-in History (3)')).toBeVisible();
+  await expect(growthCard.getByText('4,500 g').first()).toBeVisible();
+  await expect(growthCard.getByText('2-mo clinic visit')).toBeVisible();
+
+  // Edit the latest weigh-in and confirm Hero weight pill updates automatically
+  await growthCard.locator('.growth-history-item').first().getByRole('button', { name: /^Edit weigh-in on/ }).click();
+  await growthCard.getByLabel('Log weight in grams').fill('5050');
+  await growthCard.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('5,050 g');
+  await expect(page.getByRole('button', { name: /5050 g/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('predicts next feed timing, suggests +1 oz when bottles are finished, and pre-fills Log Feed', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  const chicagoHourNow = Number(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Chicago',
+      hour12: false,
+      hour: '2-digit',
+    }).format(new Date())
+  ) % 24;
+
+  // Seed 3 prior days where she finished 120 mL bottles across the upcoming hours (every 3h so ±1.5h matches any targetHour!)
+  for (let d = 1; d <= 3; d++) {
+    const dayStr = dayKeyChicago(d);
+    for (const h of [0, 3, 6, 9, 12, 15, 18, 21]) {
+      const hh = String(h).padStart(2, '0');
+      const r = await page.request.post('/api/feeds', {
+        data: {
+          startedAt: `${dayStr}T${hh}:00:00-06:00`,
+          cycleDate: dayStr,
+          bottleMl: 120,
+          notFinishedMl: 0,
+        },
+      });
+      expect(r.ok()).toBe(true);
+    }
+  }
+
+  // Seed 1 feed ~2 hours ago so Next Feed sits cleanly ahead in the schedule
+  const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  const rLatest = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: twoHoursAgo.toISOString(),
+      bottleMl: 120,
+      notFinishedMl: 0,
+    },
+  });
+  expect(rLatest.ok()).toBe(true);
+  // Keep unused variable quiet
+  expect(chicagoHourNow).toBeGreaterThanOrEqual(0);
+
+  await page.goto('/');
+  const card = page.locator('#next-feed-card');
+  await expect(card).toBeVisible();
+  await expect(card.getByText('Next Feed', { exact: true })).toBeVisible();
+
+  // Finish-rate +1 oz suggestion renders because she finished 100% of nearby 120 mL bottles
+  const extraChip = card.getByRole('button', { name: /\+1 oz \(/ });
+  await expect(extraChip).toBeVisible();
+  await expect(card.getByText(/Usually finishes bottles around/)).toBeVisible();
+
+  // Tap +1 oz chip -> bottle switches from 135 mL (4.5 oz push target) to 165 mL, then tap +5 -> 170 mL
+  await extraChip.click();
+  await expect(card.locator('.next-feed-vol-val')).toHaveText('165 mL');
+  await card.getByRole('button', { name: 'Increase suggested bottle by 5 ml' }).click();
+  await expect(card.locator('.next-feed-vol-val')).toHaveText('170 mL');
+
+  // Tap Log This Feed -> navigates to /#/log pre-filled with 170 mL and removed feed timer stays absent
+  await card.getByRole('button', { name: /Log This Feed \(170 mL\)/ }).click();
+  await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
+  await expect(page.locator('#input-bottle-ml')).toHaveValue('170');
+  await expect(page.getByText('Suggested 170 mL')).toBeVisible();
+  await expect(page.getByLabel('Feed start timer')).toHaveCount(0);
+  await expect(page.getByText('Starting a feed?')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('renders cached dashboard immediately on reopen and shows refreshing indicator', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  const res = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+      bottleMl: 115,
+      notFinishedMl: 0,
+      note: 'Cached snapshot feed',
+    },
+  });
+  expect(res.ok()).toBe(true);
+
+  // First load populates localStorage cache
+  await page.goto('/');
+  await expect(page.getByText('Cached snapshot feed')).toBeVisible();
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+
+  // Delay the refresh call on reopen to verify instant cached render + visible Refreshing indicator
+  await page.route('**/api/feeds?days=all', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    await route.continue();
+  });
+
+  await page.reload();
+  // Cached feed should appear IMMEDIATELY without blank loading card while refreshing indicator shows
+  await expect(page.getByText('Cached snapshot feed')).toBeVisible();
+  await expect(page.getByText('Refreshing latest data…')).toBeVisible();
+  await expect(page.getByText('Refreshing…')).toBeVisible();
+
+  // Once the delayed response resolves, Live returns and the refreshing strip disappears
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  await expect(page.getByText('Refreshing latest data…')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

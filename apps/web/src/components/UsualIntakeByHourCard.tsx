@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import '../styles/hero-charts.css';
 import type { ChartConfiguration, LegendItem } from 'chart.js';
 import {
   computeHourlyIntakeProfile,

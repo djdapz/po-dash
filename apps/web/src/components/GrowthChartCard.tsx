@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import '../styles/hero-charts.css';
 import type { ChartConfiguration, LegendItem, TooltipItem } from 'chart.js';
 import {
   WHO_CURVE_PERCENTILES,

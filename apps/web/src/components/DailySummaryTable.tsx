@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react';
+import '../styles/feeds.css';
 import type { ComputedFeed, DailySummary } from '@po/shared';
 import { formatVol, formatWeekdayShortDate, type VolUnit } from '../lib/format';
 import { FeedRowList } from './TodayFeedsCard';

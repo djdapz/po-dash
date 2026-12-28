@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import '../styles/hero-charts.css';
 import {
   gramsToLbsOz,
   type ChildProfile,

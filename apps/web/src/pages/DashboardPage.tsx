@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import '../styles/backlog.css';
 import { computeCycleDate, computeIntakeGuideline, type ComputedFeed } from '@po/shared';
 import { getExportCsvUrl } from '../lib/api';
 import { computeQuietWarnings, computeRollingStats } from '../lib/dashboardMath';

@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
+import '../styles/feeds.css';
+import '../styles/backlog.css';
 import type { IssueCategory, IssueStatus } from '@po/shared';
 import { Topbar } from '../components/Topbar';
 import { useDeleteIssue, useIssues, useReorderIssues, useUpdateIssue } from '../lib/queries';

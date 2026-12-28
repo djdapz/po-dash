@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import '../styles/modals-toast.css';
 
 interface UndoToastProps {
   message: string | null;
