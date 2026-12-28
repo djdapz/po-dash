@@ -44,9 +44,10 @@ Each step can be landed independently as its own commit (or PR).
 
 Directly unblocks cleaner work on logging backlog items (form reset, first-class bottle taring on both Bottle and Leftover fields).
 
-- [ ] Move into `apps/web/src/features/log/`:
+- [x] Move into `apps/web/src/features/log/`:
   - `LogFeedPage.tsx` (state, submit orchestration, top-level layout)
   - `logMath.ts` (pure helpers: presets, time resolution, scale/tare calculations)
+  - `BottleMaterialBar.tsx` (first-class Glass/Plastic bottle tare bar & editor)
   - `BottleAmountField.tsx` (bottle volume + opt-in carry-over chip & expiry guard)
   - `LeftoverField.tsx` (Amount Not Finished + optional `Scale (g)` tare calculator + disposition)
   - `EmesisField.tsx` (emesis chips + input)

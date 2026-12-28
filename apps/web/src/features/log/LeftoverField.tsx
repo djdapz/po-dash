@@ -1,0 +1,194 @@
+import type { BottleTare, LeftoverAction } from '@po/shared';
+import { formatVol, logOzToMl, type VolUnit } from '../../lib/format';
+import { formatLogInputVal, NF_PRESETS, type TareDiffResult } from './logMath';
+
+interface LeftoverFieldProps {
+  volUnit: VolUnit;
+  activeTotalBottleMl: number;
+  notFinishedMl: number;
+  effectiveLeftoverMl: number;
+  nfStepMl: number;
+  feedLeftoverAction: LeftoverAction;
+  previewPO: number;
+  previewDigested: number;
+  selectedTare: BottleTare | null;
+  scaleMode: boolean;
+  scaleWeightG: string;
+  scaleResult: TareDiffResult | null;
+  onToggleScaleMode: () => void;
+  onStepScaleG: (deltaG: number) => void;
+  onChangeScaleWeightG: (raw: string) => void;
+  onStepNotFinishedMl: (deltaMl: number) => void;
+  onChangeNotFinishedFromInput: (ml: number, raw: string) => void;
+  onSelectNotFinishedPreset: (ml: number, preset: number) => void;
+  onChangeFeedLeftoverAction: (action: LeftoverAction) => void;
+}
+
+export function LeftoverField({
+  volUnit,
+  activeTotalBottleMl,
+  notFinishedMl,
+  effectiveLeftoverMl,
+  nfStepMl,
+  feedLeftoverAction,
+  previewPO,
+  previewDigested,
+  selectedTare,
+  scaleMode,
+  scaleWeightG,
+  scaleResult,
+  onToggleScaleMode,
+  onStepScaleG,
+  onChangeScaleWeightG,
+  onStepNotFinishedMl,
+  onChangeNotFinishedFromInput,
+  onSelectNotFinishedPreset,
+  onChangeFeedLeftoverAction,
+}: LeftoverFieldProps) {
+  return (
+    <div className="log-field">
+      <div className="log-field-head">
+        <label className="log-label" htmlFor="input-not-finished">
+          <span>
+            {scaleMode
+              ? `Amount Not Finished + ${selectedTare?.label ?? 'Bottle'}`
+              : 'Amount Not Finished'}
+          </span>{' '}
+          <span className="log-unit">({scaleMode ? 'g' : volUnit})</span>
+        </label>
+        <div className="log-nf-head-right">
+          <span className="log-field-badge">of {formatVol(activeTotalBottleMl, volUnit)}</span>
+          {selectedTare && (
+            <button
+              type="button"
+              className={scaleMode ? 'log-scale-toggle active' : 'log-scale-toggle'}
+              aria-pressed={scaleMode}
+              aria-label="Include bottle weight in Amount Not Finished"
+              onClick={onToggleScaleMode}
+            >
+              {scaleMode ? `Incl. ${selectedTare.label} (g)` : '+ Bottle (g)'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="log-num-row">
+        <button
+          type="button"
+          className="log-step-btn"
+          onClick={() => {
+            if (scaleMode) {
+              onStepScaleG(-1);
+            } else {
+              onStepNotFinishedMl(-nfStepMl);
+            }
+          }}
+        >
+          {scaleMode ? '−1' : volUnit === 'oz' ? '−0.25' : '−5'}
+        </button>
+        <input
+          id="input-not-finished"
+          type="number"
+          className="log-num-input"
+          inputMode="decimal"
+          min={0}
+          step="any"
+          placeholder="0"
+          value={scaleMode ? scaleWeightG : formatLogInputVal(notFinishedMl, volUnit)}
+          onChange={(e) => {
+            if (scaleMode) {
+              onChangeScaleWeightG(e.target.value);
+            } else {
+              const num = Number(e.target.value);
+              const ml = Number.isFinite(num)
+                ? Math.max(0, volUnit === 'oz' ? logOzToMl(num) : num)
+                : 0;
+              onChangeNotFinishedFromInput(ml, e.target.value);
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="log-step-btn"
+          onClick={() => {
+            if (scaleMode) {
+              onStepScaleG(1);
+            } else {
+              onStepNotFinishedMl(nfStepMl);
+            }
+          }}
+        >
+          {scaleMode ? '+1' : volUnit === 'oz' ? '+0.25' : '+5'}
+        </button>
+      </div>
+
+      {!scaleMode ? (
+        <div className="log-chips">
+          {NF_PRESETS[volUnit].map((preset) => {
+            const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
+            const active = Math.abs(notFinishedMl - ml) < 0.2;
+            return (
+              <button
+                key={preset}
+                type="button"
+                className={[
+                  'log-chip',
+                  preset === 0 ? 'log-chip-good' : '',
+                  active ? 'active' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                onClick={() => onSelectNotFinishedPreset(ml, preset)}
+              >
+                {preset === 0 ? '0 · All Finished' : preset}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="log-scale-bar">
+          <div className="log-scale-meta">
+            <span className="log-scale-readout">
+              {scaleResult?.status === 'ok'
+                ? `${scaleWeightG}g − ${selectedTare?.tareGrams}g = ${scaleResult.ml} mL left`
+                : scaleResult?.status === 'below_tare'
+                  ? `Weight is below empty ${selectedTare?.label ?? 'bottle'} tare (${selectedTare?.tareGrams}g)`
+                  : `Enter gross scale weight (g) incl. ${selectedTare?.label ?? 'bottle'}`}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {effectiveLeftoverMl > 0 && (
+        <div className="log-leftover-inline">
+          <div className="log-field-head">
+            <span className="log-leftover-label">Leftover milk</span>
+            <span className="log-field-hint">Choose disposition for this feed</span>
+          </div>
+          <div className="log-seg-group" role="group" aria-label="Leftover disposition">
+            {([
+              { value: 'discarded' as const, label: 'Discarded' },
+              { value: 'carry_over' as const, label: 'Carry Over' },
+              { value: 'tubed' as const, label: 'Tubed' },
+            ]).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={feedLeftoverAction === opt.value ? 'log-seg-btn active' : 'log-seg-btn'}
+                aria-pressed={feedLeftoverAction === opt.value}
+                onClick={() => onChangeFeedLeftoverAction(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="log-preview" aria-live="polite">
+        PO: <strong>{formatVol(previewPO, volUnit)}</strong> • Digested:{' '}
+        <strong>{formatVol(previewDigested, volUnit)}</strong>
+      </div>
+    </div>
+  );
+}

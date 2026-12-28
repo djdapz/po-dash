@@ -1,0 +1,759 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import '../../styles/feeds.css';
+import '../../styles/backlog.css';
+import {
+  computeCycleDate,
+  computeHourlyIntakeProfile,
+  getLocalTimeParts,
+  hourToSlotIndex,
+  type ComputedFeed,
+  type LeftoverAction,
+  type StickyLeftoverAction,
+} from '@po/shared';
+import { EditFeedModal } from '../../components/EditFeedModal';
+import { Topbar } from '../../components/Topbar';
+import { UndoToast } from '../../components/UndoToast';
+import { computeCarryOverExpiry } from '../../lib/dashboardMath';
+import {
+  formatVol,
+  logOzToMl,
+  roundClean,
+  safeLocalStorageGet,
+  safeLocalStorageSet,
+  toLocalDateInputValue,
+  toLocalTimeInputValue,
+  type VolUnit,
+} from '../../lib/format';
+import {
+  useBootstrap,
+  useCreateFeed,
+  useDeleteFeed,
+  useFeeds,
+  useReplaceBottleTares,
+  useRestoreFeed,
+} from '../../lib/queries';
+import { AdditionsNoteField } from './AdditionsNoteField';
+import { BottleAmountField } from './BottleAmountField';
+import { BottleMaterialBar } from './BottleMaterialBar';
+import { CurrentSettingsCard } from './CurrentSettingsCard';
+import { EmesisField } from './EmesisField';
+import { LeftoverField } from './LeftoverField';
+import {
+  computeTareDiff,
+  formatLogInputVal,
+  formatTimePreviewLabel,
+  generateClientUuid,
+  LOG_BOTTLE_MATERIAL_KEY,
+  LOG_VOL_UNIT_KEY,
+  resolveFeedStart,
+  type TimeMode,
+} from './logMath';
+import { RecentFeedsCard } from './RecentFeedsCard';
+import { TimeStartedField } from './TimeStartedField';
+
+interface LogFeedPageProps {
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onNavigate: (route: 'dashboard' | 'log' | 'backlog') => void;
+  onReportIssue: () => void;
+  initialBottleMl?: number | null;
+  onClearInitialBottle?: () => void;
+}
+
+export function LogFeedPage({
+  theme,
+  onToggleTheme,
+  onNavigate,
+  onReportIssue,
+  initialBottleMl = null,
+  onClearInitialBottle,
+}: LogFeedPageProps) {
+  const [volUnit, setVolUnit] = useState<VolUnit>(() =>
+    safeLocalStorageGet(LOG_VOL_UNIT_KEY) === 'oz' ? 'oz' : 'ml'
+  );
+
+  const bootQuery = useBootstrap();
+  const feedsQuery = useFeeds('all');
+  const createFeedMut = useCreateFeed();
+  const deleteFeedMut = useDeleteFeed();
+  const restoreFeedMut = useRestoreFeed();
+  const replaceTaresMut = useReplaceBottleTares();
+
+  const child = bootQuery.data?.child;
+  const bottleTares = bootQuery.data?.bottleTares ?? [];
+  const allFeeds = feedsQuery.data?.feeds ?? [];
+
+  // Canonical mL backing state
+  const [bottleMl, setBottleMl] = useState<number>(100);
+  const [addedFreshMl, setAddedFreshMl] = useState<number>(0);
+  const [notFinishedMl, setNotFinishedMl] = useState<number>(0);
+  const [emesisMl, setEmesisMl] = useState<number>(0);
+  const [initializedDefaults, setInitializedDefaults] = useState(false);
+
+  // Carry-over opt-in state (never auto-attaches)
+  const [usingCarryOver, setUsingCarryOver] = useState(false);
+  const [expiredConfirmed, setExpiredConfirmed] = useState(false);
+
+  // Leftover disposition & settings
+  const [feedLeftoverAction, setFeedLeftoverAction] = useState<LeftoverAction>('discarded');
+  const [defaultLeftoverAction, setDefaultLeftoverAction] = useState<StickyLeftoverAction>('discarded');
+  const [fortKcal, setFortKcal] = useState<number | null>(null);
+  const [bottleType, setBottleType] = useState<string | null>(null);
+  const [nippleType, setNippleType] = useState<string | null>(null);
+
+  // Additions & note
+  const [extrasOpen, setExtrasOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [additions, setAdditions] = useState<string[]>([]);
+  const [note, setNote] = useState('');
+
+  // Time Started
+  const [timeMode, setTimeMode] = useState<TimeMode>('auto45');
+  const [minutesAgo, setMinutesAgo] = useState<number>(45);
+  const [customTime, setCustomTime] = useState<string>(() => toLocalTimeInputValue(new Date()));
+  const [customDate, setCustomDate] = useState<string>(() => toLocalDateInputValue(new Date()));
+
+  // First-class bottle material tare + optional 1-click bottle-weight inclusion on both fields
+  const [bottleScaleMode, setBottleScaleMode] = useState(false);
+  const [bottleScaleWeightG, setBottleScaleWeightG] = useState('');
+  const lastBottleRawRef = useRef('');
+  const bottleEditedWhileOffRef = useRef(false);
+
+  const [scaleMode, setScaleMode] = useState(false);
+  const [scaleWeightG, setScaleWeightG] = useState('');
+  const [selectedTareLabel, setSelectedTareLabel] = useState<string | null>(() =>
+    safeLocalStorageGet(LOG_BOTTLE_MATERIAL_KEY) || null
+  );
+  const [editingTares, setEditingTares] = useState(false);
+  const [draftGlassG, setDraftGlassG] = useState('160');
+  const [draftPlasticG, setDraftPlasticG] = useState('54.54');
+  const lastNfRawRef = useRef('');
+  const nfEditedWhileOffRef = useRef(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Banners, modal & Undo toast
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [successInfo, setSuccessInfo] = useState<{ feedId: string; summary: string } | null>(null);
+  const [editingFeed, setEditingFeed] = useState<ComputedFeed | null>(null);
+  const [undoFeed, setUndoFeed] = useState<ComputedFeed | null>(null);
+  const submittingRef = useRef(false);
+  const [justSubmitted, setJustSubmitted] = useState(false);
+
+  const clearSubmittedLock = () => {
+    if (justSubmitted) setJustSubmitted(false);
+  };
+
+  useEffect(() => {
+    if (!child || initializedDefaults) return;
+    if (!bottleEditedWhileOffRef.current && !bottleScaleMode) {
+      setBottleMl(initialBottleMl && initialBottleMl > 0 ? initialBottleMl : child.defaultBottleMl);
+    }
+    setDefaultLeftoverAction(child.defaultLeftoverAction);
+    setFeedLeftoverAction(child.defaultLeftoverAction);
+    setFortKcal(child.defaultFortificationKcal);
+    setBottleType(child.defaultBottleType);
+    setNippleType(child.defaultNippleType);
+    setInitializedDefaults(true);
+  }, [child, initializedDefaults, initialBottleMl, bottleScaleMode]);
+
+  useEffect(() => {
+    if (initializedDefaults && initialBottleMl && initialBottleMl > 0) {
+      setBottleMl(initialBottleMl);
+    }
+  }, [initializedDefaults, initialBottleMl]);
+
+  useEffect(() => {
+    const glass = bottleTares.find((t) => t.label.toLowerCase() === 'glass');
+    const plastic = bottleTares.find((t) => t.label.toLowerCase() === 'plastic');
+    if (glass) setDraftGlassG(String(glass.tareGrams));
+    if (plastic) setDraftPlasticG(String(plastic.tareGrams));
+    if (
+      bottleTares.length > 0 &&
+      (!selectedTareLabel || !bottleTares.some((t) => t.label === selectedTareLabel))
+    ) {
+      setSelectedTareLabel(bottleTares[0].label);
+    }
+  }, [bottleTares, selectedTareLabel]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const handleSelectTare = (label: string) => {
+    setSelectedTareLabel(label);
+    safeLocalStorageSet(LOG_BOTTLE_MATERIAL_KEY, label);
+  };
+
+  const handleChangeVolUnit = (next: VolUnit) => {
+    setVolUnit(next);
+    safeLocalStorageSet(LOG_VOL_UNIT_KEY, next);
+  };
+
+  const pendingCarryOver = useMemo(() => computeCarryOverExpiry(allFeeds, new Date()), [allFeeds]);
+  const hasOfferableCarryOver = Boolean(pendingCarryOver && !pendingCarryOver.isStale);
+
+  const resolvedStart = useMemo(
+    () => resolveFeedStart(timeMode, customDate, customTime, minutesAgo, nowMs),
+    [timeMode, customDate, customTime, minutesAgo, nowMs]
+  );
+
+  const timePreviewLabel = useMemo(
+    () => formatTimePreviewLabel(resolvedStart.date, child?.timezone, nowMs, timeMode, minutesAgo),
+    [resolvedStart.date, child?.timezone, nowMs, timeMode, minutesAgo]
+  );
+
+  const carryOverExpiredForStart = useMemo(() => {
+    if (!pendingCarryOver) return false;
+    return resolvedStart.date.getTime() > pendingCarryOver.expiresAt.getTime();
+  }, [pendingCarryOver, resolvedStart]);
+
+  const selectedTare = bottleTares.find((t) => t.label === selectedTareLabel) ?? bottleTares[0] ?? null;
+
+  const bottleScaleResult = useMemo(
+    () => computeTareDiff(bottleScaleMode && !usingCarryOver, bottleScaleWeightG, selectedTare),
+    [bottleScaleMode, usingCarryOver, bottleScaleWeightG, selectedTare]
+  );
+
+  const scaleResult = useMemo(
+    () => computeTareDiff(scaleMode, scaleWeightG, selectedTare),
+    [scaleMode, scaleWeightG, selectedTare]
+  );
+
+  const effectiveBottleMl =
+    bottleScaleMode && !usingCarryOver
+      ? bottleScaleResult?.status === 'ok'
+        ? bottleScaleResult.ml
+        : 0
+      : bottleMl;
+
+  const activeTotalBottleMl =
+    usingCarryOver && pendingCarryOver
+      ? roundClean(pendingCarryOver.amountMl + addedFreshMl, 1)
+      : effectiveBottleMl;
+
+  const effectiveLeftoverMl = scaleMode
+    ? scaleResult?.status === 'ok'
+      ? scaleResult.ml
+      : 0
+    : notFinishedMl;
+
+  const previewPO = Math.max(0, activeTotalBottleMl - effectiveLeftoverMl);
+  const previewDigested = Math.max(
+    0,
+    activeTotalBottleMl -
+      (feedLeftoverAction === 'discarded' || feedLeftoverAction === 'carry_over' ? effectiveLeftoverMl : 0) -
+      emesisMl
+  );
+
+  const handleToggleBottleScaleMode = () => {
+    if (!bottleScaleMode) {
+      const raw = lastBottleRawRef.current.trim();
+      const parsed = Number(raw);
+      if (
+        bottleEditedWhileOffRef.current &&
+        raw &&
+        Number.isFinite(parsed) &&
+        parsed > (selectedTare?.tareGrams ?? 0)
+      ) {
+        setBottleScaleWeightG(raw);
+      }
+      setBottleScaleMode(true);
+      return;
+    }
+    bottleEditedWhileOffRef.current = false;
+    if (bottleScaleResult?.status === 'ok') {
+      setBottleMl(bottleScaleResult.ml);
+      lastBottleRawRef.current = String(bottleScaleResult.ml);
+    }
+    setBottleScaleMode(false);
+  };
+
+  const handleToggleScaleMode = () => {
+    if (!scaleMode) {
+      const raw = lastNfRawRef.current.trim();
+      const parsed = Number(raw);
+      if (nfEditedWhileOffRef.current && raw && Number.isFinite(parsed) && parsed > 0) {
+        setScaleWeightG(raw);
+      }
+      setScaleMode(true);
+      return;
+    }
+    nfEditedWhileOffRef.current = false;
+    if (scaleResult?.status === 'ok') {
+      setNotFinishedMl(scaleResult.ml);
+      lastNfRawRef.current = String(scaleResult.ml);
+    }
+    setScaleMode(false);
+  };
+
+  const handleSaveTares = async () => {
+    const g = Number(draftGlassG);
+    const p = Number(draftPlasticG);
+    if (!Number.isFinite(g) || g <= 0 || !Number.isFinite(p) || p <= 0) {
+      setErrorBanner('Enter positive tare weights (g) for Glass and Plastic.');
+      return;
+    }
+    await replaceTaresMut.mutateAsync([
+      { label: 'Glass', tareGrams: g, sortOrder: 1 },
+      { label: 'Plastic', tareGrams: p, sortOrder: 2 },
+    ]);
+    setEditingTares(false);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingRef.current || createFeedMut.isPending || justSubmitted) return;
+    setErrorBanner(null);
+    setSuccessInfo(null);
+
+    if (
+      bottleScaleMode &&
+      !usingCarryOver &&
+      (!selectedTare || bottleScaleResult?.status !== 'ok' || bottleScaleResult.ml <= 0)
+    ) {
+      setErrorBanner('Enter a valid starting bottle scale weight greater than the empty bottle tare.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (scaleMode && (!selectedTare || scaleResult?.status !== 'ok')) {
+      setErrorBanner('Enter a valid leftover scale weight ≥ empty bottle tare.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (activeTotalBottleMl <= 0) {
+      setErrorBanner('Bottle volume must be greater than 0.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (usingCarryOver && pendingCarryOver && carryOverExpiredForStart && !expiredConfirmed) {
+      setErrorBanner('This carry-over bottle is past the 2-hour window. Switch to a fresh bottle or tap "Yes, I used it".');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const cycleDate = child
+      ? computeCycleDate(resolvedStart.date, child.timezone, child.dayStartHour)
+      : undefined;
+
+    const leftoverActionToSubmit: LeftoverAction =
+      effectiveLeftoverMl > 0 ? feedLeftoverAction : defaultLeftoverAction;
+
+    const usedCarry = Boolean(usingCarryOver && pendingCarryOver);
+    const payload = {
+      id: generateClientUuid(),
+      startedAt: resolvedStart.date.toISOString(),
+      startedAtInferred: resolvedStart.inferred,
+      cycleDate,
+      bottleMl: activeTotalBottleMl,
+      notFinishedMl: effectiveLeftoverMl,
+      leftoverAction: leftoverActionToSubmit,
+      emesisMl,
+      parentFeedId: usedCarry ? pendingCarryOver!.latestFeed.id : null,
+      usedCarryover: hasOfferableCarryOver ? usedCarry : null,
+      carryoverUsedMl: usedCarry ? Math.min(activeTotalBottleMl, pendingCarryOver!.amountMl) : 0,
+      carryoverExpiredOverride: usedCarry && carryOverExpiredForStart && expiredConfirmed,
+      fortificationKcal: fortKcal,
+      bottleType,
+      nippleType,
+      additions,
+      note: note.trim() || null,
+      updateDefaults: true,
+    };
+
+    submittingRef.current = true;
+    try {
+      const res = await createFeedMut.mutateAsync(payload);
+      setSuccessInfo({
+        feedId: res.feed.id,
+        summary: `${formatVol(activeTotalBottleMl, volUnit)} bottle · ${formatVol(previewDigested, volUnit)} digested`,
+      });
+      const now = new Date();
+      setUsingCarryOver(false);
+      setExpiredConfirmed(false);
+      setAddedFreshMl(0);
+      setNotFinishedMl(0);
+      setEmesisMl(0);
+      setAdditions([]);
+      setNote('');
+      setExtrasOpen(false);
+      setSettingsOpen(false);
+      setEditingTares(false);
+      setBottleScaleMode(false);
+      setBottleScaleWeightG('');
+      lastBottleRawRef.current = '';
+      bottleEditedWhileOffRef.current = false;
+      setScaleMode(false);
+      setScaleWeightG('');
+      lastNfRawRef.current = '';
+      nfEditedWhileOffRef.current = false;
+      setTimeMode('auto45');
+      setMinutesAgo(45);
+      setCustomTime(toLocalTimeInputValue(now));
+      setCustomDate(toLocalDateInputValue(now));
+      setNowMs(now.getTime());
+      if (leftoverActionToSubmit === 'tubed' || leftoverActionToSubmit === 'discarded') {
+        setDefaultLeftoverAction(leftoverActionToSubmit);
+        setFeedLeftoverAction(leftoverActionToSubmit);
+      } else {
+        setFeedLeftoverAction(defaultLeftoverAction);
+      }
+      setBottleMl(usedCarry ? (child?.defaultBottleMl ?? 100) : activeTotalBottleMl);
+      onClearInitialBottle?.();
+      setJustSubmitted(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to log feed.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      submittingRef.current = false;
+    }
+  };
+
+  const recentFeeds = useMemo(() => [...allFeeds].reverse().slice(0, 8), [allFeeds]);
+  const usualNowHint = useMemo(() => {
+    if (!child || !allFeeds.length) return null;
+    const daily = feedsQuery.data?.daily ?? [];
+    const profile = computeHourlyIntakeProfile(allFeeds, daily, child.timezone, {
+      days: 7,
+      dayStartHour: child.dayStartHour,
+    });
+    if (!profile.buckets.length) return null;
+    const curHour = getLocalTimeParts(new Date(nowMs), child.timezone).hour;
+    const bucket = profile.buckets[hourToSlotIndex(curHour, child.dayStartHour)];
+    return bucket ?? null;
+  }, [child, allFeeds, feedsQuery.data?.daily, nowMs]);
+
+  const todayCycleDate = child ? computeCycleDate(new Date(), child.timezone, child.dayStartHour) : '';
+  const todayDigestedMl = useMemo(
+    () =>
+      allFeeds
+        .filter((f) => f.cycleDate === todayCycleDate)
+        .reduce((s, f) => s + f.amountDigested, 0),
+    [allFeeds, todayCycleDate]
+  );
+
+  const toggleAddition = (tag: string) => {
+    setAdditions((cur) => (cur.includes(tag) ? cur.filter((t) => t !== tag) : [...cur, tag]));
+  };
+
+  const bottleStepMl = volUnit === 'oz' ? logOzToMl(0.5) : 5;
+  const nfStepMl = volUnit === 'oz' ? logOzToMl(0.25) : 5;
+  const syncStatus =
+    bootQuery.error || feedsQuery.error
+      ? 'error'
+      : bootQuery.isFetching || feedsQuery.isFetching
+        ? 'syncing'
+        : 'live';
+
+  return (
+    <div className="app-shell log-shell">
+      <Topbar
+        mode="log"
+        title="Log Feed"
+        subtitle={`Today: ${formatVol(todayDigestedMl, volUnit)} digested`}
+        syncStatus={syncStatus}
+        isRefreshing={!bootQuery.isPending && (bootQuery.isFetching || feedsQuery.isFetching)}
+        volUnit={volUnit}
+        onChangeVolUnit={handleChangeVolUnit}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        onNavigate={onNavigate}
+      />
+
+      {successInfo && (
+        <section className="log-banner log-banner-success" role="status" aria-live="polite">
+          <div className="log-banner-main">
+            <strong>Feed logged!</strong>
+            <span>{successInfo.summary} — saved to PostgreSQL.</span>
+          </div>
+          <div className="log-banner-actions">
+            <button
+              type="button"
+              className="feed-action-btn"
+              onClick={() => {
+                const match = allFeeds.find((f) => f.id === successInfo.feedId);
+                if (match) setEditingFeed(match);
+              }}
+            >
+              Edit Entry
+            </button>
+            <button
+              type="button"
+              className="feed-action-btn"
+              onClick={() => {
+                setJustSubmitted(false);
+                setSuccessInfo(null);
+              }}
+            >
+              Log Another
+            </button>
+            <a
+              className="log-banner-link"
+              href="#/"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('dashboard');
+              }}
+            >
+              View Dashboard →
+            </a>
+            <button type="button" className="log-banner-dismiss" aria-label="Dismiss" onClick={() => setSuccessInfo(null)}>
+              ×
+            </button>
+          </div>
+        </section>
+      )}
+
+      {errorBanner && (
+        <section className="log-banner log-banner-error" role="alert">
+          <div className="log-banner-main">
+            <strong>Check entry</strong>
+            <span>{errorBanner}</span>
+          </div>
+          <button type="button" className="log-banner-dismiss" aria-label="Dismiss" onClick={() => setErrorBanner(null)}>
+            ×
+          </button>
+        </section>
+      )}
+
+      <form className="log-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
+        <section
+          className="card log-card"
+          onChange={clearSubmittedLock}
+          onClick={clearSubmittedLock}
+        >
+          <BottleMaterialBar
+            bottleTares={bottleTares}
+            selectedTare={selectedTare}
+            editingTares={editingTares}
+            draftGlassG={draftGlassG}
+            draftPlasticG={draftPlasticG}
+            savingTares={replaceTaresMut.isPending}
+            onToggleEditingTares={() => setEditingTares((v) => !v)}
+            onSelectTare={handleSelectTare}
+            onChangeDraftGlassG={setDraftGlassG}
+            onChangeDraftPlasticG={setDraftPlasticG}
+            onSaveTares={() => void handleSaveTares()}
+            onResetDefaultTares={() => {
+              setDraftGlassG('160');
+              setDraftPlasticG('54.54');
+              void replaceTaresMut.mutateAsync([
+                { label: 'Glass', tareGrams: 160, sortOrder: 1 },
+                { label: 'Plastic', tareGrams: 54.54, sortOrder: 2 },
+              ]);
+            }}
+          />
+
+          <BottleAmountField
+            volUnit={volUnit}
+            bottleMl={bottleMl}
+            addedFreshMl={addedFreshMl}
+            activeTotalBottleMl={activeTotalBottleMl}
+            defaultBottleMl={child?.defaultBottleMl ?? 100}
+            initialBottleMl={initialBottleMl}
+            bottleStepMl={bottleStepMl}
+            usingCarryOver={usingCarryOver}
+            hasOfferableCarryOver={hasOfferableCarryOver}
+            pendingCarryOver={pendingCarryOver}
+            carryOverExpiredForStart={carryOverExpiredForStart}
+            expiredConfirmed={expiredConfirmed}
+            selectedTare={selectedTare}
+            bottleScaleMode={bottleScaleMode}
+            bottleScaleWeightG={bottleScaleWeightG}
+            bottleScaleResult={bottleScaleResult}
+            usualNowHint={usualNowHint}
+            onToggleBottleScaleMode={handleToggleBottleScaleMode}
+            onOptInCarryOver={() => {
+              setBottleScaleMode(false);
+              setUsingCarryOver(true);
+              setAddedFreshMl(0);
+              setExpiredConfirmed(false);
+            }}
+            onDismissCarryOver={() => {
+              setUsingCarryOver(false);
+              setExpiredConfirmed(false);
+            }}
+            onConfirmExpiredCarryOver={() => setExpiredConfirmed(true)}
+            onStepBottleScaleG={(deltaG) =>
+              setBottleScaleWeightG((v) => String(Math.max(0, (Number(v) || 0) + deltaG)))
+            }
+            onChangeBottleScaleWeightG={setBottleScaleWeightG}
+            onStepAddedFreshMl={(deltaMl) =>
+              setAddedFreshMl((v) => Math.max(0, roundClean(v + deltaMl, 1)))
+            }
+            onChangeAddedFreshMl={setAddedFreshMl}
+            onStepBottleMl={(deltaMl) =>
+              setBottleMl((v) => {
+                const next = Math.max(0, roundClean(v + deltaMl, 1));
+                lastBottleRawRef.current = formatLogInputVal(next, volUnit);
+                bottleEditedWhileOffRef.current = true;
+                return next;
+              })
+            }
+            onChangeBottleMlFromInput={(ml, raw) => {
+              lastBottleRawRef.current = raw;
+              bottleEditedWhileOffRef.current = true;
+              setBottleMl(ml);
+            }}
+            onSelectBottlePreset={(ml, preset) => {
+              lastBottleRawRef.current = String(preset);
+              bottleEditedWhileOffRef.current = true;
+              setBottleMl(ml);
+            }}
+          />
+
+          <hr className="log-divider" />
+
+          <LeftoverField
+            volUnit={volUnit}
+            activeTotalBottleMl={activeTotalBottleMl}
+            notFinishedMl={notFinishedMl}
+            effectiveLeftoverMl={effectiveLeftoverMl}
+            nfStepMl={nfStepMl}
+            feedLeftoverAction={feedLeftoverAction}
+            previewPO={previewPO}
+            previewDigested={previewDigested}
+            selectedTare={selectedTare}
+            scaleMode={scaleMode}
+            scaleWeightG={scaleWeightG}
+            scaleResult={scaleResult}
+            onToggleScaleMode={handleToggleScaleMode}
+            onStepScaleG={(deltaG) =>
+              setScaleWeightG((v) => String(Math.max(0, (Number(v) || 0) + deltaG)))
+            }
+            onChangeScaleWeightG={setScaleWeightG}
+            onStepNotFinishedMl={(deltaMl) =>
+              setNotFinishedMl((v) => {
+                const next = Math.max(0, roundClean(v + deltaMl, 1));
+                lastNfRawRef.current = formatLogInputVal(next, volUnit);
+                nfEditedWhileOffRef.current = true;
+                return next;
+              })
+            }
+            onChangeNotFinishedFromInput={(ml, raw) => {
+              lastNfRawRef.current = raw;
+              nfEditedWhileOffRef.current = true;
+              setNotFinishedMl(ml);
+            }}
+            onSelectNotFinishedPreset={(ml, preset) => {
+              lastNfRawRef.current = String(preset);
+              nfEditedWhileOffRef.current = true;
+              setNotFinishedMl(ml);
+            }}
+            onChangeFeedLeftoverAction={setFeedLeftoverAction}
+          />
+
+          <hr className="log-divider" />
+
+          <EmesisField volUnit={volUnit} emesisMl={emesisMl} onChangeEmesisMl={setEmesisMl} />
+
+          <hr className="log-divider" />
+
+          <TimeStartedField
+            timeMode={timeMode}
+            minutesAgo={minutesAgo}
+            customTime={customTime}
+            customDate={customDate}
+            timePreviewLabel={timePreviewLabel}
+            onChangeTimeMode={setTimeMode}
+            onChangeMinutesAgo={setMinutesAgo}
+            onChangeCustomTime={setCustomTime}
+            onChangeCustomDate={setCustomDate}
+          />
+
+          <hr className="log-divider" />
+
+          <AdditionsNoteField
+            extrasOpen={extrasOpen}
+            additions={additions}
+            note={note}
+            onToggleOpen={() => setExtrasOpen((v) => !v)}
+            onToggleAddition={toggleAddition}
+            onChangeNote={setNote}
+          />
+        </section>
+
+        <CurrentSettingsCard
+          child={child}
+          settingsOpen={settingsOpen}
+          defaultLeftoverAction={defaultLeftoverAction}
+          fortKcal={fortKcal}
+          bottleType={bottleType}
+          nippleType={nippleType}
+          effectiveLeftoverMl={effectiveLeftoverMl}
+          onToggleOpen={() => setSettingsOpen((v) => !v)}
+          onInteract={clearSubmittedLock}
+          onChangeDefaultLeftoverAction={setDefaultLeftoverAction}
+          onSyncFeedLeftoverAction={setFeedLeftoverAction}
+          onChangeFortKcal={setFortKcal}
+          onChangeBottleType={setBottleType}
+          onChangeNippleType={setNippleType}
+        />
+
+        <div className="log-submit-wrap">
+          <button
+            type="submit"
+            className="log-submit-btn"
+            disabled={createFeedMut.isPending || justSubmitted}
+          >
+            <span>
+              {createFeedMut.isPending
+                ? 'Saving…'
+                : justSubmitted
+                  ? 'Feed Logged ✓'
+                  : 'Log Feed'}
+            </span>
+          </button>
+          {justSubmitted && (
+            <p className="log-submit-hint">
+              Form cleared to defaults. Change any field or tap <strong>Log Another</strong> above to log another feed.
+            </p>
+          )}
+        </div>
+      </form>
+
+      <RecentFeedsCard
+        recentFeeds={recentFeeds}
+        timezone={child?.timezone}
+        volUnit={volUnit}
+        onEditFeed={setEditingFeed}
+        onDeleteFeed={(f) => deleteFeedMut.mutate(f.id, { onSuccess: () => setUndoFeed(f) })}
+      />
+
+      <footer className="footer">
+        <button type="button" className="footer-issue-btn" onClick={onReportIssue}>
+          Report an issue
+        </button>
+        <span className="sep">•</span>
+        <a
+          href="#/backlog"
+          onClick={(e) => {
+            e.preventDefault();
+            onNavigate('backlog');
+          }}
+        >
+          Backlog
+        </a>
+      </footer>
+
+      <EditFeedModal
+        feed={editingFeed}
+        onClose={() => setEditingFeed(null)}
+        onDeleted={(f) => setUndoFeed(f)}
+      />
+
+      <UndoToast
+        message={undoFeed ? `Deleted ${formatVol(undoFeed.bottleMl, volUnit)} feed` : null}
+        onUndo={() => {
+          if (!undoFeed) return;
+          restoreFeedMut.mutate(undoFeed.id, { onSuccess: () => setUndoFeed(null) });
+        }}
+        onDismiss={() => setUndoFeed(null)}
+      />
+    </div>
+  );
+}

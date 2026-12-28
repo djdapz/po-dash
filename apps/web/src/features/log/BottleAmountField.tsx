@@ -1,0 +1,300 @@
+import type { BottleTare, HourlyIntakeBucket } from '@po/shared';
+import type { CarryOverExpiry } from '../../lib/dashboardMath';
+import {
+  formatDurationMs,
+  formatVol,
+  formatVolUnitLabel,
+  logOzToMl,
+  roundClean,
+  type VolUnit,
+} from '../../lib/format';
+import {
+  BOTTLE_PRESETS,
+  formatLogInputVal,
+  TOPUP_PRESETS,
+  type TareDiffResult,
+} from './logMath';
+
+interface BottleAmountFieldProps {
+  volUnit: VolUnit;
+  bottleMl: number;
+  addedFreshMl: number;
+  activeTotalBottleMl: number;
+  defaultBottleMl: number;
+  initialBottleMl: number | null;
+  bottleStepMl: number;
+  usingCarryOver: boolean;
+  hasOfferableCarryOver: boolean;
+  pendingCarryOver: CarryOverExpiry | null;
+  carryOverExpiredForStart: boolean;
+  expiredConfirmed: boolean;
+  selectedTare: BottleTare | null;
+  bottleScaleMode: boolean;
+  bottleScaleWeightG: string;
+  bottleScaleResult: TareDiffResult | null;
+  usualNowHint: HourlyIntakeBucket | null;
+  onToggleBottleScaleMode: () => void;
+  onOptInCarryOver: () => void;
+  onDismissCarryOver: () => void;
+  onConfirmExpiredCarryOver: () => void;
+  onStepBottleScaleG: (deltaG: number) => void;
+  onChangeBottleScaleWeightG: (raw: string) => void;
+  onStepAddedFreshMl: (deltaMl: number) => void;
+  onChangeAddedFreshMl: (ml: number) => void;
+  onStepBottleMl: (deltaMl: number) => void;
+  onChangeBottleMlFromInput: (ml: number, raw: string) => void;
+  onSelectBottlePreset: (ml: number, preset: number) => void;
+}
+
+export function BottleAmountField({
+  volUnit,
+  bottleMl,
+  addedFreshMl,
+  activeTotalBottleMl,
+  defaultBottleMl,
+  initialBottleMl,
+  bottleStepMl,
+  usingCarryOver,
+  hasOfferableCarryOver,
+  pendingCarryOver,
+  carryOverExpiredForStart,
+  expiredConfirmed,
+  selectedTare,
+  bottleScaleMode,
+  bottleScaleWeightG,
+  bottleScaleResult,
+  usualNowHint,
+  onToggleBottleScaleMode,
+  onOptInCarryOver,
+  onDismissCarryOver,
+  onConfirmExpiredCarryOver,
+  onStepBottleScaleG,
+  onChangeBottleScaleWeightG,
+  onStepAddedFreshMl,
+  onChangeAddedFreshMl,
+  onStepBottleMl,
+  onChangeBottleMlFromInput,
+  onSelectBottlePreset,
+}: BottleAmountFieldProps) {
+  return (
+    <div className="log-field">
+      <div className="log-field-head">
+        <label className="log-label" htmlFor="input-bottle-ml">
+          <span>
+            {usingCarryOver
+              ? 'Fresh Milk Added'
+              : bottleScaleMode
+                ? `Amount in Bottle + ${selectedTare?.label ?? 'Bottle'}`
+                : 'Amount in Bottle'}
+          </span>{' '}
+          <span className="log-unit">
+            ({bottleScaleMode && !usingCarryOver ? 'g' : formatVolUnitLabel(volUnit)})
+          </span>
+        </label>
+        <div className="log-nf-head-right">
+          <span className="log-sticky-badge">
+            {usingCarryOver
+              ? 'Top-up'
+              : initialBottleMl && initialBottleMl > 0
+                ? `Suggested ${formatLogInputVal(initialBottleMl, volUnit)} ${formatVolUnitLabel(volUnit)}`
+                : `Default ${formatLogInputVal(defaultBottleMl, volUnit)} ${formatVolUnitLabel(volUnit)}`}
+          </span>
+          {!usingCarryOver && selectedTare && (
+            <button
+              type="button"
+              className={bottleScaleMode ? 'log-scale-toggle active' : 'log-scale-toggle'}
+              aria-pressed={bottleScaleMode}
+              aria-label="Include bottle weight in Amount in Bottle"
+              onClick={onToggleBottleScaleMode}
+            >
+              {bottleScaleMode ? `Incl. ${selectedTare.label} (g)` : '+ Bottle (g)'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {hasOfferableCarryOver && pendingCarryOver && !usingCarryOver && (
+        <div className="log-carryover-restore">
+          <span>
+            {formatVol(pendingCarryOver.amountMl, volUnit)} leftover available
+            {pendingCarryOver.isExpired
+              ? ' (expired past 2h)'
+              : ` (${formatDurationMs(pendingCarryOver.remainingMs)} left)`}
+          </span>
+          <button
+            type="button"
+            className="log-carryover-reset"
+            onClick={onOptInCarryOver}
+          >
+            + Use {Math.round(pendingCarryOver.amountMl)} mL carryover
+          </button>
+        </div>
+      )}
+
+      {usingCarryOver && pendingCarryOver && (
+        <div className="log-carryover-bar">
+          <span className="log-carryover-chip">
+            <span>↳ {formatVol(pendingCarryOver.amountMl, volUnit)} carried over</span>
+            <button
+              type="button"
+              className="log-carryover-dismiss"
+              aria-label="Remove carried-over milk and use a fresh bottle"
+              onClick={onDismissCarryOver}
+            >
+              ×
+            </button>
+          </span>
+          <span className="log-carryover-total">Total: {formatVol(activeTotalBottleMl, volUnit)}</span>
+        </div>
+      )}
+
+      {usingCarryOver && pendingCarryOver && carryOverExpiredForStart && !expiredConfirmed && (
+        <div className="log-carryover-warn" role="alert">
+          <span>Carry-over is past the 2-hour window for this start time.</span>
+          <div className="log-carryover-warn-actions">
+            <button
+              type="button"
+              className="log-carryover-warn-btn"
+              onClick={onDismissCarryOver}
+            >
+              Use fresh bottle
+            </button>
+            <button
+              type="button"
+              className="log-carryover-warn-btn is-confirm"
+              onClick={onConfirmExpiredCarryOver}
+            >
+              Yes, I used it
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="log-num-row">
+        <button
+          type="button"
+          className="log-step-btn"
+          onClick={() => {
+            if (bottleScaleMode && !usingCarryOver) {
+              onStepBottleScaleG(-1);
+            } else if (usingCarryOver) {
+              onStepAddedFreshMl(-bottleStepMl);
+            } else {
+              onStepBottleMl(-bottleStepMl);
+            }
+          }}
+        >
+          {bottleScaleMode && !usingCarryOver ? '−1' : volUnit === 'oz' ? '−0.5' : '−5'}
+        </button>
+        <input
+          id="input-bottle-ml"
+          type="number"
+          className="log-num-input"
+          inputMode="decimal"
+          min={usingCarryOver ? 0 : 1}
+          step="any"
+          placeholder={
+            bottleScaleMode && !usingCarryOver
+              ? String(Math.round((selectedTare?.tareGrams ?? 160) + bottleMl))
+              : undefined
+          }
+          value={
+            usingCarryOver
+              ? formatLogInputVal(addedFreshMl, volUnit)
+              : bottleScaleMode
+                ? bottleScaleWeightG
+                : formatLogInputVal(bottleMl, volUnit)
+          }
+          onChange={(e) => {
+            if (bottleScaleMode && !usingCarryOver) {
+              onChangeBottleScaleWeightG(e.target.value);
+              return;
+            }
+            const num = Number(e.target.value);
+            if (!Number.isFinite(num)) return;
+            const ml = volUnit === 'oz' ? logOzToMl(num) : num;
+            if (usingCarryOver) {
+              onChangeAddedFreshMl(Math.max(0, ml));
+            } else {
+              onChangeBottleMlFromInput(Math.max(0, ml), e.target.value);
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="log-step-btn"
+          onClick={() => {
+            if (bottleScaleMode && !usingCarryOver) {
+              onStepBottleScaleG(1);
+            } else if (usingCarryOver) {
+              onStepAddedFreshMl(bottleStepMl);
+            } else {
+              onStepBottleMl(bottleStepMl);
+            }
+          }}
+        >
+          {bottleScaleMode && !usingCarryOver ? '+1' : volUnit === 'oz' ? '+0.5' : '+5'}
+        </button>
+      </div>
+
+      {bottleScaleMode && !usingCarryOver ? (
+        <div className="log-scale-bar">
+          <div className="log-scale-meta">
+            <span className="log-scale-readout">
+              {bottleScaleResult?.status === 'ok'
+                ? `${bottleScaleWeightG}g − ${selectedTare?.tareGrams}g = ${bottleScaleResult.ml} mL milk`
+                : bottleScaleResult?.status === 'below_tare'
+                  ? `Weight is below empty ${selectedTare?.label ?? 'bottle'} tare (${selectedTare?.tareGrams}g)`
+                  : `Enter gross scale weight (g) incl. ${selectedTare?.label ?? 'bottle'}`}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="log-chips log-chips-tight">
+          {(usingCarryOver ? TOPUP_PRESETS[volUnit] : BOTTLE_PRESETS[volUnit]).map((preset) => {
+            const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
+            const active = usingCarryOver
+              ? Math.abs(addedFreshMl - ml) < 0.2
+              : Math.abs(bottleMl - ml) < 0.2;
+            return (
+              <button
+                key={preset}
+                type="button"
+                className={active ? 'log-chip active' : 'log-chip'}
+                onClick={() => {
+                  if (usingCarryOver) {
+                    onChangeAddedFreshMl(ml);
+                  } else {
+                    onSelectBottlePreset(ml, preset);
+                  }
+                }}
+              >
+                {usingCarryOver && preset === 0 ? '0 · Leftover only' : usingCarryOver ? `+${preset}` : preset}
+              </button>
+            );
+          })}
+          {usingCarryOver &&
+            pendingCarryOver &&
+            defaultBottleMl > pendingCarryOver.amountMl + 0.5 && (
+              <button
+                type="button"
+                className="log-chip log-chip-accent"
+                onClick={() =>
+                  onChangeAddedFreshMl(roundClean(defaultBottleMl - pendingCarryOver.amountMl, 1))
+                }
+              >
+                Top to {formatLogInputVal(defaultBottleMl, volUnit)}
+              </button>
+            )}
+        </div>
+      )}
+      {!usingCarryOver && usualNowHint && (
+        <p className="log-usual-hint">
+          Around {usualNowHint.label} (7d): usually drinks{' '}
+          <strong>~{formatVol(usualNowHint.smoothMl, volUnit)}</strong> (suggested{' '}
+          {formatVol(usualNowHint.suggestedPourMl, volUnit)})
+        </p>
+      )}
+    </div>
+  );
+}

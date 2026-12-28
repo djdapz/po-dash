@@ -5,7 +5,7 @@ import { UndoToast } from './components/UndoToast';
 import { safeLocalStorageGet, safeLocalStorageSet, type VolUnit } from './lib/format';
 import { BacklogPage } from './pages/BacklogPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { LogFeedPage } from './pages/LogFeedPage';
+import { LogFeedPage } from './features/log/LogFeedPage';
 
 type AppRoute = 'dashboard' | 'log' | 'backlog';
 
