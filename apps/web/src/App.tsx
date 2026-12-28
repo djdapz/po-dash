@@ -107,6 +107,7 @@ function AppContent() {
       <UndoToast
         message={issueToastText}
         actionLabel="View Backlog"
+        durationMs={3500}
         onUndo={() => {
           setIssueToastText(null);
           handleNavigate('backlog');

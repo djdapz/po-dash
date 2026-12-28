@@ -51,6 +51,7 @@ export function ReportIssueModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (createIssueMut.isPending) return;
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setError('Please describe the issue.');

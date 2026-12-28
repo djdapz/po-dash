@@ -142,6 +142,12 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
   const [successInfo, setSuccessInfo] = useState<{ feedId: string; summary: string } | null>(null);
   const [editingFeed, setEditingFeed] = useState<ComputedFeed | null>(null);
   const [undoFeed, setUndoFeed] = useState<ComputedFeed | null>(null);
+  const submittingRef = useRef(false);
+  const [justSubmitted, setJustSubmitted] = useState(false);
+
+  const clearSubmittedLock = () => {
+    if (justSubmitted) setJustSubmitted(false);
+  };
 
   useEffect(() => {
     if (!child || initializedDefaults) return;
@@ -304,6 +310,7 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || createFeedMut.isPending || justSubmitted) return;
     setErrorBanner(null);
     setSuccessInfo(null);
 
@@ -354,13 +361,15 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
       updateDefaults: true,
     };
 
+    submittingRef.current = true;
     try {
       const res = await createFeedMut.mutateAsync(payload);
       setSuccessInfo({
         feedId: res.feed.id,
         summary: `${formatVol(activeTotalBottleMl, volUnit)} bottle · ${formatVol(previewDigested, volUnit)} digested`,
       });
-      // Reset per-feed inputs (scale mode always resets off!)
+      // Reset per-feed inputs & panels back to defaults (scale mode always resets off!)
+      const now = new Date();
       setUsingCarryOver(false);
       setExpiredConfirmed(false);
       setAddedFreshMl(0);
@@ -368,6 +377,9 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
       setEmesisMl(0);
       setAdditions([]);
       setNote('');
+      setExtrasOpen(false);
+      setSettingsOpen(false);
+      setEditingTares(false);
       setScaleMode(false);
       setScaleWeightG('');
       setSelectedTareLabel(null);
@@ -375,20 +387,25 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
       nfEditedWhileOffRef.current = false;
       setTimeMode('auto45');
       setMinutesAgo(45);
-      setNowMs(Date.now());
+      setCustomTime(toLocalTimeInputValue(now));
+      setCustomDate(toLocalDateInputValue(now));
+      setNowMs(now.getTime());
+      setTimerStartMs(null);
+      safeLocalStorageSet(TIMER_KEY, '');
       if (leftoverActionToSubmit === 'tubed' || leftoverActionToSubmit === 'discarded') {
         setDefaultLeftoverAction(leftoverActionToSubmit);
         setFeedLeftoverAction(leftoverActionToSubmit);
       } else {
         setFeedLeftoverAction(defaultLeftoverAction);
       }
-      if (!usedCarry) {
-        setBottleMl(activeTotalBottleMl);
-      }
+      setBottleMl(usedCarry ? (child?.defaultBottleMl ?? 100) : activeTotalBottleMl);
+      setJustSubmitted(true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to log feed.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -441,6 +458,16 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
             >
               Edit Entry
             </button>
+            <button
+              type="button"
+              className="feed-action-btn"
+              onClick={() => {
+                setJustSubmitted(false);
+                setSuccessInfo(null);
+              }}
+            >
+              Log Another
+            </button>
             <a
               className="log-banner-link"
               href="#/"
@@ -470,7 +497,12 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
         </section>
       )}
 
-      <section className="log-timer-bar" aria-label="Feed start timer">
+      <section
+        className="log-timer-bar"
+        aria-label="Feed start timer"
+        onChange={clearSubmittedLock}
+        onClick={clearSubmittedLock}
+      >
         <div className="log-timer-info">
           <span className={timerStartMs ? 'log-timer-dot is-running' : 'log-timer-dot'} aria-hidden="true" />
           <div className="log-timer-copy">
@@ -502,7 +534,11 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
       </section>
 
       <form className="log-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
-        <section className="card log-card">
+        <section
+          className="card log-card"
+          onChange={clearSubmittedLock}
+          onClick={clearSubmittedLock}
+        >
           {/* Bottle / Fresh Milk Added */}
           <div className="log-field">
             <div className="log-field-head">
@@ -1077,7 +1113,11 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
         </section>
 
         {/* Current Settings */}
-        <section className="card log-settings-card">
+        <section
+          className="card log-settings-card"
+          onChange={clearSubmittedLock}
+          onClick={clearSubmittedLock}
+        >
           <button
             type="button"
             className="log-settings-toggle"
@@ -1195,9 +1235,24 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
         </section>
 
         <div className="log-submit-wrap">
-          <button type="submit" className="log-submit-btn" disabled={createFeedMut.isPending}>
-            <span>{createFeedMut.isPending ? 'Saving…' : 'Log Feed'}</span>
+          <button
+            type="submit"
+            className="log-submit-btn"
+            disabled={createFeedMut.isPending || justSubmitted}
+          >
+            <span>
+              {createFeedMut.isPending
+                ? 'Saving…'
+                : justSubmitted
+                  ? 'Feed Logged ✓'
+                  : 'Log Feed'}
+            </span>
           </button>
+          {justSubmitted && (
+            <p className="log-submit-hint">
+              Form cleared to defaults. Change any field or tap <strong>Log Another</strong> above to log another feed.
+            </p>
+          )}
         </div>
       </form>
 

@@ -1,18 +1,28 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 interface UndoToastProps {
   message: string | null;
   actionLabel?: string;
+  durationMs?: number;
   onUndo: () => void;
   onDismiss: () => void;
 }
 
-export function UndoToast({ message, actionLabel = 'Undo', onUndo, onDismiss }: UndoToastProps) {
+export function UndoToast({
+  message,
+  actionLabel = 'Undo',
+  durationMs = 8000,
+  onUndo,
+  onDismiss,
+}: UndoToastProps) {
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
   useEffect(() => {
     if (!message) return;
-    const id = window.setTimeout(onDismiss, 8000);
+    const id = window.setTimeout(() => onDismissRef.current(), durationMs);
     return () => window.clearTimeout(id);
-  }, [message, onDismiss]);
+  }, [message, durationMs]);
 
   if (!message) return null;
 
@@ -21,6 +31,14 @@ export function UndoToast({ message, actionLabel = 'Undo', onUndo, onDismiss }: 
       <span>{message}</span>
       <button type="button" className="undo-toast-btn" onClick={onUndo}>
         {actionLabel}
+      </button>
+      <button
+        type="button"
+        className="undo-toast-dismiss"
+        aria-label="Dismiss"
+        onClick={onDismiss}
+      >
+        ×
       </button>
     </div>
   );

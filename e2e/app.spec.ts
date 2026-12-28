@@ -192,6 +192,8 @@ test('reports an issue from the footer and manages it on /backlog', async ({ pag
 
   await expect(dialog).toBeHidden();
   await expect(page.getByText('Saved to backlog')).toBeVisible();
+  await page.locator('.undo-toast').getByRole('button', { name: 'Dismiss' }).click();
+  await expect(page.getByText('Saved to backlog')).toBeHidden();
 
   await page.goto('/backlog');
   await expect(page.getByRole('heading', { name: 'Issue Backlog' })).toBeVisible();
@@ -201,6 +203,11 @@ test('reports an issue from the footer and manages it on /backlog', async ({ pag
   await expect(tags.getByText('UI / Polish', { exact: true })).toBeVisible();
   await expect(tags.getByText('New', { exact: true })).toBeVisible();
 
+  // Regression check (#7): All tab shows active issues
+  await page.getByRole('button', { name: /All \(1\)/ }).click();
+  await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
+  await page.getByRole('button', { name: /Active \(1\)/ }).click();
+
   const statusSelect = page.getByLabel('Status for Make chart legend easier to tap');
   await statusSelect.selectOption('in_flight');
   await expect(tags.getByText('In-Flight', { exact: true })).toBeVisible();
@@ -208,6 +215,10 @@ test('reports an issue from the footer and manages it on /backlog', async ({ pag
   await statusSelect.selectOption('pushed');
   await expect(tags.getByText('Pushed', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Verify ✓' }).click();
+
+  // Regression check (#7): All tab also shows verified issues
+  await page.getByRole('button', { name: /All \(1\)/ }).click();
+  await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
 
   await page.getByRole('button', { name: /Verified \(1\)/ }).click();
   await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
@@ -320,4 +331,36 @@ test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggle
   await expect(page.getByText(/\+10 mL eq/)).toBeVisible();
   await expect(page.getByText(/21\.0 kcal\/oz avg \(20 & 22\)/)).toBeVisible();
   await expect(page.getByText(/@ 21 cal/)).toBeVisible();
+});
+
+test('resets log form to defaults after submit and guards against double submission', async ({ page }) => {
+  await page.goto('/#/log');
+  await page.getByLabel(/Amount in Bottle/).fill('105');
+  await page.getByLabel(/Amount Not Finished/).fill('15');
+  await page.getByLabel(/Emesis/).fill('5');
+  await page.getByRole('button', { name: '30m', exact: true }).click();
+  await page.getByRole('button', { name: /Additions & note/ }).click();
+  await page.getByLabel('Note').fill('First feed note');
+  await page.getByRole('button', { name: 'Reflux Meds' }).click();
+
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  // Per-feed fields and panels reset back to defaults; submit is locked
+  await expect(page.locator('#input-not-finished')).toHaveValue('0');
+  await expect(page.locator('#input-emesis')).toHaveValue('');
+  await expect(page.getByRole('button', { name: /Additions & note/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Feed Logged ✓' })).toBeDisabled();
+  await expect(page.getByText(/Form cleared to defaults\./)).toBeVisible();
+
+  // Tapping Log Another unlocks the button and clears the banner
+  await page.getByRole('button', { name: 'Log Another' }).click();
+  await expect(page.getByText('Feed logged!')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Log Feed' })).toBeEnabled();
+
+  // Re-submitting and editing a field also unlocks submission
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByRole('button', { name: 'Feed Logged ✓' })).toBeDisabled();
+  await page.getByLabel(/Amount Not Finished/).fill('5');
+  await expect(page.getByRole('button', { name: 'Log Feed' })).toBeEnabled();
 });
