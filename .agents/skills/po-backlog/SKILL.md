@@ -43,6 +43,7 @@ Targets accept a full UUID, a unique UUID prefix (e.g. `dbf7705e`), or an active
 ## Standard Workflow When Working Backlog Items
 
 1. Run `backlog.mjs list` and work top-down (`#1`, `#2`, …) unless the user picks a subset.
-2. When starting an item, mark it `in_flight` (`backlog.mjs status <id> in_flight`).
-3. Follow repo rules in `AGENTS.md`: work directly on `main` (no branches unless asked), linear history only, run `npm run typecheck && npm run build && npm test` (and relevant integration/E2E tests), commit locally, and **do not run `git push`**.
-4. Leave the item as `in_flight` until the user confirms they pushed — once pushed, move it to `pushed`; once they confirm it works live, move it to `verified`.
+2. When the user asks *"what's next?"* or the active backlog is empty/caught up, also scan `docs/plans/*.md` for frontmatter `status: ready` or `status: in_progress` (see `docs/plans/README.md`) and suggest top items from both sources.
+3. When starting an item, mark it `in_flight` (`backlog.mjs status <id> in_flight`).
+4. Follow repo rules in `AGENTS.md`: check `git status --porcelain` before editing `main` (use a separate `git worktree` or pause if dirty from another agent), linear history only, run `npm run typecheck && npm run build && npm test` (and relevant integration/E2E tests), commit locally, and **do not run `git push`**.
+5. Leave the item as `in_flight` until the user confirms they pushed — once pushed, move it to `pushed`; once they confirm it works live, move it to `verified`.

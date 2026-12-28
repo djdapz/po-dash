@@ -108,8 +108,14 @@ Context and invariants for coding agents working on this dashboard.
   - **Auto light/dark mode** via `prefers-color-scheme` with manual toggle persisted in `localStorage('po-theme')`.
 - **Git Workflow Rules:**
   - **Work directly on `main` by default:** Do not create feature branches unless explicitly requested or working concurrently alongside another agent.
+  - **Dirty-workspace concurrency check:** Before editing files on `main`, check `git status --porcelain`. If the working tree has uncommitted changes this session did not make (or >1 `git worktree` is active), do **not** edit on `main` and do **not** `git checkout -b` inside the dirty folder — pause and ask the user, or create a separate `git worktree` (`git worktree add ../po-dashboard-<task> -b feat/<task> HEAD`) + PR branch.
   - **Linear history only — NEVER merge or squash:** NEVER do pull merges, merge commits, or squash merges. Always rebase (`git pull --rebase`, `git rebase`, and rebase-and-merge) to preserve the full linear commit log. Keep `git config pull.rebase true` set locally.
   - **No interactive pushes:** User's `~/.ssh/id_ed25519` has a passphrase and `gh` CLI is not installed — never run interactive `git push` or hanging `ssh` checks. Commit locally and let the user push (`git push` or IDE `⌘⇧K`).
+- **Next-Up Work Sources (Backlog & Scoped Plans):**
+  - Whenever the user asks *"what's next?"*, *"what should we work on?"*, or finishes current work with no next task queued, check **both**:
+    1. Live reported feedback via the `po-backlog` skill (`node .agents/skills/po-backlog/scripts/backlog.mjs list`), and
+    2. Scoped plans in `docs/plans/*.md` with frontmatter `status: ready` or `status: in_progress` (see `docs/plans/README.md`).
+  - Surface the top candidates from both so either live backlog items or scoped engineering plans keep moving forward.
 
 ---
 
