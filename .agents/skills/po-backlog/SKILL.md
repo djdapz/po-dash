@@ -9,7 +9,7 @@ description: >-
 
 # PO Dashboard Backlog Workflow
 
-Use [backlog.mjs](./scripts/backlog.mjs) to talk directly to the live Cloud Run API (`https://po-dashboard-api-r7fyqp2eaa-uc.a.run.app`, overridable via `PO_API_URL`). Because it hits the live HTTPS endpoint, run it with `BypassSandbox: true`.
+Use [backlog.mjs](./scripts/backlog.mjs) to talk directly to the live Cloud Run API (`https://po-dashboard-api-r7fyqp2eaa-uc.a.run.app`, overridable via `PO_API_URL`). **Always use `backlog.mjs` — never raw `curl` — to read, inspect, or update `/api/issues`** (use `list --all --json` or `show <target>` whenever you need raw timestamps, `userAgent`, or full JSON fields). Because it hits the live HTTPS endpoint, run it with `BypassSandbox: true`.
 
 ## 4-Stage Lifecycle Rules
 
@@ -26,9 +26,13 @@ Targets accept a full UUID, a unique UUID prefix (e.g. `dbf7705e`), or an active
 
 - **List active backlog (top-down priority order):**
   `node .agents/skills/po-backlog/scripts/backlog.mjs list`
-- **Include verified items or filter by stage:**
+- **Include verified items, filter by stage, or inspect raw JSON:**
   `node .agents/skills/po-backlog/scripts/backlog.mjs list --all`
+  `node .agents/skills/po-backlog/scripts/backlog.mjs list --all --json`
   `node .agents/skills/po-backlog/scripts/backlog.mjs list --status pushed`
+- **Inspect full metadata for a single issue (accepts `--json`):**
+  `node .agents/skills/po-backlog/scripts/backlog.mjs show #1`
+  `node .agents/skills/po-backlog/scripts/backlog.mjs show dbf7705e --json`
 - **Move an item's status:**
   `node .agents/skills/po-backlog/scripts/backlog.mjs status #1 in_flight`
   `node .agents/skills/po-backlog/scripts/backlog.mjs status dbf7705e pushed`

@@ -106,6 +106,7 @@ async function main() {
         `PO Dashboard Backlog CLI (${API_BASE})`,
         'Usage:',
         '  backlog.mjs list [--all] [--status <status>] [--json]',
+        '  backlog.mjs show <id|prefix|#rank> [--json]',
         '  backlog.mjs status <id|prefix|#rank> <new|in_flight|pushed|verified>',
         '  backlog.mjs add "<title>" [--details "..."] [--category bug|ui|idea] [--page "..."]',
         '  backlog.mjs reorder <id|prefix|#rank> <id|prefix|#rank> ...',
@@ -136,6 +137,34 @@ async function main() {
       const rankLabel = isArchivedStatus(issue.status) ? '' : `#${++activeRank}`;
       console.log(formatIssueLine(issue, rankLabel));
     }
+    return;
+  }
+
+  if (cmd === 'show') {
+    const [target] = positional;
+    if (!target) throw new Error('Usage: backlog.mjs show <id|prefix|#rank> [--json]');
+    const { issues } = await apiFetch('/api/issues');
+    const id = resolveTargetId(target, issues);
+    const issue = issues.find((i) => i.id === id);
+    if (!issue) throw new Error(`No issue found matching "${target}"`);
+    if (flags.json) {
+      console.log(JSON.stringify(issue, null, 2));
+      return;
+    }
+    const lines = [
+      `id:        ${issue.id}`,
+      `status:    ${issue.status}`,
+      `category:  ${issue.category}`,
+      `sortOrder: ${issue.sortOrder}`,
+      `title:     ${issue.title}`,
+    ];
+    if (issue.details) lines.push(`details:   ${issue.details}`);
+    if (issue.pagePath) lines.push(`pagePath:  ${issue.pagePath}`);
+    lines.push(`createdAt: ${issue.createdAt}`);
+    lines.push(`updatedAt: ${issue.updatedAt}`);
+    if (issue.resolvedAt) lines.push(`resolvedAt: ${issue.resolvedAt}`);
+    if (issue.userAgent) lines.push(`userAgent: ${issue.userAgent}`);
+    console.log(lines.join('\n'));
     return;
   }
 
