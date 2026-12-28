@@ -701,6 +701,7 @@
 }
 
 .kpi-cal-marker.is-yesterday-cal {
+  height: 13px;
   background: var(--status-warn, #d97706);
   z-index: 3;
 }
