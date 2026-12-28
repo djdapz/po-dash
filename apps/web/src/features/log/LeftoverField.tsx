@@ -1,5 +1,5 @@
-import type { BottleTare, LeftoverAction } from '@po/shared';
-import { formatVol, formatVolUnitLabel, logOzToMl, type VolUnit } from '../../lib/format';
+import { CARRYOVER_WINDOW_MS, type BottleTare, type LeftoverAction, type StickyLeftoverAction } from '@po/shared';
+import { formatClockTime, formatVol, formatVolUnitLabel, logOzToMl, type VolUnit } from '../../lib/format';
 import { formatLogInputVal, NF_PRESETS, type TareDiffResult } from './logMath';
 
 interface LeftoverFieldProps {
@@ -9,6 +9,9 @@ interface LeftoverFieldProps {
   effectiveLeftoverMl: number;
   nfStepMl: number;
   feedLeftoverAction: LeftoverAction;
+  defaultLeftoverAction: StickyLeftoverAction;
+  resolvedStartDate: Date;
+  timeZone?: string;
   previewPO: number;
   previewDigested: number;
   selectedTare: BottleTare | null;
@@ -31,6 +34,9 @@ export function LeftoverField({
   effectiveLeftoverMl,
   nfStepMl,
   feedLeftoverAction,
+  defaultLeftoverAction,
+  resolvedStartDate,
+  timeZone,
   previewPO,
   previewDigested,
   selectedTare,
@@ -45,6 +51,22 @@ export function LeftoverField({
   onSelectNotFinishedPreset,
   onChangeFeedLeftoverAction,
 }: LeftoverFieldProps) {
+  const showTubedOption = feedLeftoverAction === 'tubed' || defaultLeftoverAction === 'tubed';
+  const keepUntilClock = formatClockTime(
+    new Date(resolvedStartDate.getTime() + CARRYOVER_WINDOW_MS),
+    timeZone
+  );
+  const leftoverHint =
+    feedLeftoverAction === 'carry_over'
+      ? `Good until ${keepUntilClock} · auto-expires if unused`
+      : feedLeftoverAction === 'tubed'
+        ? 'Counts toward digested intake'
+        : 'Marked dumped — no carryover timer';
+  const leftoverOptions: Array<{ value: LeftoverAction; label: string }> = [
+    { value: 'carry_over', label: 'Keep (2h)' },
+    { value: 'discarded', label: 'Dumped' },
+    ...(showTubedOption ? [{ value: 'tubed' as const, label: 'Tubed' }] : []),
+  ];
   return (
     <div className="log-field">
       <div className="log-field-head">
@@ -163,14 +185,10 @@ export function LeftoverField({
         <div className="log-leftover-inline">
           <div className="log-field-head">
             <span className="log-leftover-label">Leftover milk</span>
-            <span className="log-field-hint">Choose disposition for this feed</span>
+            <span className="log-field-hint">{leftoverHint}</span>
           </div>
           <div className="log-seg-group" role="group" aria-label="Leftover disposition">
-            {([
-              { value: 'discarded' as const, label: 'Discarded' },
-              { value: 'carry_over' as const, label: 'Carry Over' },
-              { value: 'tubed' as const, label: 'Tubed' },
-            ]).map((opt) => (
+            {leftoverOptions.map((opt) => (
               <button
                 key={opt.value}
                 type="button"

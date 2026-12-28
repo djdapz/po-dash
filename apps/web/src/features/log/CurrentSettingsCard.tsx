@@ -72,7 +72,7 @@ export function CurrentSettingsCard({
                   className={defaultLeftoverAction === opt ? 'log-seg-btn active' : 'log-seg-btn'}
                   onClick={() => {
                     onChangeDefaultLeftoverAction(opt);
-                    if (effectiveLeftoverMl === 0) onSyncFeedLeftoverAction(opt);
+                    if (opt === 'tubed' || effectiveLeftoverMl === 0) onSyncFeedLeftoverAction(opt);
                   }}
                 >
                   {opt === 'discarded' ? 'Discarded' : 'Tubed'}

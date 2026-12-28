@@ -11,7 +11,8 @@ test('logs a feed in Postgres and persists on Dashboard reload', async ({ page }
 
   await page.locator('#input-bottle-ml').fill('105');
   await page.locator('#input-not-finished').fill('10');
-  await page.getByRole('button', { name: 'Tubed', exact: true }).click();
+  await page.getByRole('button', { name: /Current Settings/ }).click();
+  await page.getByRole('button', { name: 'Tubed', exact: true }).first().click();
   await page.getByLabel(/Emesis/).fill('5');
   await page.getByRole('button', { name: /Additions & note/ }).click();
   await page.getByLabel('Note').fill('E2E test feed');
@@ -39,11 +40,11 @@ test('logs a feed in Postgres and persists on Dashboard reload', async ({ page }
 });
 
 test('handles carry-over bottle flow and clears 2-hour expiry banner', async ({ page }) => {
-  // Log feed 1 with 25 mL left carried over
+  // Log feed 1 with 25 mL left — Keep (2h) is selected by default
   await page.goto('/#/log');
   await page.locator('#input-bottle-ml').fill('100');
   await page.locator('#input-not-finished').fill('25');
-  await page.getByRole('button', { name: 'Carry Over', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Keep (2h)', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Log Feed' }).click();
   await expect(page.getByText('Feed logged!')).toBeVisible();
 
@@ -63,6 +64,43 @@ test('handles carry-over bottle flow and clears 2-hour expiry banner', async ({ 
   await page.goto('/');
   await expect(page.getByLabel('Carry-over milk expiration')).toHaveCount(0);
   await expect(page.getByText(/incl\. 25 mL carryover/)).toBeVisible();
+});
+
+test('supports 2-tap Finished action on Dashboard carryover banner', async ({ page }) => {
+  // Log feed with 25 mL carryover
+  await page.goto('/#/log');
+  await page.locator('#input-bottle-ml').fill('100');
+  await page.locator('#input-not-finished').fill('25');
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  // Tap 1 opens inline confirm tray; Tap 2 logs continuation feed and clears banner
+  await page.goto('/');
+  const banner = page.getByLabel('Carry-over milk expiration');
+  await expect(banner).toBeVisible();
+  await banner.getByRole('button', { name: '✓ Finished 25 mL' }).click();
+  await expect(banner.getByText('Polished off all 25 mL?')).toBeVisible();
+  await banner.getByRole('button', { name: 'Confirm · Log 25 mL' }).click();
+  await expect(page.getByLabel('Carry-over milk expiration')).toHaveCount(0);
+  await expect(page.getByText('100 mL combined', { exact: true })).toBeVisible();
+  await expect(page.getByText(/2 feeds • 100 mL digested/)).toBeVisible();
+});
+
+test('supports 2-tap Dumped action on Dashboard carryover banner', async ({ page }) => {
+  // Log feed with 20 mL carryover and verify 2-tap Dumped action clears banner
+  await page.goto('/#/log');
+  await page.locator('#input-bottle-ml').fill('90');
+  await page.locator('#input-not-finished').fill('20');
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  await page.goto('/');
+  const dumpBanner = page.getByLabel('Carry-over milk expiration');
+  await expect(dumpBanner).toBeVisible();
+  await dumpBanner.getByRole('button', { name: 'Dumped', exact: true }).click();
+  await expect(dumpBanner.getByText('Mark 20 mL carryover as dumped?')).toBeVisible();
+  await dumpBanner.getByRole('button', { name: 'Confirm dumped' }).click();
+  await expect(page.getByLabel('Carry-over milk expiration')).toHaveCount(0);
 });
 
 test('edits, soft-deletes, and restores a feed via Undo toast', async ({ page }) => {

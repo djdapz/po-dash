@@ -205,5 +205,120 @@ describe('@po/shared next feed recommendation', () => {
     assert.equal(rec.usedHistory, false);
     assert.equal(rec.baseUsualMl, CHILD.defaultBottleMl);
     assert.equal(rec.usuallyFinishesBottle, false);
+    assert.equal(rec.earlyFeed, null);
+  });
+
+  it('sizes down early pour after a recent full feed to avoid waste', () => {
+    const raw = [
+      makeFeed('00000000-0000-4000-8000-000000000401', '2026-12-28T08:00:00-06:00', '2026-12-28', 120, 0),
+      makeFeed('00000000-0000-4000-8000-000000000402', '2026-12-28T11:00:00-06:00', '2026-12-28', 120, 0),
+    ];
+    const { feeds, daily } = computeFeedAndDailyMetrics(raw);
+    const guideline = computeIntakeGuideline(4624, CHILD.dob, '2026-12-28'); // mlMax = 765 < 800
+    const rec = computeNextFeedRecommendation({
+      child: CHILD,
+      feeds,
+      daily,
+      guideline,
+      now: new Date('2026-12-28T12:30:00-06:00'), // 1h 30m after 120 mL full feed
+    });
+
+    assert.ok(rec.earlyFeed);
+    assert.equal(rec.earlyFeed.minutesSinceLastFeed, 90);
+    assert.equal(rec.earlyFeed.lastFeedDigestedMl, 120);
+    assert.equal(rec.earlyFeed.stretchDailyTargetMl, 800); // max(765, 800)
+    assert.ok(rec.earlyFeed.recommendedNowMl < rec.recommendedMl);
+    assert.equal(rec.earlyFeed.recommendedNowMl, 75);
+    assert.equal(rec.earlyFeed.activeCarryOverMl, 0);
+    assert.equal(rec.earlyFeed.freshTopUpMl, 75);
+  });
+
+  it('recommends a larger catch-up pour after a small prior feed', () => {
+    const raw = [
+      makeFeed('00000000-0000-4000-8000-000000000501', '2026-12-26T11:00:00-06:00', '2026-12-26', 120, 0),
+      makeFeed('00000000-0000-4000-8000-000000000502', '2026-12-27T11:00:00-06:00', '2026-12-27', 120, 0),
+      makeFeed('00000000-0000-4000-8000-000000000503', '2026-12-28T11:00:00-06:00', '2026-12-28', 120, 55), // 65 mL digested
+    ];
+    const { feeds, daily } = computeFeedAndDailyMetrics(raw);
+    const rec = computeNextFeedRecommendation({
+      child: CHILD,
+      feeds,
+      daily,
+      now: new Date('2026-12-28T12:15:00-06:00'), // 1h 15m after small 65 mL feed
+    });
+
+    assert.ok(rec.earlyFeed);
+    assert.equal(rec.earlyFeed.lastFeedDigestedMl, 65);
+    assert.ok(rec.earlyFeed.recommendedNowMl >= 75);
+    assert.ok(rec.earlyFeed.reason.includes('smaller 65 mL feed'));
+  });
+
+  it('sums linked carry-over chains into lastFeedDigestedMl and detects active carryover', () => {
+    const root: FeedRecord = {
+      ...makeFeed('00000000-0000-4000-8000-000000000601', '2026-12-28T11:00:00-06:00', '2026-12-28', 120, 40),
+      leftoverAction: 'carry_over',
+    };
+    const cont: FeedRecord = {
+      ...makeFeed('00000000-0000-4000-8000-000000000602', '2026-12-28T11:25:00-06:00', '2026-12-28', 40, 20, root.id),
+      leftoverAction: 'carry_over',
+      usedCarryover: true,
+      carryoverUsedMl: 40,
+    };
+    const { feeds, daily } = computeFeedAndDailyMetrics([root, cont]);
+    const rec = computeNextFeedRecommendation({
+      child: CHILD,
+      feeds,
+      daily,
+      now: new Date('2026-12-28T12:15:00-06:00'), // within 2h of 11:00 AM origin
+    });
+
+    assert.ok(rec.earlyFeed);
+    assert.equal(rec.earlyFeed.lastFeedDigestedMl, 100); // 80 + 20 chained
+    assert.equal(rec.earlyFeed.activeCarryOverMl, 20);
+    assert.equal(rec.earlyFeed.freshTopUpMl, Math.max(0, rec.earlyFeed.recommendedNowMl - 20));
+  });
+
+  it('uses guideline mlMax when higher than NICU goal and blends 14-day early-feed history', () => {
+    const raw = [
+      // Prior day early feed #1 (90m gap, took 90 mL)
+      makeFeed('00000000-0000-4000-8000-000000000701', '2026-12-25T08:00:00-06:00', '2026-12-25', 120, 0),
+      makeFeed('00000000-0000-4000-8000-000000000702', '2026-12-25T09:30:00-06:00', '2026-12-25', 120, 30), // 90 PO
+      // Prior day early feed #2 (100m gap, took 100 mL)
+      makeFeed('00000000-0000-4000-8000-000000000703', '2026-12-26T08:00:00-06:00', '2026-12-26', 120, 0),
+      makeFeed('00000000-0000-4000-8000-000000000704', '2026-12-26T09:40:00-06:00', '2026-12-26', 120, 20), // 100 PO
+      // Today's feed
+      makeFeed('00000000-0000-4000-8000-000000000705', '2026-12-28T08:00:00-06:00', '2026-12-28', 120, 0),
+    ];
+    const { feeds, daily } = computeFeedAndDailyMetrics(raw);
+    const heavierGuideline = computeIntakeGuideline(4990, CHILD.dob, '2026-12-28'); // mlMax = 825 > 800
+    const rec = computeNextFeedRecommendation({
+      child: CHILD,
+      feeds,
+      daily,
+      guideline: heavierGuideline,
+      now: new Date('2026-12-28T09:35:00-06:00'), // 95m gap
+    });
+
+    assert.ok(rec.earlyFeed);
+    assert.equal(rec.earlyFeed.stretchDailyTargetMl, 825);
+    assert.equal(rec.earlyFeed.historySampleCount, 2);
+    assert.equal(rec.earlyFeed.historyAvgMl, 95);
+    assert.equal(rec.earlyFeed.historyP75Ml, 97.5);
+  });
+
+  it('returns earlyFeed: null when the next feed is already due', () => {
+    const raw = [
+      makeFeed('00000000-0000-4000-8000-000000000801', '2026-12-28T08:00:00-06:00', '2026-12-28', 120, 0),
+    ];
+    const { feeds, daily } = computeFeedAndDailyMetrics(raw);
+    const rec = computeNextFeedRecommendation({
+      child: CHILD,
+      feeds,
+      daily,
+      now: new Date('2026-12-28T11:30:00-06:00'), // 3h 30m later — due now
+    });
+
+    assert.equal(rec.isDueNow, true);
+    assert.equal(rec.earlyFeed, null);
   });
 });

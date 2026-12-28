@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import '../styles/backlog.css';
-import { computeCycleDate, computeIntakeGuideline, type ComputedFeed } from '@po/shared';
+import { computeCycleDate, computeIntakeGuideline, type ComputedFeed, type FeedRecord } from '@po/shared';
 import { getExportCsvUrl } from '../features/feeds/api';
 import { useDeleteFeed, useFeeds, useRestoreFeed } from '../features/feeds/queries';
 import { useBootstrap, useClearDismissedWarnings } from '../features/profile/queries';
@@ -21,6 +21,18 @@ import { Topbar } from '../components/Topbar';
 import { UndoToast } from '../components/UndoToast';
 import { UsualIntakeByHourCard } from '../components/UsualIntakeByHourCard';
 
+interface LogPrefill {
+  bottleMl?: number | null;
+  attachCarryOver?: boolean;
+  addedFreshMl?: number | null;
+}
+
+type ToastState =
+  | { kind: 'deleted'; feed: ComputedFeed }
+  | { kind: 'logged'; feed: FeedRecord }
+  | { kind: 'dumped'; amountMl: number }
+  | null;
+
 interface DashboardPageProps {
   volUnit: VolUnit;
   onChangeVolUnit: (u: VolUnit) => void;
@@ -28,7 +40,7 @@ interface DashboardPageProps {
   onToggleTheme: () => void;
   onNavigate: (route: 'dashboard' | 'log' | 'backlog') => void;
   onReportIssue: () => void;
-  onStartNextFeed: (bottleMl: number) => void;
+  onStartNextFeed: (prefill: LogPrefill) => void;
 }
 
 export function DashboardPage({
@@ -42,7 +54,7 @@ export function DashboardPage({
 }: DashboardPageProps) {
   const [range, setRange] = useState<'7' | '14' | 'all'>('7');
   const [editingFeed, setEditingFeed] = useState<ComputedFeed | null>(null);
-  const [undoFeed, setUndoFeed] = useState<ComputedFeed | null>(null);
+  const [toast, setToast] = useState<ToastState>(null);
 
   const bootQuery = useBootstrap();
   const feedsQuery = useFeeds('all');
@@ -93,15 +105,23 @@ export function DashboardPage({
 
   const handleDelete = (feed: ComputedFeed) => {
     deleteMut.mutate(feed.id, {
-      onSuccess: () => setUndoFeed(feed),
+      onSuccess: () => setToast({ kind: 'deleted', feed }),
     });
   };
 
-  const handleUndo = () => {
-    if (!undoFeed) return;
-    restoreMut.mutate(undoFeed.id, {
-      onSuccess: () => setUndoFeed(null),
-    });
+  const handleToastAction = () => {
+    if (!toast) return;
+    if (toast.kind === 'deleted') {
+      restoreMut.mutate(toast.feed.id, {
+        onSuccess: () => setToast(null),
+      });
+    } else if (toast.kind === 'logged') {
+      deleteMut.mutate(toast.feed.id, {
+        onSuccess: () => setToast(null),
+      });
+    } else {
+      setToast(null);
+    }
   };
 
   const subtitle = isLoading
@@ -140,7 +160,14 @@ export function DashboardPage({
         <div className="card web-loading-card">Loading Siena&apos;s feeding dashboard…</div>
       ) : (
         <main id="dashboard" className="dashboard">
-          <CarryOverBanner feeds={allFeeds} volUnit={volUnit} timeZone={child.timezone} />
+          <CarryOverBanner
+            child={child}
+            feeds={allFeeds}
+            volUnit={volUnit}
+            onPartialCarryOver={() => onStartNextFeed({ attachCarryOver: true })}
+            onQuickLogged={(feed) => setToast({ kind: 'logged', feed })}
+            onMarkedDumped={(amountMl) => setToast({ kind: 'dumped', amountMl })}
+          />
 
           <div className="cockpit-grid">
             <section className="hero-section-wrap" aria-label="Today's intake">
@@ -284,13 +311,22 @@ export function DashboardPage({
       <EditFeedModal
         feed={editingFeed}
         onClose={() => setEditingFeed(null)}
-        onDeleted={(f) => setUndoFeed(f)}
+        onDeleted={(f) => setToast({ kind: 'deleted', feed: f })}
       />
 
       <UndoToast
-        message={undoFeed ? `Deleted ${formatVol(undoFeed.bottleMl, volUnit)} feed` : null}
-        onUndo={handleUndo}
-        onDismiss={() => setUndoFeed(null)}
+        message={
+          !toast
+            ? null
+            : toast.kind === 'deleted'
+              ? `Deleted ${formatVol(toast.feed.bottleMl, volUnit)} feed`
+              : toast.kind === 'logged'
+                ? `Logged ${formatVol(toast.feed.bottleMl, volUnit)} finished`
+                : `Marked ${formatVol(toast.amountMl, volUnit)} carryover dumped`
+        }
+        actionLabel={toast?.kind === 'dumped' ? 'OK' : 'Undo'}
+        onUndo={handleToastAction}
+        onDismiss={() => setToast(null)}
       />
     </div>
   );

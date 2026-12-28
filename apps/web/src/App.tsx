@@ -37,6 +37,12 @@ function parseRoute(): AppRoute {
   return 'dashboard';
 }
 
+interface LogPrefill {
+  bottleMl?: number | null;
+  attachCarryOver?: boolean;
+  addedFreshMl?: number | null;
+}
+
 function AppContent() {
   const [route, setRoute] = useState<AppRoute>(parseRoute);
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
@@ -45,7 +51,7 @@ function AppContent() {
   );
   const [reportIssueOpen, setReportIssueOpen] = useState(false);
   const [issueToastText, setIssueToastText] = useState<string | null>(null);
-  const [prefillBottleMl, setPrefillBottleMl] = useState<number | null>(null);
+  const [logPrefill, setLogPrefill] = useState<LogPrefill | null>(null);
 
   useEffect(() => {
     const onHash = () => setRoute(parseRoute());
@@ -64,14 +70,14 @@ function AppContent() {
   };
 
   const handleNavigate = (next: AppRoute) => {
-    setPrefillBottleMl(null);
+    setLogPrefill(null);
     window.location.hash = next === 'log' ? '#/log' : next === 'backlog' ? '#/backlog' : '#/';
     setRoute(next);
     window.scrollTo({ top: 0 });
   };
 
-  const handleStartNextFeed = (bottleMl: number) => {
-    setPrefillBottleMl(bottleMl);
+  const handleStartNextFeed = (prefill: LogPrefill) => {
+    setLogPrefill(prefill);
     window.location.hash = '#/log';
     setRoute('log');
     window.scrollTo({ top: 0 });
@@ -87,8 +93,10 @@ function AppContent() {
           onToggleTheme={toggleTheme}
           onNavigate={handleNavigate}
           onReportIssue={() => setReportIssueOpen(true)}
-          initialBottleMl={prefillBottleMl}
-          onClearInitialBottle={() => setPrefillBottleMl(null)}
+          initialBottleMl={logPrefill?.bottleMl ?? null}
+          initialAttachCarryOver={Boolean(logPrefill?.attachCarryOver)}
+          initialAddedFreshMl={logPrefill?.addedFreshMl ?? null}
+          onClearInitialPrefill={() => setLogPrefill(null)}
         />
       ) : route === 'backlog' ? (
         <BacklogPage

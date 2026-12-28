@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { BottleTare, HourlyIntakeBucket } from '@po/shared';
 import type { CarryOverExpiry } from '../../lib/dashboardMath';
 import {
@@ -28,6 +29,7 @@ interface BottleAmountFieldProps {
   pendingCarryOver: CarryOverExpiry | null;
   carryOverExpiredForStart: boolean;
   expiredConfirmed: boolean;
+  quickFinishPending?: boolean;
   selectedTare: BottleTare | null;
   bottleScaleMode: boolean;
   bottleScaleWeightG: string;
@@ -35,6 +37,7 @@ interface BottleAmountFieldProps {
   usualNowHint: HourlyIntakeBucket | null;
   onToggleBottleScaleMode: () => void;
   onOptInCarryOver: () => void;
+  onQuickFinishCarryOver: (offsetMin: number) => void;
   onDismissCarryOver: () => void;
   onConfirmExpiredCarryOver: () => void;
   onStepBottleScaleG: (deltaG: number) => void;
@@ -59,6 +62,7 @@ export function BottleAmountField({
   pendingCarryOver,
   carryOverExpiredForStart,
   expiredConfirmed,
+  quickFinishPending = false,
   selectedTare,
   bottleScaleMode,
   bottleScaleWeightG,
@@ -66,6 +70,7 @@ export function BottleAmountField({
   usualNowHint,
   onToggleBottleScaleMode,
   onOptInCarryOver,
+  onQuickFinishCarryOver,
   onDismissCarryOver,
   onConfirmExpiredCarryOver,
   onStepBottleScaleG,
@@ -76,6 +81,8 @@ export function BottleAmountField({
   onChangeBottleMlFromInput,
   onSelectBottlePreset,
 }: BottleAmountFieldProps) {
+  const [quickFinishOpen, setQuickFinishOpen] = useState(false);
+  const [quickFinishOffset, setQuickFinishOffset] = useState<number>(10);
   return (
     <div className="log-field">
       <div className="log-field-head">
@@ -115,19 +122,81 @@ export function BottleAmountField({
 
       {hasOfferableCarryOver && pendingCarryOver && !usingCarryOver && (
         <div className="log-carryover-restore">
-          <span>
-            {formatVol(pendingCarryOver.amountMl, volUnit)} leftover available
-            {pendingCarryOver.isExpired
-              ? ' (expired past 2h)'
-              : ` (${formatDurationMs(pendingCarryOver.remainingMs)} left)`}
-          </span>
-          <button
-            type="button"
-            className="log-carryover-reset"
-            onClick={onOptInCarryOver}
-          >
-            + Use {Math.round(pendingCarryOver.amountMl)} mL carryover
-          </button>
+          <div className="log-carryover-restore-row">
+            <span>
+              {formatVol(pendingCarryOver.amountMl, volUnit)} leftover available
+              {pendingCarryOver.isExpired
+                ? ' (expired past 2h)'
+                : ` (${formatDurationMs(pendingCarryOver.remainingMs)} left)`}
+            </span>
+            <div className="log-carryover-restore-actions">
+              {!pendingCarryOver.isExpired && !quickFinishOpen && (
+                <button
+                  type="button"
+                  className="log-carryover-finish-btn"
+                  onClick={() => {
+                    setQuickFinishOffset(10);
+                    setQuickFinishOpen(true);
+                  }}
+                >
+                  ✓ Finished {formatVol(pendingCarryOver.amountMl, volUnit)}
+                </button>
+              )}
+              <button
+                type="button"
+                className="log-carryover-reset"
+                onClick={() => {
+                  setQuickFinishOpen(false);
+                  onOptInCarryOver();
+                }}
+              >
+                + Use {Math.round(pendingCarryOver.amountMl)} mL carryover
+              </button>
+            </div>
+          </div>
+
+          {quickFinishOpen && !pendingCarryOver.isExpired && (
+            <div className="log-carryover-quick-confirm" role="region" aria-label="Confirm finished carryover">
+              <div className="log-carryover-quick-head">
+                <strong>Polished off all {formatVol(pendingCarryOver.amountMl, volUnit)}?</strong>
+              </div>
+              <div className="log-carryover-quick-chips" role="group" aria-label="When she started">
+                {([0, 10, 20] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={quickFinishOffset === m ? 'log-chip active' : 'log-chip'}
+                    onClick={() => setQuickFinishOffset(m)}
+                  >
+                    {m === 0 ? 'Now' : `${m}m ago`}
+                  </button>
+                ))}
+              </div>
+              <div className="log-carryover-quick-buttons">
+                <button
+                  type="button"
+                  className="log-carryover-finish-btn"
+                  disabled={quickFinishPending}
+                  onClick={() => {
+                    setQuickFinishOpen(false);
+                    onQuickFinishCarryOver(quickFinishOffset);
+                  }}
+                >
+                  {quickFinishPending
+                    ? 'Saving…'
+                    : `Confirm · Log ${formatVol(pendingCarryOver.amountMl, volUnit)}`}
+                </button>
+                <button
+                  type="button"
+                  className="log-carryover-reset"
+                  disabled={quickFinishPending}
+                  onClick={() => setQuickFinishOpen(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

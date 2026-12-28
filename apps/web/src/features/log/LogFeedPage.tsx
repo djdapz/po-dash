@@ -56,7 +56,9 @@ interface LogFeedPageProps {
   onNavigate: (route: 'dashboard' | 'log' | 'backlog') => void;
   onReportIssue: () => void;
   initialBottleMl?: number | null;
-  onClearInitialBottle?: () => void;
+  initialAttachCarryOver?: boolean;
+  initialAddedFreshMl?: number | null;
+  onClearInitialPrefill?: () => void;
 }
 
 export function LogFeedPage({
@@ -65,7 +67,9 @@ export function LogFeedPage({
   onNavigate,
   onReportIssue,
   initialBottleMl = null,
-  onClearInitialBottle,
+  initialAttachCarryOver = false,
+  initialAddedFreshMl = null,
+  onClearInitialPrefill,
 }: LogFeedPageProps) {
   const [volUnit, setVolUnit] = useState<VolUnit>(() =>
     safeLocalStorageGet(LOG_VOL_UNIT_KEY) === 'oz' ? 'oz' : 'ml'
@@ -94,7 +98,7 @@ export function LogFeedPage({
   const [expiredConfirmed, setExpiredConfirmed] = useState(false);
 
   // Leftover disposition & settings
-  const [feedLeftoverAction, setFeedLeftoverAction] = useState<LeftoverAction>('discarded');
+  const [feedLeftoverAction, setFeedLeftoverAction] = useState<LeftoverAction>('carry_over');
   const [defaultLeftoverAction, setDefaultLeftoverAction] = useState<StickyLeftoverAction>('discarded');
   const [fortKcal, setFortKcal] = useState<number | null>(null);
   const [bottleType, setBottleType] = useState<string | null>(null);
@@ -148,7 +152,7 @@ export function LogFeedPage({
       setBottleMl(initialBottleMl && initialBottleMl > 0 ? initialBottleMl : child.defaultBottleMl);
     }
     setDefaultLeftoverAction(child.defaultLeftoverAction);
-    setFeedLeftoverAction(child.defaultLeftoverAction);
+    setFeedLeftoverAction(child.defaultLeftoverAction === 'tubed' ? 'tubed' : 'carry_over');
     setFortKcal(child.defaultFortificationKcal);
     setBottleType(child.defaultBottleType);
     setNippleType(child.defaultNippleType);
@@ -191,6 +195,15 @@ export function LogFeedPage({
 
   const pendingCarryOver = useMemo(() => computeCarryOverExpiry(allFeeds, new Date()), [allFeeds]);
   const hasOfferableCarryOver = Boolean(pendingCarryOver && !pendingCarryOver.isStale);
+
+  useEffect(() => {
+    if (!initialAttachCarryOver || !hasOfferableCarryOver || !pendingCarryOver) return;
+    setBottleScaleMode(false);
+    setUsingCarryOver(true);
+    setAddedFreshMl(initialAddedFreshMl && initialAddedFreshMl > 0 ? initialAddedFreshMl : 0);
+    setExpiredConfirmed(false);
+    onClearInitialPrefill?.();
+  }, [initialAttachCarryOver, initialAddedFreshMl, hasOfferableCarryOver, pendingCarryOver, onClearInitialPrefill]);
 
   const resolvedStart = useMemo(
     () => resolveFeedStart(timeMode, customDate, customTime, minutesAgo, nowMs),
@@ -300,6 +313,54 @@ export function LogFeedPage({
     setEditingTares(false);
   };
 
+  const handleQuickFinishCarryOver = async (offsetMin: number) => {
+    if (submittingRef.current || createFeedMut.isPending || !pendingCarryOver || !child) return;
+    setErrorBanner(null);
+    setSuccessInfo(null);
+    const now = Date.now();
+    const latestStartMs = Date.parse(pendingCarryOver.latestFeed.startedAt);
+    const clampedStartMs = Math.min(now, Math.max(latestStartMs + 60_000, now - offsetMin * 60_000));
+    const startDate = new Date(clampedStartMs);
+    submittingRef.current = true;
+    try {
+      const res = await createFeedMut.mutateAsync({
+        id: generateClientUuid(),
+        startedAt: startDate.toISOString(),
+        startedAtInferred: false,
+        cycleDate: computeCycleDate(startDate, child.timezone, child.dayStartHour),
+        bottleMl: pendingCarryOver.amountMl,
+        notFinishedMl: 0,
+        leftoverAction: 'discarded',
+        emesisMl: 0,
+        parentFeedId: pendingCarryOver.latestFeed.id,
+        usedCarryover: true,
+        carryoverUsedMl: pendingCarryOver.amountMl,
+        carryoverExpiredOverride: pendingCarryOver.isExpired,
+        fortificationKcal: pendingCarryOver.latestFeed.fortificationKcal ?? child.defaultFortificationKcal,
+        bottleType: pendingCarryOver.latestFeed.bottleType ?? child.defaultBottleType,
+        nippleType: pendingCarryOver.latestFeed.nippleType ?? child.defaultNippleType,
+        additions: [],
+        note: null,
+        updateDefaults: false,
+      });
+      setSuccessInfo({
+        feedId: res.feed.id,
+        summary: `${formatVol(pendingCarryOver.amountMl, volUnit)} carryover finished`,
+      });
+      setUsingCarryOver(false);
+      setExpiredConfirmed(false);
+      setAddedFreshMl(0);
+      setNowMs(Date.now());
+      onClearInitialPrefill?.();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to log finished carryover.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      submittingRef.current = false;
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingRef.current || createFeedMut.isPending || justSubmitted) return;
@@ -394,14 +455,17 @@ export function LogFeedPage({
       setCustomTime(toLocalTimeInputValue(now));
       setCustomDate(toLocalDateInputValue(now));
       setNowMs(now.getTime());
-      if (leftoverActionToSubmit === 'tubed' || leftoverActionToSubmit === 'discarded') {
-        setDefaultLeftoverAction(leftoverActionToSubmit);
-        setFeedLeftoverAction(leftoverActionToSubmit);
+      if (leftoverActionToSubmit === 'tubed') {
+        setDefaultLeftoverAction('tubed');
+        setFeedLeftoverAction('tubed');
+      } else if (leftoverActionToSubmit === 'discarded') {
+        setDefaultLeftoverAction('discarded');
+        setFeedLeftoverAction('carry_over');
       } else {
-        setFeedLeftoverAction(defaultLeftoverAction);
+        setFeedLeftoverAction(defaultLeftoverAction === 'tubed' ? 'tubed' : 'carry_over');
       }
       setBottleMl(usedCarry ? (child?.defaultBottleMl ?? 100) : activeTotalBottleMl);
-      onClearInitialBottle?.();
+      onClearInitialPrefill?.();
       setJustSubmitted(true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
@@ -560,6 +624,7 @@ export function LogFeedPage({
             pendingCarryOver={pendingCarryOver}
             carryOverExpiredForStart={carryOverExpiredForStart}
             expiredConfirmed={expiredConfirmed}
+            quickFinishPending={createFeedMut.isPending}
             selectedTare={selectedTare}
             bottleScaleMode={bottleScaleMode}
             bottleScaleWeightG={bottleScaleWeightG}
@@ -572,6 +637,7 @@ export function LogFeedPage({
               setAddedFreshMl(0);
               setExpiredConfirmed(false);
             }}
+            onQuickFinishCarryOver={(offsetMin) => void handleQuickFinishCarryOver(offsetMin)}
             onDismissCarryOver={() => {
               setUsingCarryOver(false);
               setExpiredConfirmed(false);
@@ -614,6 +680,9 @@ export function LogFeedPage({
             effectiveLeftoverMl={effectiveLeftoverMl}
             nfStepMl={nfStepMl}
             feedLeftoverAction={feedLeftoverAction}
+            defaultLeftoverAction={defaultLeftoverAction}
+            resolvedStartDate={resolvedStart.date}
+            timeZone={child?.timezone}
             previewPO={previewPO}
             previewDigested={previewDigested}
             selectedTare={selectedTare}
@@ -687,7 +756,9 @@ export function LogFeedPage({
           onToggleOpen={() => setSettingsOpen((v) => !v)}
           onInteract={clearSubmittedLock}
           onChangeDefaultLeftoverAction={setDefaultLeftoverAction}
-          onSyncFeedLeftoverAction={setFeedLeftoverAction}
+          onSyncFeedLeftoverAction={(opt) =>
+            setFeedLeftoverAction(opt === 'tubed' ? 'tubed' : 'carry_over')
+          }
           onChangeFortKcal={setFortKcal}
           onChangeBottleType={setBottleType}
           onChangeNippleType={setNippleType}

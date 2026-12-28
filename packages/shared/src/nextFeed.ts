@@ -1,4 +1,5 @@
 import {
+  CARRYOVER_WINDOW_MS,
   DAY_START_HOUR,
   computeCycleDate,
   getLocalTimeParts,
@@ -38,6 +39,24 @@ const OVERNIGHT_2_START_CYCLE_MIN = 1140;
 
 export type NextFeedPhase = 'daytime' | 'overnight_1' | 'overnight_2' | 'next_morning';
 
+export interface EarlyFeedGuidance {
+  minutesSinceLastFeed: number;
+  minutesEarly: number;
+  lastFeedDigestedMl: number;
+  recommendedNowMl: number;
+  fullBottleMl: number;
+  stretchDailyTargetMl: number;
+  remainingToStretchMl: number;
+  perRemainingFeedStretchMl: number | null;
+  nextFeedAfterNowIso: string;
+  reason: string;
+  historySampleCount: number;
+  historyAvgMl: number | null;
+  historyP75Ml: number | null;
+  activeCarryOverMl: number;
+  freshTopUpMl: number;
+}
+
 export interface NextFeedRecommendation {
   phase: NextFeedPhase;
   slotTitle: string;
@@ -64,6 +83,7 @@ export interface NextFeedRecommendation {
   offerExtraOzMl: number | null;
   remainingGoalMl: number | null;
   evenSplitGoalMl: number | null;
+  earlyFeed: EarlyFeedGuidance | null;
 }
 
 function addDaysToDateKey(dateKey: string, deltaDays: number): string {
@@ -97,6 +117,25 @@ function formatClockShort(utcMs: number, timeZone: string): string {
 
 function roundTo5(val: number): number {
   return Math.round(val / 5) * 5;
+}
+
+function formatDurationShort(minutes: number): string {
+  const totalMin = Math.max(0, Math.round(minutes));
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+function percentileAsc(sortedAsc: number[], q: number): number {
+  if (!sortedAsc.length) return 0;
+  if (sortedAsc.length === 1) return sortedAsc[0];
+  const pos = (sortedAsc.length - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sortedAsc[lo];
+  return sortedAsc[lo] + (sortedAsc[hi] - sortedAsc[lo]) * (pos - lo);
 }
 
 export interface ComputeNextFeedParams {
@@ -337,13 +376,197 @@ export function computeNextFeedRecommendation({
   // Remaining daily goal context
   let remainingGoalMl: number | null = null;
   let evenSplitGoalMl: number | null = null;
+  const todaySummary = daily.find((d) => d.cycleDate === todayCycleDate);
   if (guideline) {
-    const todaySummary = daily.find((d) => d.cycleDate === todayCycleDate);
     const todayEffectiveMl = todaySummary?.totalEffectiveMl ?? 0;
     remainingGoalMl = Math.max(0, Math.round(guideline.mlMin - todayEffectiveMl));
     if (remainingGoalMl > 0 && remainingPlannedFeeds > 0) {
       evenSplitGoalMl = Math.ceil(remainingGoalMl / remainingPlannedFeeds / 5) * 5;
     }
+  }
+
+  // "Hungry early?" waste-conscious sizing aiming toward max(guideline.mlMax, nicuDailyGoalMl)
+  let earlyFeed: EarlyFeedGuidance | null = null;
+  if (
+    lastFeed !== null &&
+    lastFeedStartMs !== null &&
+    minutesSinceLastFeed !== null &&
+    minutesSinceLastFeed >= 0 &&
+    minutesUntilTarget > 10
+  ) {
+    // 1. Active carryover detection (non-expired)
+    let activeCarryOverMl = 0;
+    let carryOriginIdx = sortedByStart.length - 1;
+    while (carryOriginIdx > 0 && sortedByStart[carryOriginIdx].carriedInAmount > 0) {
+      carryOriginIdx -= 1;
+    }
+    if (lastFeed.amountCarriedOver > 0) {
+      const originFeedForCarry = sortedByStart[carryOriginIdx];
+      const originStartForCarryMs = Date.parse(originFeedForCarry.startedAt);
+      if (Number.isFinite(originStartForCarryMs) && nowMs <= originStartForCarryMs + CARRYOVER_WINDOW_MS) {
+        activeCarryOverMl = lastFeed.amountCarriedOver;
+      }
+    }
+
+    // 2. Combined last-feed-episode digested volume (walking backward across carry-over chains)
+    let episodeIdx = sortedByStart.length - 1;
+    let lastFeedDigestedMl = sortedByStart[episodeIdx].amountDigested;
+    while (episodeIdx > 0) {
+      const curr = sortedByStart[episodeIdx];
+      const prev = sortedByStart[episodeIdx - 1];
+      const isLinked = curr.carriedInAmount > 0 || (curr.parentFeedId !== null && curr.parentFeedId === prev.id);
+      if (!isLinked) break;
+      lastFeedDigestedMl += prev.amountDigested;
+      episodeIdx -= 1;
+    }
+    const originFeed = sortedByStart[episodeIdx];
+    const originFeedMs = Date.parse(originFeed.startedAt);
+    const effectiveMinutesSinceOrigin =
+      Number.isFinite(originFeedMs) ? Math.max(0, Math.round((nowMs - originFeedMs) / 60_000)) : minutesSinceLastFeed;
+
+    // 3. Current-hour usual appetite
+    const nowHour = getLocalTimeParts(now, tz).hour;
+    const nowHourBucket = usedHistory
+      ? hourlyProfile.buckets[hourToSlotIndex(nowHour, dayStartHour)]
+      : undefined;
+    const nowUsualMl = nowHourBucket?.smoothMl ?? child.defaultBottleMl;
+    const nowHighEndMl = nowHourBucket?.pushTargetMl ?? child.defaultBottleMl;
+
+    const originHour = Number.isFinite(originFeedMs)
+      ? getLocalTimeParts(new Date(originFeedMs), tz).hour
+      : nowHour;
+    const originHourBucket = usedHistory
+      ? hourlyProfile.buckets[hourToSlotIndex(originHour, dayStartHour)]
+      : undefined;
+    const lastHourUsualMl = originHourBucket?.smoothMl ?? nowUsualMl;
+
+    // 4. Waste-conscious appetite estimate
+    const isOvernight = phase === 'overnight_1' || phase === 'overnight_2';
+    const normalGapMin = isOvernight ? 210 : IDEAL_DAYTIME_GAP_MIN;
+    const gapRatio = Math.max(0.25, Math.min(1, minutesSinceLastFeed / normalGapMin));
+    const timeRefillMl = nowHighEndMl * gapRatio;
+    const shortFeedMakeupMl = Math.max(0, lastHourUsualMl - lastFeedDigestedMl) * 0.75;
+    const stomachEstimateMl = Math.min(nowHighEndMl, timeRefillMl + shortFeedMakeupMl);
+
+    // 5. Personal 14-day early-feed history reality check (grouped into feed episodes)
+    const historyCycleDates = new Set(daily.slice(-14).map((d) => d.cycleDate));
+    interface Episode {
+      id: string;
+      startMs: number;
+      totalPO: number;
+    }
+    const episodes: Episode[] = [];
+    const episodeByFeedId = new Map<string, Episode>();
+    for (const f of sortedByStart) {
+      if (!historyCycleDates.has(f.cycleDate)) continue;
+      const startMs = Date.parse(f.startedAt);
+      if (!Number.isFinite(startMs)) continue;
+      const parentEpisode =
+        f.parentFeedId ? episodeByFeedId.get(f.parentFeedId) : undefined;
+      if (parentEpisode) {
+        parentEpisode.totalPO += Math.max(0, f.amountPO);
+        episodeByFeedId.set(f.id, parentEpisode);
+      } else {
+        const ep: Episode = {
+          id: f.id,
+          startMs,
+          totalPO: Math.max(0, f.amountPO),
+        };
+        episodes.push(ep);
+        episodeByFeedId.set(f.id, ep);
+      }
+    }
+    const matches: number[] = [];
+    for (let i = 1; i < episodes.length; i++) {
+      const prev = episodes[i - 1];
+      const curr = episodes[i];
+      const gapMin = (curr.startMs - prev.startMs) / 60_000;
+      if (
+        gapMin >= 20 &&
+        gapMin < MIN_DAYTIME_GAP_MIN &&
+        Math.abs(gapMin - minutesSinceLastFeed) <= 40 &&
+        curr.totalPO > 0
+      ) {
+        matches.push(curr.totalPO);
+      }
+    }
+    matches.sort((a, b) => a - b);
+    const historySampleCount = matches.length;
+    let historyAvgMl: number | null = null;
+    let historyP75Ml: number | null = null;
+    let likelyIntakeMl = stomachEstimateMl;
+    if (historySampleCount >= 2) {
+      historyAvgMl = Math.round((matches.reduce((s, v) => s + v, 0) / historySampleCount) * 10) / 10;
+      historyP75Ml = Math.round(percentileAsc(matches, 0.75) * 10) / 10;
+      const weight = historySampleCount >= 3 ? 0.5 : 0.3;
+      likelyIntakeMl = stomachEstimateMl * (1 - weight) + historyP75Ml * weight;
+    }
+
+    // 6. Stretch daily target: max(guideline.mlMax, child.nicuDailyGoalMl)
+    const stretchDailyTargetMl = Math.max(guideline?.mlMax ?? 0, child.nicuDailyGoalMl);
+    const todayEffectiveMl = todaySummary?.totalEffectiveMl ?? 0;
+    const remainingToStretchMl = Math.max(0, Math.round(stretchDailyTargetMl - todayEffectiveMl));
+    const perRemainingFeedStretchMl =
+      remainingToStretchMl > 0 && remainingPlannedFeeds > 0
+        ? Math.ceil(remainingToStretchMl / remainingPlannedFeeds / 5) * 5
+        : null;
+
+    let candidateMl = likelyIntakeMl;
+    if (perRemainingFeedStretchMl !== null && perRemainingFeedStretchMl > likelyIntakeMl && gapRatio >= 0.4) {
+      const stretchPush =
+        Math.min(15, (perRemainingFeedStretchMl - likelyIntakeMl) * 0.5) *
+        Math.min(1, (gapRatio - 0.35) / 0.4);
+      candidateMl += stretchPush;
+    }
+
+    const rounded = Math.max(30, Math.round(candidateMl / 15) * 15);
+    const recommendedNowMl = Math.min(recommendedMl, rounded);
+    const freshTopUpMl = Math.max(0, Math.round((recommendedNowMl - activeCarryOverMl) * 10) / 10);
+
+    // 7. Projected feed after feeding now
+    let nextFeedAfterNowMs: number;
+    if (phase === 'daytime') {
+      const remainingDaytimeAfter = Math.max(0, DAYTIME_TARGET_FEEDS - (daytimeFeedsCompleted + 1));
+      if (remainingDaytimeAfter > 0) {
+        const stepMs = (anchor730Ms - nowMs) / remainingDaytimeAfter;
+        const clampedStepMs = Math.max(minGapMs, Math.min(maxGapMs, stepMs));
+        nextFeedAfterNowMs = nowMs + clampedStepMs;
+      } else {
+        nextFeedAfterNowMs = Math.max(midnightMs, nowMs + minGapMs);
+      }
+    } else {
+      nextFeedAfterNowMs = nowMs + minGapMs;
+    }
+
+    // 8. Crisp 1-line reason
+    const elapsedStr = formatDurationShort(effectiveMinutesSinceOrigin);
+    const lastDigRounded = Math.round(lastFeedDigestedMl);
+    let reason: string;
+    if (shortFeedMakeupMl >= 15) {
+      reason = `${elapsedStr} since smaller ${lastDigRounded} mL feed · sized to catch up without waste`;
+    } else if (gapRatio < 0.45) {
+      reason = `${elapsedStr} since ${lastDigRounded} mL feed · smaller bridge pour to limit waste`;
+    } else {
+      reason = `${elapsedStr} since ${lastDigRounded} mL feed · sized to limit waste toward ${stretchDailyTargetMl} mL target`;
+    }
+
+    earlyFeed = {
+      minutesSinceLastFeed,
+      minutesEarly: Math.max(0, minutesUntilTarget),
+      lastFeedDigestedMl: Math.round(lastFeedDigestedMl * 10) / 10,
+      recommendedNowMl,
+      fullBottleMl: recommendedMl,
+      stretchDailyTargetMl,
+      remainingToStretchMl,
+      perRemainingFeedStretchMl,
+      nextFeedAfterNowIso: new Date(nextFeedAfterNowMs).toISOString(),
+      reason,
+      historySampleCount,
+      historyAvgMl,
+      historyP75Ml,
+      activeCarryOverMl,
+      freshTopUpMl,
+    };
   }
 
   return {
@@ -372,5 +595,6 @@ export function computeNextFeedRecommendation({
     offerExtraOzMl,
     remainingGoalMl,
     evenSplitGoalMl,
+    earlyFeed,
   };
 }

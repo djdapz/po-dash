@@ -265,3 +265,34 @@ test('renders cached dashboard immediately on reopen and shows refreshing indica
   await expect(page.getByText('Refreshing latest data…')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('toggles Hungry now mode in NextFeedCard with waste-conscious early bottle and full override', async ({ page }) => {
+  const ninetyMinAgo = new Date(Date.now() - 90 * 60 * 1000);
+  const r = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: ninetyMinAgo.toISOString(),
+      bottleMl: 120,
+      notFinishedMl: 0,
+    },
+  });
+  expect(r.ok()).toBe(true);
+
+  await page.goto('/');
+  const card = page.locator('#next-feed-card');
+  await expect(card).toBeVisible();
+  await expect(card.getByRole('group', { name: 'Feed timing mode' })).toBeVisible();
+
+  await card.getByRole('button', { name: 'Hungry now' }).click();
+  await expect(card.getByText('Feed now')).toBeVisible();
+  await expect(card.getByText('Early pour (less waste)')).toBeVisible();
+  await expect(card.locator('.next-feed-meta')).toContainText(/Target: 800 mL\/day/);
+  await expect(page.getByText(/Lurie/)).toHaveCount(0);
+
+  // Full bottle override switches bottle size up, then Log Early Feed pre-fills Log Feed
+  const fullOverrideBtn = card.getByRole('button', { name: /Full bottle \(/ });
+  await expect(fullOverrideBtn).toBeVisible();
+  await fullOverrideBtn.click();
+  await expect(card.getByRole('button', { name: /Using full \(/ })).toBeVisible();
+  await card.getByRole('button', { name: /Log Early Feed \(/ }).click();
+  await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
+});
