@@ -113,9 +113,9 @@ Context and invariants for coding agents working on this dashboard.
   - **No interactive pushes:** User's `~/.ssh/id_ed25519` has a passphrase and `gh` CLI is not installed — never run interactive `git push` or hanging `ssh` checks. Commit locally and let the user push (`git push` or IDE `⌘⇧K`).
 - **Next-Up Work Sources (Backlog & Scoped Plans):**
   - Whenever the user asks *"what's next?"*, *"what should we work on?"*, or finishes current work with no next task queued, check **both**:
-    1. Live reported feedback via the `po-backlog` skill (`node .agents/skills/po-backlog/scripts/backlog.mjs list`), and
+    1. Live reported feedback via the `po-backlog` MCP plugin / skill, and
     2. Scoped plans in `docs/plans/*.md` with frontmatter `status: ready` or `status: in_progress` (see `docs/plans/README.md`).
-  - **Always use `node .agents/skills/po-backlog/scripts/backlog.mjs` (never raw `curl`)** for all `/api/issues` reads, metadata inspection (`list --all --json`, `show <target>`), and updates.
+  - **Prefer the `po-backlog` MCP tools** (`backlog_list`, `backlog_show`, `backlog_set_status`, `backlog_add`, `backlog_reorder`, `backlog_delete`) when available. Only if MCP tools are unavailable, fall back to invoking `./.agents/skills/po-backlog/scripts/backlog.mjs` directly (no `node` prefix; never raw `curl`) for `/api/issues`.
   - Surface the top candidates from both so either live backlog items or scoped engineering plans keep moving forward.
 
 ---

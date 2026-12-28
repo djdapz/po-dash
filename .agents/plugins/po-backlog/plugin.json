@@ -1,0 +1,11 @@
+{
+  "name": "po-backlog",
+  "displayName": "PO Dashboard Backlog",
+  "version": "1.0.0",
+  "description": "Manage Siena's PO Feeding Dashboard issue backlog via native MCP tools (list, inspect, triage, prioritize, add, and update status).",
+  "suggestedPrompts": [
+    "What's next in the PO dashboard backlog?",
+    "Show details for backlog item #1",
+    "Mark #1 as in_flight"
+  ]
+}
