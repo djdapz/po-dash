@@ -87,6 +87,7 @@ export function GrowthChartCard({
   const [editingWeightId, setEditingWeightId] = useState<string | null>(null);
   const [editingOrigDateKey, setEditingOrigDateKey] = useState<string | null>(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const loggerRef = useRef<HTMLFormElement | null>(null);
 
   // Logger form state
@@ -793,53 +794,78 @@ export function GrowthChartCard({
                     : 'growth-history-item'
                 }
               >
-                <div className="growth-history-main">
-                  <span className="growth-history-date">{formatShortDate(pt.dateKey)}</span>
-                  <strong className="growth-history-wt">
-                    {formatWeightPrimary(pt.weightGrams, weightUnit)}
-                  </strong>
-                  <span className="web-feed-sub">
-                    ({formatWeightSecondary(pt.weightGrams, weightUnit)})
-                  </span>
-                  <span className="web-chip web-chip-accent">
-                    {formatPercentileOrdinal(pt.percentile)}
-                  </span>
-                  {pt.deltaGrams !== null && (
-                    <span
-                      className={
-                        pt.deltaGrams >= 0 ? 'web-chip web-chip-good' : 'web-chip web-chip-warn'
-                      }
-                    >
-                      {pt.deltaGrams >= 0 ? '+' : ''}
-                      {pt.deltaGrams} g
+                <div className="growth-history-top">
+                  <div className="growth-history-main">
+                    <span className="growth-history-date">{formatShortDate(pt.dateKey)}</span>
+                    <strong className="growth-history-wt">
+                      {formatWeightPrimary(pt.weightGrams, weightUnit)}
+                    </strong>
+                    <span className="growth-history-meta">
+                      ({formatWeightSecondary(pt.weightGrams, weightUnit)})
                     </span>
-                  )}
-                  {pt.source && (
-                    <span className="web-chip">{formatSourceLabel(pt.source)}</span>
-                  )}
+                    <span className="growth-history-meta">
+                      {formatPercentileOrdinal(pt.percentile)}
+                      {pt.source ? ` · ${formatSourceLabel(pt.source)}` : ''}
+                    </span>
+                    {pt.deltaGrams !== null && (
+                      <span
+                        className={
+                          pt.deltaGrams >= 0 ? 'growth-history-delta' : 'growth-history-delta is-neg'
+                        }
+                      >
+                        {pt.deltaGrams >= 0 ? '+' : ''}
+                        {pt.deltaGrams} g
+                      </span>
+                    )}
+                  </div>
+                  <div className="growth-history-right">
+                    {confirmDeleteId === pt.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className="feed-action-btn"
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="feed-action-btn feed-action-confirm"
+                          disabled={deleteWeightMut.isPending}
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            deleteWeightMut.mutate(pt.id);
+                          }}
+                        >
+                          Confirm delete
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="feed-action-btn"
+                          aria-label={`Edit weigh-in on ${formatShortDate(pt.dateKey)}`}
+                          onClick={() => openEditWeight(pt)}
+                        >
+                          Edit
+                        </button>
+                        {weights.length > 1 && (
+                          <button
+                            type="button"
+                            className="feed-action-btn feed-action-danger"
+                            aria-label={`Delete weigh-in on ${formatShortDate(pt.dateKey)}`}
+                            disabled={deleteWeightMut.isPending}
+                            onClick={() => setConfirmDeleteId(pt.id)}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
-                <div className="growth-history-right">
-                  {pt.note && <span className="web-feed-note">{pt.note}</span>}
-                  <button
-                    type="button"
-                    className="feed-action-btn"
-                    aria-label={`Edit weigh-in on ${formatShortDate(pt.dateKey)}`}
-                    onClick={() => openEditWeight(pt)}
-                  >
-                    Edit
-                  </button>
-                  {weights.length > 1 && (
-                    <button
-                      type="button"
-                      className="feed-action-btn feed-action-danger"
-                      aria-label={`Delete weigh-in on ${formatShortDate(pt.dateKey)}`}
-                      disabled={deleteWeightMut.isPending}
-                      onClick={() => deleteWeightMut.mutate(pt.id)}
-                    >
-                      Delete
-                    </button>
-                  )}
-                </div>
+                {pt.note && <div className="growth-history-note">{pt.note}</div>}
               </div>
             ))}
           </div>

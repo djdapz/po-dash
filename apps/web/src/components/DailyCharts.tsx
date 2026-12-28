@@ -99,7 +99,7 @@ export function DailyCharts({
             {
               label: 'Fortification Bonus',
               data: fortBonusData,
-              backgroundColor: isDark ? '#e2ad4d' : '#d49022',
+              backgroundColor: isDark ? '#E3AF54' : '#9A6814',
               stack: 'intake',
               borderRadius: 4,
             },
@@ -135,7 +135,7 @@ export function DailyCharts({
         plugins: {
           legend: {
             position: 'bottom',
-            labels: { color: palette.muted, boxWidth: 12, font: { size: 11 } },
+            labels: { color: palette.muted, boxWidth: 12, font: { size: 12 } },
           },
           tooltip: {
             callbacks: {
@@ -182,15 +182,15 @@ export function DailyCharts({
           x: {
             stacked: true,
             grid: { display: false },
-            ticks: { color: palette.muted, font: { size: 11 } },
+            ticks: { color: palette.muted, font: { size: 12 } },
           },
           y: {
             stacked: true,
             min: 0,
             max: yMaxVol,
             grid: { color: palette.grid },
-            ticks: { color: palette.muted, font: { size: 11 } },
-            title: { display: true, text: volUnitLabel, color: palette.muted, font: { size: 11 } },
+            ticks: { color: palette.muted, font: { size: 12 } },
+            title: { display: true, text: volUnitLabel, color: palette.muted, font: { size: 12 } },
           },
           yKcal: {
             position: 'right',
@@ -199,10 +199,12 @@ export function DailyCharts({
             grid: { drawOnChartArea: false },
             ticks: {
               color: palette.muted,
-              font: { size: 11 },
+              font: { size: 12 },
+              stepSize: 100,
+              includeBounds: false,
               callback: (v) => `${Math.round(Number(v))}`,
             },
-            title: { display: true, text: 'kcal', color: palette.muted, font: { size: 11 } },
+            title: { display: true, text: 'kcal', color: palette.muted, font: { size: 12 } },
           },
         },
       },
@@ -248,29 +250,30 @@ export function DailyCharts({
         plugins: {
           legend: {
             position: 'bottom',
-            labels: { color: palette.muted, boxWidth: 12, font: { size: 11 } },
+            labels: { color: palette.muted, boxWidth: 12, font: { size: 12 } },
           },
         },
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: palette.muted, font: { size: 11 } },
+            ticks: { color: palette.muted, font: { size: 12 } },
           },
           y: {
             beginAtZero: true,
             grid: { color: palette.grid },
-            ticks: { color: palette.muted, font: { size: 11 } },
-            title: { display: true, text: volUnitLabel, color: palette.muted, font: { size: 11 } },
+            ticks: { color: palette.muted, font: { size: 12 } },
+            title: { display: true, text: volUnitLabel, color: palette.muted, font: { size: 12 } },
           },
           y1: {
             position: 'right',
             min: 0,
-            max: 100,
+            max: 106,
             grid: { drawOnChartArea: false },
             ticks: {
+              stepSize: 20,
               color: palette.muted,
-              font: { size: 11 },
-              callback: (v) => `${v}%`,
+              font: { size: 12 },
+              callback: (v) => (Number(v) <= 100 ? `${v}%` : ''),
             },
           },
         },

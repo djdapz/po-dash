@@ -47,7 +47,7 @@ export function CurrentSettingsCard({
       >
         <div className="log-settings-summary-wrap">
           <div className="log-settings-heading-row">
-            <span className="log-settings-heading">Current Settings</span>
+            <h2 className="log-settings-heading">Current Settings</h2>
           </div>
           <span className="log-settings-summary">
             {defaultLeftoverAction} • {fortKcal ? `${fortKcal} kcal` : 'Unrecorded'} • {bottleType ?? '—'} • Nipple {nippleType ?? '—'}

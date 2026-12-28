@@ -1,5 +1,5 @@
 import type { BottleTare, LeftoverAction } from '@po/shared';
-import { formatVol, logOzToMl, type VolUnit } from '../../lib/format';
+import { formatVol, formatVolUnitLabel, logOzToMl, type VolUnit } from '../../lib/format';
 import { formatLogInputVal, NF_PRESETS, type TareDiffResult } from './logMath';
 
 interface LeftoverFieldProps {
@@ -54,7 +54,7 @@ export function LeftoverField({
               ? `Amount Not Finished + ${selectedTare?.label ?? 'Bottle'}`
               : 'Amount Not Finished'}
           </span>{' '}
-          <span className="log-unit">({scaleMode ? 'g' : volUnit})</span>
+          <span className="log-unit">({scaleMode ? 'g' : formatVolUnitLabel(volUnit)})</span>
         </label>
         <div className="log-nf-head-right">
           <span className="log-field-badge">of {formatVol(activeTotalBottleMl, volUnit)}</span>
@@ -66,7 +66,7 @@ export function LeftoverField({
               aria-label="Include bottle weight in Amount Not Finished"
               onClick={onToggleScaleMode}
             >
-              {scaleMode ? `Incl. ${selectedTare.label} (g)` : '+ Bottle (g)'}
+              {scaleMode ? `Incl. ${selectedTare.label} (g) ×` : '+ Bottle (g)'}
             </button>
           )}
         </div>
@@ -186,8 +186,16 @@ export function LeftoverField({
       )}
 
       <div className="log-preview" aria-live="polite">
-        PO: <strong>{formatVol(previewPO, volUnit)}</strong> • Digested:{' '}
-        <strong>{formatVol(previewDigested, volUnit)}</strong>
+        {scaleMode && scaleResult?.status !== 'ok' ? (
+          <span>
+            Enter gross weight (≥ {selectedTare?.tareGrams ?? 160}g) to calculate PO &amp; Digested
+          </span>
+        ) : (
+          <>
+            PO: <strong>{formatVol(previewPO, volUnit)}</strong> • Digested:{' '}
+            <strong>{formatVol(previewDigested, volUnit)}</strong>
+          </>
+        )}
       </div>
     </div>
   );

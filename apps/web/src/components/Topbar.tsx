@@ -117,7 +117,7 @@ export function Topbar({
 
         {mode === 'dashboard' && (
           <a
-            className="icon-btn"
+            className="icon-btn hide-on-mobile"
             href={getExportCsvUrl()}
             download="siena-feeds.csv"
             aria-label="Export CSV"

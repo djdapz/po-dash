@@ -34,8 +34,21 @@ export function BottleMaterialBar({
   return (
     <>
       <div className="log-field log-bottle-material-bar">
-        <div className="log-field-head">
+        <div className="log-bottle-material-row">
           <span className="log-label">Bottle</span>
+          <div className="log-seg-group log-bottle-material-seg" role="group" aria-label="Bottle material">
+            {bottleTares.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={selectedTare?.label === t.label ? 'log-seg-btn active' : 'log-seg-btn'}
+                aria-pressed={selectedTare?.label === t.label}
+                onClick={() => onSelectTare(t.label)}
+              >
+                {t.label} · {t.tareGrams}g
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             className="log-scale-edit-btn"
@@ -43,19 +56,6 @@ export function BottleMaterialBar({
           >
             {editingTares ? 'Done' : 'Edit tares'}
           </button>
-        </div>
-        <div className="log-seg-group" role="group" aria-label="Bottle material">
-          {bottleTares.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className={selectedTare?.label === t.label ? 'log-seg-btn active' : 'log-seg-btn'}
-              aria-pressed={selectedTare?.label === t.label}
-              onClick={() => onSelectTare(t.label)}
-            >
-              {t.label} · {t.tareGrams}g
-            </button>
-          ))}
         </div>
         {editingTares && (
           <div className="log-scale-editor">
@@ -81,7 +81,7 @@ export function BottleMaterialBar({
                 />
               </label>
             </div>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <div className="log-scale-editor-actions">
               <button
                 type="button"
                 className="btn-secondary"

@@ -104,14 +104,18 @@ export function FeedRowList({
                 <span className="web-chip web-chip-danger">{formatVol(feed.emesisMl, volUnit)} emesis</span>
               )}
               {feed.fortificationKcal !== null && (
-                <span className="web-chip">{feed.fortificationKcal === 20 ? 'Unfortified' : `${feed.fortificationKcal} kcal/oz`}</span>
+                <span className="web-feed-meta-inline">
+                  {feed.fortificationKcal === 20 ? 'Unfortified' : `${feed.fortificationKcal} kcal/oz`}
+                </span>
               )}
               {(feed.bottleType || feed.nippleType) && (
-                <span className="web-chip">{[feed.bottleType, feed.nippleType].filter(Boolean).join(' • ')}</span>
+                <span className="web-feed-meta-inline">
+                  {[feed.bottleType, feed.nippleType].filter(Boolean).join(' · ')}
+                </span>
               )}
-              {feed.additions.map((tag) => (
-                <span key={tag} className="web-chip">{tag}</span>
-              ))}
+              {feed.additions.length > 0 && (
+                <span className="web-feed-meta-inline">{feed.additions.join(' · ')}</span>
+              )}
             </div>
 
             {feed.note && <div className="web-feed-note">{feed.note}</div>}
@@ -128,7 +132,6 @@ interface TodayFeedsCardProps {
   cycleDate: string;
   volUnit: VolUnit;
   timeZone: string;
-  onLogNew: () => void;
   onEdit: (feed: ComputedFeed) => void;
   onDelete: (feed: ComputedFeed) => void;
 }
@@ -139,7 +142,6 @@ export function TodayFeedsCard({
   cycleDate,
   volUnit,
   timeZone,
-  onLogNew,
   onEdit,
   onDelete,
 }: TodayFeedsCardProps) {
@@ -158,9 +160,6 @@ export function TodayFeedsCard({
             {totalEmesis > 0 ? ` • ${formatVol(totalEmesis, volUnit)} emesis` : ''}
           </p>
         </div>
-        <button type="button" className="btn-secondary" onClick={onLogNew}>
-          + Log
-        </button>
       </div>
 
       {feeds.length === 0 ? (

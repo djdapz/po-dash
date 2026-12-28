@@ -79,7 +79,8 @@ test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggle
   await expect(page.getByText(/Fort\. bonus:/)).toBeVisible();
   await expect(page.getByText(/\+10 mL eq/)).toBeVisible();
   await expect(page.getByText(/21\.0 kcal\/oz avg \(20 & 22\)/)).toBeVisible();
-  await expect(page.getByText(/@ 21 cal/)).toBeVisible();
+  await expect(page.locator('.kpi-need-val')).toContainText(/@ 21 cal/);
+  await expect(page.locator('#next-feed-card .next-feed-meta')).toContainText(/@ 21 cal left to daily min/);
 });
 
 test('tracks daily weights on the WHO growth chart and updates intake goals', async ({ page }) => {

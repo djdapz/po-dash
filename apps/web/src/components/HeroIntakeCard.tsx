@@ -33,7 +33,7 @@ export function HeroIntakeCard({
     <article className="kpi-card kpi-hero card-highlight">
       <div className="kpi-header kpi-hero-header">
         <div className="kpi-hero-title-group">
-          <span className="kpi-label kpi-hero-label">Today&apos;s Intake (7 AM Cycle)</span>
+          <h2 className="kpi-label kpi-hero-label">Today&apos;s Intake (7 AM Cycle)</h2>
         </div>
         <div className="kpi-hero-markers">
           <span className={badgeClass}>{pace.statusLabel}</span>

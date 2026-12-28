@@ -8,6 +8,7 @@ import {
   type DailySummary,
   type IntakeGuideline,
 } from '@po/shared';
+import { computeTodayPace } from '../lib/dashboardMath';
 import {
   formatClockTime,
   formatDurationMs,
@@ -19,6 +20,7 @@ import {
 
 interface NextFeedCardProps {
   child: ChildProfile;
+  latestWeightGrams: number;
   feeds: ComputedFeed[];
   daily: DailySummary[];
   guideline: IntakeGuideline;
@@ -28,6 +30,7 @@ interface NextFeedCardProps {
 
 export function NextFeedCard({
   child,
+  latestWeightGrams,
   feeds,
   daily,
   guideline,
@@ -52,6 +55,11 @@ export function NextFeedCard({
         now: new Date(nowMs),
       }),
     [child, feeds, daily, guideline, nowMs]
+  );
+
+  const todayPace = useMemo(
+    () => computeTodayPace(daily, child, latestWeightGrams, new Date(nowMs)),
+    [daily, child, latestWeightGrams, nowMs]
   );
 
   // Reset manual tweak whenever the underlying recommendation changes
@@ -88,8 +96,12 @@ export function NextFeedCard({
     const sign = rec.gapAdjustmentMl > 0 ? '+' : '';
     metaParts.push(`${sign}${formatVol(rec.gapAdjustmentMl, volUnit)} gap adj`);
   }
-  if (rec.remainingGoalMl !== null && rec.remainingGoalMl > 0) {
-    metaParts.push(`${formatVol(rec.remainingGoalMl, volUnit)} left to daily min`);
+  if (todayPace.neededEqMl > 0.5) {
+    metaParts.push(
+      todayPace.meanFortKcal > 20.05
+        ? `~${formatVol(Math.ceil(todayPace.neededPourMl), volUnit)} @ ${todayPace.meanFortLabel} left to daily min`
+        : `${formatVol(Math.ceil(todayPace.neededPourMl), volUnit)} left to daily min`
+    );
   }
 
   return (
@@ -100,10 +112,11 @@ export function NextFeedCard({
     >
       <div className="next-feed-head">
         <div className="next-feed-title-row">
-          <span className="kpi-label">Next Feed</span>
-          <span className="web-chip">{rec.slotTitle}</span>
+          <h2 className="kpi-label">Next Feed</h2>
+          <span className="next-feed-slot-text">· {rec.slotTitle}</span>
         </div>
-        <span className={`kpi-badge ${rec.isDueNow ? 'warn' : 'good'}`}>
+        <span className={rec.isDueNow ? 'next-feed-countdown is-due' : 'next-feed-countdown'}>
+          <span className="next-feed-countdown-dot" aria-hidden="true" />
           {countdownLabel}
         </span>
       </div>
@@ -117,12 +130,12 @@ export function NextFeedCard({
           <div className="next-feed-note">{rec.scheduleNote}</div>
         </div>
 
-        <div className="next-feed-vol-box">
+        <div className="next-feed-vol-inline">
           <span className="next-feed-vol-kicker">Suggested bottle</span>
-          <div className="next-feed-adjust">
+          <div className="next-feed-stepper">
             <button
               type="button"
-              className="feed-action-btn next-feed-step-btn"
+              className="next-feed-step-btn"
               aria-label={`Decrease suggested bottle by ${stepLabel} ${volUnit}`}
               onClick={() => setCustomBottleMl(Math.max(20, roundClean(selectedMl - stepMl, 1)))}
             >
@@ -131,7 +144,7 @@ export function NextFeedCard({
             <strong className="next-feed-vol-val">{formatVol(selectedMl, volUnit)}</strong>
             <button
               type="button"
-              className="feed-action-btn next-feed-step-btn"
+              className="next-feed-step-btn"
               aria-label={`Increase suggested bottle by ${stepLabel} ${volUnit}`}
               onClick={() => setCustomBottleMl(Math.min(400, roundClean(selectedMl + stepMl, 1)))}
             >

@@ -142,23 +142,26 @@ export function DashboardPage({
         <main id="dashboard" className="dashboard">
           <CarryOverBanner feeds={allFeeds} volUnit={volUnit} timeZone={child.timezone} />
 
-          <section className="hero-section-wrap" aria-label="Today's intake">
-            <HeroIntakeCard
+          <div className="cockpit-grid">
+            <section className="hero-section-wrap" aria-label="Today's intake">
+              <HeroIntakeCard
+                child={child}
+                latestWeightGrams={latestWeightGrams}
+                daily={daily}
+                volUnit={volUnit}
+              />
+            </section>
+
+            <NextFeedCard
               child={child}
               latestWeightGrams={latestWeightGrams}
+              feeds={allFeeds}
               daily={daily}
+              guideline={guideline}
               volUnit={volUnit}
+              onStartFeed={onStartNextFeed}
             />
-          </section>
-
-          <NextFeedCard
-            child={child}
-            feeds={allFeeds}
-            daily={daily}
-            guideline={guideline}
-            volUnit={volUnit}
-            onStartFeed={onStartNextFeed}
-          />
+          </div>
 
           <TodayFeedsCard
             feeds={todayFeeds}
@@ -166,7 +169,6 @@ export function DashboardPage({
             cycleDate={currentCycleDate}
             volUnit={volUnit}
             timeZone={child.timezone}
-            onLogNew={() => onNavigate('log')}
             onEdit={setEditingFeed}
             onDelete={handleDelete}
           />

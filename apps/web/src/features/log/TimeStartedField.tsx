@@ -72,11 +72,11 @@ export function TimeStartedField({
             }}
           />
           <div className="log-time-slider-ticks" aria-hidden="true">
-            <span>5m</span>
-            <span>30m</span>
-            <span>1h</span>
-            <span>1h 30m</span>
-            <span>2h</span>
+            <span style={{ left: '0%' }}>5m</span>
+            <span style={{ left: '21.74%', transform: 'translateX(-50%)' }}>30m</span>
+            <span style={{ left: '47.83%', transform: 'translateX(-50%)' }}>1h</span>
+            <span style={{ left: '73.91%', transform: 'translateX(-50%)' }}>1h 30m</span>
+            <span style={{ right: '0%' }}>2h</span>
           </div>
         </div>
       ) : (

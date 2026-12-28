@@ -16,6 +16,49 @@ export const BOTTLE_PRESETS: Record<VolUnit, number[]> = {
   ml: [85, 90, 95, 100, 105, 110],
   oz: [2.5, 3, 3.5, 4, 4.5, 5],
 };
+
+export function computeDynamicBottlePresets(
+  defaultBottleMl: number,
+  suggestedBottleMl: number | null,
+  volUnit: VolUnit
+): number[] {
+  if (volUnit === 'oz') {
+    const centerOz = Math.max(1.5, Math.round(mlToLogOz(defaultBottleMl) * 2) / 2);
+    const set = new Set<number>();
+    for (const delta of [-1, -0.5, 0, 0.5, 1, 1.5]) {
+      const val = Math.round((centerOz + delta) * 2) / 2;
+      if (val >= 1) set.add(val);
+    }
+    const list = Array.from(set).sort((a, b) => a - b).slice(0, 6);
+    if (suggestedBottleMl && suggestedBottleMl > 0) {
+      const sugOz = Math.max(1, Math.round(mlToLogOz(suggestedBottleMl) * 2) / 2);
+      if (!list.some((v) => Math.abs(v - sugOz) < 0.01)) {
+        list[sugOz > list[list.length - 1] ? list.length - 1 : 0] = sugOz;
+        list.sort((a, b) => a - b);
+      }
+    }
+    return list;
+  }
+
+  const centerMl = Math.max(30, Math.round(defaultBottleMl / 5) * 5);
+  const set = new Set<number>();
+  for (const delta of [-20, -10, -5, 0, 5, 10]) {
+    const val = centerMl + delta;
+    if (val >= 30) set.add(val);
+  }
+  const list = Array.from(set).sort((a, b) => a - b);
+  while (list.length < 6) {
+    list.push(list[list.length - 1] + 5);
+  }
+  if (suggestedBottleMl && suggestedBottleMl > 0) {
+    const sugMl = Math.max(30, Math.round(suggestedBottleMl / 5) * 5);
+    if (!list.includes(sugMl)) {
+      list[sugMl > list[list.length - 1] ? list.length - 1 : 0] = sugMl;
+      list.sort((a, b) => a - b);
+    }
+  }
+  return list.slice(0, 6);
+}
 export const TOPUP_PRESETS: Record<VolUnit, number[]> = {
   ml: [0, 20, 30, 40, 50, 60],
   oz: [0, 0.5, 1, 1.5, 2, 2.5],

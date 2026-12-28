@@ -60,11 +60,11 @@ export function HeroProgressTrack({ pace, volUnit, actualMet }: HeroProgressTrac
             title={`Fortification bonus: +${formatVol(pace.fortBonusMl, volUnit)} eq (+${bonusKcal} kcal)`}
           />
         )}
-        {yestVolPct !== null && (
+        {!pace.yesterdayHasDistinctCal && yestVolPct !== null && (
           <div
             className="kpi-cal-marker is-yesterday"
             style={{ left: `${yestVolPct.toFixed(1)}%` }}
-            title={`${pace.yesterdayHasDistinctCal ? 'Yesterday fluid' : 'Yesterday'}: ${formatVol(pace.yesterdaySameTimeMl ?? 0, volUnit)}`}
+            title={`Yesterday: ${formatVol(pace.yesterdaySameTimeMl ?? 0, volUnit)}`}
           />
         )}
         {yestCalPct !== null && (
@@ -99,22 +99,16 @@ export function HeroProgressTrack({ pace, volUnit, actualMet }: HeroProgressTrac
           )}
         </div>
         {hasYesterday && (
-          <div className="kpi-cal-legend-paces is-stacked">
+          <div className="kpi-cal-legend-paces">
             {pace.yesterdayHasDistinctCal ? (
-              <>
-                <span className="kpi-cal-leg-item">
-                  <span className="kpi-cal-swatch is-yesterday" />
-                  Yest. vol: <strong>{formatVol(pace.yesterdaySameTimeMl ?? 0, volUnit)}</strong>
-                </span>
-                <span className="kpi-cal-leg-item">
-                  <span className="kpi-cal-swatch is-yesterday-cal" />
-                  Yest. cal: <strong>{Math.round(pace.yesterdaySameTimeKcal ?? 0)} kcal</strong> ({formatVol(pace.yesterdaySameTimeEffectiveMl ?? 0, volUnit)} eq)
-                </span>
-              </>
+              <span className="kpi-cal-leg-item">
+                <span className="kpi-cal-swatch is-yesterday-cal" />
+                Yest: <strong>{Math.round(pace.yesterdaySameTimeKcal ?? 0)} kcal</strong> ({formatVol(pace.yesterdaySameTimeEffectiveMl ?? 0, volUnit)} eq)
+              </span>
             ) : (
               <span className="kpi-cal-leg-item">
                 <span className="kpi-cal-swatch is-yesterday" />
-                Yesterday: <strong>{formatVol(pace.yesterdaySameTimeMl ?? 0, volUnit)}</strong>
+                Yest: <strong>{formatVol(pace.yesterdaySameTimeMl ?? 0, volUnit)}</strong>
               </span>
             )}
           </div>

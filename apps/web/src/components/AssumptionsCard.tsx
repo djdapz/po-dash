@@ -6,8 +6,7 @@ import {
   type IntakeGuideline,
   type WeightLog,
 } from '@po/shared';
-import { formatShortDate } from '../lib/format';
-import { useCreateWeight, useDeleteWeight, useUpdateSettings } from '../features/profile/queries';
+import { useCreateWeight, useUpdateSettings } from '../features/profile/queries';
 
 interface AssumptionsCardProps {
   child: ChildProfile;
@@ -21,9 +20,12 @@ export function AssumptionsCard({ child, weights, guideline }: AssumptionsCardPr
   const [draftGrams, setDraftGrams] = useState<string>(String(latestWeightGrams));
 
   const createWeightMut = useCreateWeight();
-  const deleteWeightMut = useDeleteWeight();
   const updateSettingsMut = useUpdateSettings();
 
+  const parsedDraft = Number(draftGrams);
+  const draftWeightDisplay = gramsToLbsOz(
+    Number.isFinite(parsedDraft) && parsedDraft > 0 ? parsedDraft : latestWeightGrams
+  );
   const weightDisplay = gramsToLbsOz(latestWeightGrams);
   const planLabel =
     child.overnightFeedsPlanned === 0
@@ -130,44 +132,23 @@ export function AssumptionsCard({ child, weights, guideline }: AssumptionsCardPr
                   </button>
                 </div>
                 <div className="weight-equiv">
-                  {weightDisplay.lbs} lb {weightDisplay.oz} oz
+                  {draftWeightDisplay.lbs} lb {draftWeightDisplay.oz.toFixed(1)} oz
                 </div>
               </div>
             </div>
 
-            {weights.length > 0 && (
-              <div className="weight-history-list" aria-label="Weight history">
-                {weights.slice(0, 5).map((w) => (
-                  <div key={w.id} className="weight-history-row">
-                    <span>
-                      <strong>{w.weightGrams} g</strong> · {formatShortDate(w.measuredAt.slice(0, 10))}
-                      {w.source ? ` · ${w.source.replace(/_/g, ' ')}` : ''}
-                    </span>
-                    {weights.length > 1 && (
-                      <button
-                        type="button"
-                        className="feed-action-btn feed-action-danger"
-                        onClick={() => deleteWeightMut.mutate(w.id)}
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  className="log-scale-edit-btn hero-growth-jump"
-                  onClick={() => {
-                    setOpen(false);
-                    document
-                      .getElementById('growth-chart-card')
-                      ?.scrollIntoView({ behavior: 'smooth' });
-                  }}
-                >
-                  View growth chart ↑
-                </button>
-              </div>
-            )}
+            <button
+              type="button"
+              className="log-scale-edit-btn hero-growth-jump"
+              onClick={() => {
+                setOpen(false);
+                document
+                  .getElementById('growth-chart-card')
+                  ?.scrollIntoView({ behavior: 'smooth' });
+              }}
+            >
+              Manage weigh-ins &amp; growth chart ↑
+            </button>
           </div>
 
           <div className="assumptions-section" aria-label="Overnight feeding plan">

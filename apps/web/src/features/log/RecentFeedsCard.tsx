@@ -21,7 +21,7 @@ export function RecentFeedsCard({
   return (
     <section className="card log-recent-card" aria-label="Recent feeds">
       <div className="log-recent-head">
-        <span className="log-settings-heading">Recent Feeds</span>
+        <h2 className="log-settings-heading">Recent Feeds</h2>
         <span className="log-field-hint">Tap Edit or Delete anytime</span>
       </div>
       <div className="expanded-day-list">

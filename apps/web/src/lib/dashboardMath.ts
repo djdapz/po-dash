@@ -570,28 +570,28 @@ export type ChartPalette = ReturnType<typeof getChartPalette>;
 export function getChartPalette(isDark: boolean) {
   if (isDark) {
     return {
-      text: '#e8ebef',
-      muted: '#9ba4ae',
-      grid: 'rgba(255, 255, 255, 0.08)',
-      digested: '#6db2d1',
-      tubed: '#4c8fb0',
-      emesis: '#89a34c',
-      heldLine: '#e6b44c',
-      bandFill: 'rgba(86, 190, 140, 0.14)',
-      bandStroke: 'rgba(86, 190, 140, 0.55)',
-      bandText: '#56be8c',
+      text: '#EEEBF0',
+      muted: '#ACA5B3',
+      grid: 'rgba(238, 235, 240, 0.08)',
+      digested: '#C9A4D8',
+      tubed: '#9E7FB0',
+      emesis: '#E87F68',
+      heldLine: '#E3AF54',
+      bandFill: 'rgba(90, 194, 158, 0.14)',
+      bandStroke: 'rgba(90, 194, 158, 0.55)',
+      bandText: '#5AC29E',
     };
   }
   return {
-    text: '#16191d',
-    muted: '#56606b',
-    grid: 'rgba(22, 25, 29, 0.08)',
-    digested: '#1e5c78',
-    tubed: '#4f92ad',
-    emesis: '#6d8a34',
-    heldLine: '#c68716',
-    bandFill: 'rgba(34, 122, 82, 0.10)',
-    bandStroke: 'rgba(34, 122, 82, 0.45)',
-    bandText: '#227a52',
+    text: '#211C23',
+    muted: '#56505A',
+    grid: 'rgba(33, 28, 35, 0.08)',
+    digested: '#43314A',
+    tubed: '#7A6484',
+    emesis: '#B8442C',
+    heldLine: '#9A6814',
+    bandFill: 'rgba(37, 107, 85, 0.10)',
+    bandStroke: 'rgba(37, 107, 85, 0.45)',
+    bandText: '#256B55',
   };
 }

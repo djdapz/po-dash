@@ -9,7 +9,7 @@ import {
   type VolUnit,
 } from '../../lib/format';
 import {
-  BOTTLE_PRESETS,
+  computeDynamicBottlePresets,
   formatLogInputVal,
   TOPUP_PRESETS,
   type TareDiffResult,
@@ -107,7 +107,7 @@ export function BottleAmountField({
               aria-label="Include bottle weight in Amount in Bottle"
               onClick={onToggleBottleScaleMode}
             >
-              {bottleScaleMode ? `Incl. ${selectedTare.label} (g)` : '+ Bottle (g)'}
+              {bottleScaleMode ? `Incl. ${selectedTare.label} (g) ×` : '+ Bottle (g)'}
             </button>
           )}
         </div>
@@ -251,7 +251,14 @@ export function BottleAmountField({
         </div>
       ) : (
         <div className="log-chips log-chips-tight">
-          {(usingCarryOver ? TOPUP_PRESETS[volUnit] : BOTTLE_PRESETS[volUnit]).map((preset) => {
+          {(usingCarryOver
+            ? TOPUP_PRESETS[volUnit]
+            : computeDynamicBottlePresets(
+                defaultBottleMl,
+                initialBottleMl ?? usualNowHint?.suggestedPourMl ?? null,
+                volUnit
+              )
+          ).map((preset) => {
             const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
             const active = usingCarryOver
               ? Math.abs(addedFreshMl - ml) < 0.2
