@@ -2,8 +2,32 @@ name: CI & Deploy
 
 on:
   pull_request:
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'migrations/**'
+      - 'e2e/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.base.json'
+      - 'playwright.config.ts'
+      - '.dockerignore'
+      - '.github/workflows/ci.yml'
+      - '!**.md'
   push:
     branches: [main]
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'migrations/**'
+      - 'e2e/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.base.json'
+      - 'playwright.config.ts'
+      - '.dockerignore'
+      - '.github/workflows/ci.yml'
+      - '!**.md'
   workflow_dispatch:
 
 concurrency:
