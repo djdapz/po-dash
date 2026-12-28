@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import type { IssueCategory } from '@po/shared';
+import type { IssueCategory, IssueStatus } from '@po/shared';
 import { Topbar } from '../components/Topbar';
 import { useDeleteIssue, useIssues, useReorderIssues, useUpdateIssue } from '../lib/queries';
 
@@ -10,7 +10,7 @@ interface BacklogPageProps {
   onReportIssue: () => void;
 }
 
-type FilterMode = 'open' | 'done' | 'all';
+type FilterMode = 'active' | IssueStatus | 'all';
 
 interface DragState {
   id: string;
@@ -24,6 +24,24 @@ const CATEGORY_META: Record<IssueCategory, { label: string; chipClass: string }>
   bug: { label: 'Bug', chipClass: 'web-chip web-chip-danger' },
   ui: { label: 'UI / Polish', chipClass: 'web-chip web-chip-accent' },
   idea: { label: 'Idea', chipClass: 'web-chip web-chip-good' },
+};
+
+const STATUS_META: Record<IssueStatus, { label: string; chipClass: string }> = {
+  new: { label: 'New', chipClass: 'web-chip' },
+  in_flight: { label: 'In-Flight', chipClass: 'web-chip web-chip-warn' },
+  pushed: { label: 'Pushed', chipClass: 'web-chip web-chip-accent' },
+  verified: { label: 'Verified', chipClass: 'web-chip web-chip-good' },
+};
+
+const STATUS_ORDER: IssueStatus[] = ['new', 'in_flight', 'pushed', 'verified'];
+
+const EMPTY_STATE_COPY: Record<FilterMode, string> = {
+  active: 'No active issues right now.',
+  new: 'No new issues.',
+  in_flight: 'No in-flight issues.',
+  pushed: 'No pushed issues waiting for verification.',
+  verified: 'No verified issues yet.',
+  all: 'Your backlog is empty.',
 };
 
 function formatCreatedAt(iso: string): string {
@@ -51,10 +69,10 @@ export function BacklogPage({
   onNavigate,
   onReportIssue,
 }: BacklogPageProps) {
-  const [filter, setFilter] = useState<FilterMode>('open');
+  const [filter, setFilter] = useState<FilterMode>('active');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
-  const [draftOpenOrder, setDraftOpenOrder] = useState<string[] | null>(null);
+  const [draftActiveOrder, setDraftActiveOrder] = useState<string[] | null>(null);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<DragState | null>(null);
@@ -66,30 +84,43 @@ export function BacklogPage({
 
   const issues = issuesQuery.data?.issues ?? [];
 
-  const openIssues = useMemo(() => {
-    const baseOpen = issues.filter((i) => i.status === 'open');
-    if (!draftOpenOrder) return baseOpen;
-    const byId = new Map(baseOpen.map((i) => [i.id, i]));
-    const ordered = draftOpenOrder
+  const activeIssues = useMemo(() => {
+    const baseActive = issues.filter((i) => i.status !== 'verified');
+    if (!draftActiveOrder) return baseActive;
+    const byId = new Map(baseActive.map((i) => [i.id, i]));
+    const ordered = draftActiveOrder
       .map((id) => byId.get(id))
-      .filter((item): item is (typeof baseOpen)[number] => Boolean(item));
-    // Append any item not yet in draftOpenOrder (safety fallback)
-    for (const item of baseOpen) {
-      if (!draftOpenOrder.includes(item.id)) ordered.push(item);
+      .filter((item): item is (typeof baseActive)[number] => Boolean(item));
+    for (const item of baseActive) {
+      if (!draftActiveOrder.includes(item.id)) ordered.push(item);
     }
     return ordered;
-  }, [issues, draftOpenOrder]);
+  }, [issues, draftActiveOrder]);
 
-  const doneIssues = useMemo(() => issues.filter((i) => i.status === 'done'), [issues]);
-  const openCount = openIssues.length;
-  const doneCount = doneIssues.length;
+  const verifiedIssues = useMemo(() => issues.filter((i) => i.status === 'verified'), [issues]);
+
+  const counts = useMemo(() => {
+    const map: Record<IssueStatus, number> = {
+      new: 0,
+      in_flight: 0,
+      pushed: 0,
+      verified: 0,
+    };
+    for (const issue of issues) {
+      if (issue.status in map) map[issue.status] += 1;
+    }
+    return map;
+  }, [issues]);
 
   const filteredIssues = useMemo(() => {
-    if (filter === 'open') return openIssues;
-    if (filter === 'done') return doneIssues;
-    return [...openIssues, ...doneIssues];
-  }, [filter, openIssues, doneIssues]);
+    if (filter === 'active') return activeIssues;
+    if (filter === 'verified') return verifiedIssues;
+    if (filter === 'all') return [...activeIssues, ...verifiedIssues];
+    return activeIssues.filter((i) => i.status === filter);
+  }, [filter, activeIssues, verifiedIssues]);
 
+  const activeCount = activeIssues.length;
+  const verifiedCount = verifiedIssues.length;
   const syncStatus = issuesQuery.error ? 'error' : issuesQuery.isFetching ? 'syncing' : 'live';
 
   const commitOrderIfChanged = (nextOrder: string[], prevOrder: string[]) => {
@@ -99,7 +130,7 @@ export function BacklogPage({
   };
 
   const nudgeIssue = (issueId: string, delta: -1 | 1) => {
-    const currentOrder = openIssues.map((i) => i.id);
+    const currentOrder = activeIssues.map((i) => i.id);
     const idx = currentOrder.indexOf(issueId);
     const targetIdx = idx + delta;
     if (idx < 0 || targetIdx < 0 || targetIdx >= currentOrder.length) return;
@@ -111,14 +142,14 @@ export function BacklogPage({
 
   const handleDragStart = (e: React.PointerEvent<HTMLButtonElement>, issueId: string) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (openIssues.length < 2) return;
+    if (activeIssues.length < 2) return;
     e.preventDefault();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // Pointer capture may be unsupported in synthetic environments
     }
-    const initialOrder = openIssues.map((i) => i.id);
+    const initialOrder = activeIssues.map((i) => i.id);
     dragStateRef.current = {
       id: issueId,
       pointerId: e.pointerId,
@@ -128,7 +159,7 @@ export function BacklogPage({
     };
     setDraggingId(issueId);
     setDragOffsetY(0);
-    setDraftOpenOrder([...initialOrder]);
+    setDraftActiveOrder([...initialOrder]);
   };
 
   const handleDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -151,7 +182,6 @@ export function BacklogPage({
       if (curIdx > 0) {
         const aboveId = st.currentOrder[curIdx - 1];
         const aboveEl = getEl(aboveId);
-        // Ensure DOM matches currentOrder before allowing another swap
         if (
           aboveEl &&
           (aboveEl.compareDocumentPosition(curEl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
@@ -162,7 +192,7 @@ export function BacklogPage({
             [nextOrder[curIdx - 1], nextOrder[curIdx]] = [nextOrder[curIdx], nextOrder[curIdx - 1]];
             st.currentOrder = nextOrder;
             st.startClientY -= curLayoutTop - aboveRect.top;
-            setDraftOpenOrder(nextOrder);
+            setDraftActiveOrder(nextOrder);
           }
         }
       }
@@ -180,7 +210,7 @@ export function BacklogPage({
             [nextOrder[curIdx], nextOrder[curIdx + 1]] = [nextOrder[curIdx + 1], nextOrder[curIdx]];
             st.currentOrder = nextOrder;
             st.startClientY += belowRect.bottom - curLayoutBottom;
-            setDraftOpenOrder(nextOrder);
+            setDraftActiveOrder(nextOrder);
           }
         }
       }
@@ -201,16 +231,25 @@ export function BacklogPage({
     dragStateRef.current = null;
     setDraggingId(null);
     setDragOffsetY(0);
-    setDraftOpenOrder(null);
+    setDraftActiveOrder(null);
     commitOrderIfChanged(currentOrder, initialOrder);
   };
+
+  const filterTabs: Array<{ value: FilterMode; label: string }> = [
+    { value: 'active', label: `Active (${activeCount})` },
+    { value: 'new', label: `New (${counts.new})` },
+    { value: 'in_flight', label: `In-Flight (${counts.in_flight})` },
+    { value: 'pushed', label: `Pushed (${counts.pushed})` },
+    { value: 'verified', label: `Verified (${verifiedCount})` },
+    { value: 'all', label: `All (${issues.length})` },
+  ];
 
   return (
     <div className="app-shell">
       <Topbar
         mode="backlog"
         title="Issue Backlog"
-        subtitle={`${openCount} open · ${doneCount} done`}
+        subtitle={`${activeCount} active · ${verifiedCount} verified`}
         syncStatus={syncStatus}
         theme={theme}
         onToggleTheme={onToggleTheme}
@@ -233,33 +272,22 @@ export function BacklogPage({
 
       <main className="card backlog-card">
         <div className="backlog-toolbar">
-          <div className="segmented" role="group" aria-label="Filter backlog issues">
-            <button
-              type="button"
-              className={filter === 'open' ? 'seg-btn active' : 'seg-btn'}
-              aria-pressed={filter === 'open'}
-              onClick={() => setFilter('open')}
-            >
-              Open ({openCount})
-            </button>
-            <button
-              type="button"
-              className={filter === 'done' ? 'seg-btn active' : 'seg-btn'}
-              aria-pressed={filter === 'done'}
-              onClick={() => setFilter('done')}
-            >
-              Done ({doneCount})
-            </button>
-            <button
-              type="button"
-              className={filter === 'all' ? 'seg-btn active' : 'seg-btn'}
-              aria-pressed={filter === 'all'}
-              onClick={() => setFilter('all')}
-            >
-              All ({issues.length})
-            </button>
+          <div className="backlog-filter-scroll">
+            <div className="segmented" role="group" aria-label="Filter backlog issues">
+              {filterTabs.map((tab) => (
+                <button
+                  key={tab.value}
+                  type="button"
+                  className={filter === tab.value ? 'seg-btn active' : 'seg-btn'}
+                  aria-pressed={filter === tab.value}
+                  onClick={() => setFilter(tab.value)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
-          {filter !== 'done' && openCount > 1 && (
+          {filter !== 'verified' && activeCount > 1 && (
             <span className="backlog-hint">Drag ⋮⋮ to prioritize top-down</span>
           )}
         </div>
@@ -268,13 +296,7 @@ export function BacklogPage({
           <div className="web-loading-card">Loading backlog…</div>
         ) : filteredIssues.length === 0 ? (
           <div className="web-empty-state">
-            <p>
-              {filter === 'open'
-                ? 'No open issues right now.'
-                : filter === 'done'
-                  ? 'No completed issues yet.'
-                  : 'Your backlog is empty.'}
-            </p>
+            <p>{EMPTY_STATE_COPY[filter]}</p>
             <button type="button" className="btn-primary" onClick={onReportIssue}>
               Report an issue
             </button>
@@ -283,17 +305,18 @@ export function BacklogPage({
           <div ref={listRef} className="backlog-list">
             {filteredIssues.map((issue) => {
               const cat = CATEGORY_META[issue.category] ?? CATEGORY_META.bug;
-              const isDone = issue.status === 'done';
-              const openIdx = isDone ? -1 : openIssues.findIndex((i) => i.id === issue.id);
+              const statusMeta = STATUS_META[issue.status] ?? STATUS_META.new;
+              const isVerified = issue.status === 'verified';
+              const activeIdx = isVerified ? -1 : activeIssues.findIndex((i) => i.id === issue.id);
               const isDragging = draggingId === issue.id;
 
               return (
                 <article
                   key={issue.id}
-                  data-open-issue-id={isDone ? undefined : issue.id}
+                  data-open-issue-id={isVerified ? undefined : issue.id}
                   className={[
                     'backlog-item',
-                    isDone ? 'is-done' : '',
+                    isVerified ? 'is-done' : '',
                     isDragging ? 'is-dragging' : '',
                   ]
                     .filter(Boolean)
@@ -302,7 +325,7 @@ export function BacklogPage({
                 >
                   <div className="backlog-item-head">
                     <div className="web-feed-tags">
-                      {!isDone && (
+                      {!isVerified && (
                         <button
                           type="button"
                           className="backlog-drag-handle"
@@ -329,23 +352,23 @@ export function BacklogPage({
                           </svg>
                         </button>
                       )}
-                      {!isDone && openIdx >= 0 && (
-                        <span className="backlog-rank-badge" aria-label={`Priority ${openIdx + 1}`}>
-                          #{openIdx + 1}
+                      {!isVerified && activeIdx >= 0 && (
+                        <span className="backlog-rank-badge" aria-label={`Priority ${activeIdx + 1}`}>
+                          #{activeIdx + 1}
                         </span>
                       )}
                       <span className={cat.chipClass}>{cat.label}</span>
-                      {isDone && <span className="web-chip web-chip-good">Done</span>}
+                      <span className={statusMeta.chipClass}>{statusMeta.label}</span>
                     </div>
                     <div className="backlog-item-actions">
-                      {!isDone && openCount > 1 && (
+                      {!isVerified && activeCount > 1 && (
                         <>
                           <button
                             type="button"
                             className="feed-action-btn backlog-nudge-btn"
                             aria-label={`Move up ${issue.title}`}
                             title="Move up"
-                            disabled={openIdx <= 0 || reorderIssueMut.isPending}
+                            disabled={activeIdx <= 0 || reorderIssueMut.isPending}
                             onClick={() => nudgeIssue(issue.id, -1)}
                           >
                             ↑
@@ -355,26 +378,46 @@ export function BacklogPage({
                             className="feed-action-btn backlog-nudge-btn"
                             aria-label={`Move down ${issue.title}`}
                             title="Move down"
-                            disabled={openIdx >= openCount - 1 || reorderIssueMut.isPending}
+                            disabled={activeIdx >= activeCount - 1 || reorderIssueMut.isPending}
                             onClick={() => nudgeIssue(issue.id, 1)}
                           >
                             ↓
                           </button>
                         </>
                       )}
-                      <button
-                        type="button"
-                        className="feed-action-btn"
+                      {issue.status === 'pushed' && (
+                        <button
+                          type="button"
+                          className="feed-action-btn backlog-verify-btn"
+                          disabled={updateIssueMut.isPending}
+                          onClick={() =>
+                            updateIssueMut.mutate({
+                              id: issue.id,
+                              patch: { status: 'verified' },
+                            })
+                          }
+                        >
+                          Verify ✓
+                        </button>
+                      )}
+                      <select
+                        className="backlog-status-select"
+                        aria-label={`Status for ${issue.title}`}
+                        value={issue.status}
                         disabled={updateIssueMut.isPending}
-                        onClick={() =>
+                        onChange={(e) =>
                           updateIssueMut.mutate({
                             id: issue.id,
-                            patch: { status: isDone ? 'open' : 'done' },
+                            patch: { status: e.target.value as IssueStatus },
                           })
                         }
                       >
-                        {isDone ? 'Reopen' : 'Mark done'}
-                      </button>
+                        {STATUS_ORDER.map((st) => (
+                          <option key={st} value={st}>
+                            {STATUS_META[st].label}
+                          </option>
+                        ))}
+                      </select>
                       <button
                         type="button"
                         className="feed-action-btn feed-action-danger"

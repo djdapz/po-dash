@@ -537,35 +537,49 @@ describe('Real API -> PostgreSQL stack integration', () => {
         resolvedAt: string | null;
       };
     }).issue;
-    assert.equal(created.status, 'open');
+    assert.equal(created.status, 'new');
     assert.equal(created.category, 'idea');
     assert.equal(created.resolvedAt, null);
 
-    const openList = (await (await fetch(`${baseUrl}/api/issues?status=open`)).json()) as {
+    const newList = (await (await fetch(`${baseUrl}/api/issues?status=new`)).json()) as {
       issues: { id: string }[];
     };
-    assert.equal(openList.issues.length, 1);
-    assert.equal(openList.issues[0].id, created.id);
+    assert.equal(newList.issues.length, 1);
+    assert.equal(newList.issues[0].id, created.id);
 
     await new Promise((r) => setTimeout(r, 25));
 
-    const doneRes = await fetch(`${baseUrl}/api/issues/${created.id}`, {
+    for (const nextStatus of ['in_flight', 'pushed'] as const) {
+      const stepRes = await fetch(`${baseUrl}/api/issues/${created.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      assert.equal(stepRes.status, 200);
+      const stepIssue = ((await stepRes.json()) as {
+        issue: { status: string; resolvedAt: string | null };
+      }).issue;
+      assert.equal(stepIssue.status, nextStatus);
+      assert.equal(stepIssue.resolvedAt, null);
+    }
+
+    const verifiedRes = await fetch(`${baseUrl}/api/issues/${created.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'done' }),
+      body: JSON.stringify({ status: 'verified' }),
     });
-    assert.equal(doneRes.status, 200);
-    const doneIssue = ((await doneRes.json()) as {
+    assert.equal(verifiedRes.status, 200);
+    const verifiedIssue = ((await verifiedRes.json()) as {
       issue: { status: string; updatedAt: string; resolvedAt: string | null };
     }).issue;
-    assert.equal(doneIssue.status, 'done');
-    assert.ok(doneIssue.resolvedAt);
-    assert.ok(Date.parse(doneIssue.updatedAt) > Date.parse(created.updatedAt));
+    assert.equal(verifiedIssue.status, 'verified');
+    assert.ok(verifiedIssue.resolvedAt);
+    assert.ok(Date.parse(verifiedIssue.updatedAt) > Date.parse(created.updatedAt));
 
-    const doneList = (await (await fetch(`${baseUrl}/api/issues?status=done`)).json()) as {
+    const verifiedList = (await (await fetch(`${baseUrl}/api/issues?status=verified`)).json()) as {
       issues: { id: string }[];
     };
-    assert.equal(doneList.issues.length, 1);
+    assert.equal(verifiedList.issues.length, 1);
 
     const delRes = await fetch(`${baseUrl}/api/issues/${created.id}`, { method: 'DELETE' });
     assert.equal(delRes.status, 200);
@@ -597,7 +611,7 @@ describe('Real API -> PostgreSQL stack integration', () => {
     });
     assert.equal(reorderRes.status, 200);
 
-    const afterReorder = (await (await fetch(`${baseUrl}/api/issues?status=open`)).json()) as {
+    const afterReorder = (await (await fetch(`${baseUrl}/api/issues?status=new`)).json()) as {
       issues: { title: string; sortOrder: number }[];
     };
     assert.deepEqual(

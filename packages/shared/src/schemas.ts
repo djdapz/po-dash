@@ -201,7 +201,7 @@ export type BootstrapResponse = z.infer<typeof BootstrapResponseSchema>;
 export const IssueCategorySchema = z.enum(['bug', 'ui', 'idea']);
 export type IssueCategory = z.infer<typeof IssueCategorySchema>;
 
-export const IssueStatusSchema = z.enum(['open', 'done']);
+export const IssueStatusSchema = z.enum(['new', 'in_flight', 'pushed', 'verified']);
 export type IssueStatus = z.infer<typeof IssueStatusSchema>;
 
 export const AppIssueSchema = z.object({

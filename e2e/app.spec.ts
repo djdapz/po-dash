@@ -197,18 +197,27 @@ test('reports an issue from the footer and manages it on /backlog', async ({ pag
   await expect(page.getByRole('heading', { name: 'Issue Backlog' })).toBeVisible();
   await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
   await expect(page.getByText('Feels cramped on iPhone Safari')).toBeVisible();
-  await expect(page.getByText('UI / Polish', { exact: true })).toBeVisible();
+  const tags = page.locator('.web-feed-tags');
+  await expect(tags.getByText('UI / Polish', { exact: true })).toBeVisible();
+  await expect(tags.getByText('New', { exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Mark done' }).click();
-  await page.getByRole('button', { name: /Done \(1\)/ }).click();
+  const statusSelect = page.getByLabel('Status for Make chart legend easier to tap');
+  await statusSelect.selectOption('in_flight');
+  await expect(tags.getByText('In-Flight', { exact: true })).toBeVisible();
+
+  await statusSelect.selectOption('pushed');
+  await expect(tags.getByText('Pushed', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Verify ✓' }).click();
+
+  await page.getByRole('button', { name: /Verified \(1\)/ }).click();
   await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
 
   await page.reload();
-  await page.getByRole('button', { name: /Done \(1\)/ }).click();
+  await page.getByRole('button', { name: /Verified \(1\)/ }).click();
   await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
 
   await page.getByRole('button', { name: 'Delete' }).click();
-  await expect(page.getByText('No completed issues yet.')).toBeVisible();
+  await expect(page.getByText('No verified issues yet.')).toBeVisible();
 });
 
 test('shows resolved time preview, preserves entered scale weight, and wraps charts in horizontal scroller', async ({ page }) => {

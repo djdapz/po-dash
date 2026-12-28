@@ -582,7 +582,7 @@ export function createPgRepository(pool: DbPool): PoRepository {
       const res = await pool.query(
         `SELECT * FROM app_issues
          ${where}
-         ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC, sort_order ASC, created_at ASC, id ASC`,
+         ORDER BY CASE WHEN status = 'verified' THEN 1 ELSE 0 END ASC, sort_order ASC, created_at ASC, id ASC`,
         params
       );
       return res.rows.map(mapIssueRow);
@@ -650,7 +650,7 @@ export function createPgRepository(pool: DbPool): PoRepository {
       if (input.category !== undefined) add('category', input.category);
       if (input.status !== undefined) {
         add('status', input.status);
-        if (input.status === 'done') {
+        if (input.status === 'verified') {
           sets.push('resolved_at = COALESCE(resolved_at, NOW())');
         } else {
           sets.push('resolved_at = NULL');
@@ -681,7 +681,7 @@ export function createPgRepository(pool: DbPool): PoRepository {
         const res = await client.query(
           `SELECT * FROM app_issues
            WHERE deleted_at IS NULL
-           ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC, sort_order ASC, created_at ASC, id ASC`
+           ORDER BY CASE WHEN status = 'verified' THEN 1 ELSE 0 END ASC, sort_order ASC, created_at ASC, id ASC`
         );
         return res.rows.map(mapIssueRow);
       });

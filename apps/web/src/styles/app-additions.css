@@ -452,6 +452,42 @@
   flex-wrap: wrap;
 }
 
+.backlog-filter-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.backlog-filter-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.backlog-status-select {
+  appearance: auto;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  min-height: 30px;
+  cursor: pointer;
+}
+
+.backlog-verify-btn {
+  border-color: var(--status-good-border);
+  background: var(--status-good-soft);
+  color: var(--status-good);
+}
+
+.backlog-verify-btn:hover {
+  border-color: var(--status-good);
+  color: var(--status-good);
+}
+
 .backlog-list {
   display: flex;
   flex-direction: column;

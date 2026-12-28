@@ -297,7 +297,7 @@ export function createInMemoryRepository(): PoRepository {
       return Array.from(issues.values())
         .filter((item) => item.deletedAt === null && (!status || item.status === status))
         .sort((a, b) => {
-          const rankDiff = (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1);
+          const rankDiff = (a.status === 'verified' ? 1 : 0) - (b.status === 'verified' ? 1 : 0);
           if (rankDiff !== 0) return rankDiff;
           if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
           const timeDiff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
@@ -320,7 +320,7 @@ export function createInMemoryRepository(): PoRepository {
         title: input.title,
         details: input.details?.trim() ? input.details.trim() : null,
         category: input.category ?? 'bug',
-        status: 'open',
+        status: 'new',
         sortOrder: maxOrder + 10,
         pagePath: input.pagePath?.trim() ? input.pagePath.trim() : null,
         userAgent: input.userAgent?.trim() ? input.userAgent.trim() : null,
@@ -345,7 +345,7 @@ export function createInMemoryRepository(): PoRepository {
       return Array.from(issues.values())
         .filter((item) => item.deletedAt === null)
         .sort((a, b) => {
-          const rankDiff = (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1);
+          const rankDiff = (a.status === 'verified' ? 1 : 0) - (b.status === 'verified' ? 1 : 0);
           if (rankDiff !== 0) return rankDiff;
           if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
           const timeDiff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
@@ -369,9 +369,9 @@ export function createInMemoryRepository(): PoRepository {
         ...(input.category !== undefined ? { category: input.category } : {}),
         status: nextStatus,
         resolvedAt:
-          input.status === 'done'
+          input.status === 'verified'
             ? (existing.resolvedAt ?? ts)
-            : input.status === 'open'
+            : input.status !== undefined
               ? null
               : existing.resolvedAt,
         updatedAt: ts,

@@ -203,7 +203,7 @@ export function useReorderIssues() {
             orderMap.has(item.id) ? { ...item, sortOrder: orderMap.get(item.id)! } : item
           )
           .sort((a, b) => {
-            const rankDiff = (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1);
+            const rankDiff = (a.status === 'verified' ? 1 : 0) - (b.status === 'verified' ? 1 : 0);
             if (rankDiff !== 0) return rankDiff;
             if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
             const timeDiff = Date.parse(a.createdAt) - Date.parse(b.createdAt);

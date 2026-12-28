@@ -1,7 +1,7 @@
 .idea/
 *.iml
 .DS_Store
-skills/
+/skills/
 node_modules/
 dist/
 dist-test/

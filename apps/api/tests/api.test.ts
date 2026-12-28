@@ -257,7 +257,7 @@ describe('@po/api HTTP endpoints', () => {
     }).issue;
     assert.equal(created.title, 'Chart legend is cramped');
     assert.equal(created.category, 'ui');
-    assert.equal(created.status, 'open');
+    assert.equal(created.status, 'new');
     assert.equal(created.pagePath, '/#/');
     assert.equal(created.resolvedAt, null);
 
@@ -266,33 +266,59 @@ describe('@po/api HTTP endpoints', () => {
     assert.equal(allRes.status, 200);
     assert.equal(((await allRes.json()) as { issues: unknown[] }).issues.length, 1);
 
-    const openRes = await app.request('/api/issues?status=open');
-    assert.equal(openRes.status, 200);
-    assert.equal(((await openRes.json()) as { issues: unknown[] }).issues.length, 1);
+    const newRes = await app.request('/api/issues?status=new');
+    assert.equal(newRes.status, 200);
+    assert.equal(((await newRes.json()) as { issues: unknown[] }).issues.length, 1);
 
     const invalidFilter = await app.request('/api/issues?status=invalid');
     assert.equal(invalidFilter.status, 400);
 
-    // Mark done -> sets resolvedAt
-    const doneRes = await app.request(`/api/issues/${created.id}`, {
+    // Transition new -> in_flight -> pushed -> verified
+    const inFlightRes = await app.request(`/api/issues/${created.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'done' }),
+      body: JSON.stringify({ status: 'in_flight' }),
     });
-    assert.equal(doneRes.status, 200);
-    const doneIssue = ((await doneRes.json()) as { issue: { status: string; resolvedAt: string | null } }).issue;
-    assert.equal(doneIssue.status, 'done');
-    assert.ok(doneIssue.resolvedAt);
+    assert.equal(inFlightRes.status, 200);
+    assert.equal(
+      ((await inFlightRes.json()) as { issue: { status: string; resolvedAt: string | null } }).issue
+        .status,
+      'in_flight'
+    );
 
-    // Reopen -> clears resolvedAt
+    const pushedRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'pushed' }),
+    });
+    assert.equal(pushedRes.status, 200);
+    const pushedIssue = ((await pushedRes.json()) as {
+      issue: { status: string; resolvedAt: string | null };
+    }).issue;
+    assert.equal(pushedIssue.status, 'pushed');
+    assert.equal(pushedIssue.resolvedAt, null);
+
+    const verifiedRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'verified' }),
+    });
+    assert.equal(verifiedRes.status, 200);
+    const verifiedIssue = ((await verifiedRes.json()) as {
+      issue: { status: string; resolvedAt: string | null };
+    }).issue;
+    assert.equal(verifiedIssue.status, 'verified');
+    assert.ok(verifiedIssue.resolvedAt);
+
+    // Moving back to new clears resolvedAt
     const reopenRes = await app.request(`/api/issues/${created.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'open' }),
+      body: JSON.stringify({ status: 'new' }),
     });
     assert.equal(reopenRes.status, 200);
     const reopened = ((await reopenRes.json()) as { issue: { status: string; resolvedAt: string | null } }).issue;
-    assert.equal(reopened.status, 'open');
+    assert.equal(reopened.status, 'new');
     assert.equal(reopened.resolvedAt, null);
 
     // Soft-delete
