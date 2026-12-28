@@ -45,6 +45,7 @@ interface LogFeedPageProps {
 }
 
 const LOG_VOL_UNIT_KEY = 'po-log-vol-unit';
+const LOG_BOTTLE_MATERIAL_KEY = 'po-log-bottle-material';
 const TIMER_KEY = 'po-active-feed-start';
 const SCALE_EMPTY_TOLERANCE_G = 1;
 const ADDITION_OPTIONS = ['Reflux Meds', 'Veg Oil', 'Multivitamin'];
@@ -138,10 +139,17 @@ export function LogFeedPage({
     return raw;
   });
 
-  // Scale weight leftover calculator (NEVER default on)
+  // First-class bottle material tare + optional 1-click bottle-weight inclusion on both fields
+  const [bottleScaleMode, setBottleScaleMode] = useState(false);
+  const [bottleScaleWeightG, setBottleScaleWeightG] = useState('');
+  const lastBottleRawRef = useRef('');
+  const bottleEditedWhileOffRef = useRef(false);
+
   const [scaleMode, setScaleMode] = useState(false);
   const [scaleWeightG, setScaleWeightG] = useState('');
-  const [selectedTareLabel, setSelectedTareLabel] = useState<string | null>(null);
+  const [selectedTareLabel, setSelectedTareLabel] = useState<string | null>(() =>
+    safeLocalStorageGet(LOG_BOTTLE_MATERIAL_KEY) || null
+  );
   const [editingTares, setEditingTares] = useState(false);
   const [draftGlassG, setDraftGlassG] = useState('160');
   const [draftPlasticG, setDraftPlasticG] = useState('54.54');
@@ -163,14 +171,16 @@ export function LogFeedPage({
 
   useEffect(() => {
     if (!child || initializedDefaults) return;
-    setBottleMl(initialBottleMl && initialBottleMl > 0 ? initialBottleMl : child.defaultBottleMl);
+    if (!bottleEditedWhileOffRef.current && !bottleScaleMode) {
+      setBottleMl(initialBottleMl && initialBottleMl > 0 ? initialBottleMl : child.defaultBottleMl);
+    }
     setDefaultLeftoverAction(child.defaultLeftoverAction);
     setFeedLeftoverAction(child.defaultLeftoverAction);
     setFortKcal(child.defaultFortificationKcal);
     setBottleType(child.defaultBottleType);
     setNippleType(child.defaultNippleType);
     setInitializedDefaults(true);
-  }, [child, initializedDefaults, initialBottleMl]);
+  }, [child, initializedDefaults, initialBottleMl, bottleScaleMode]);
 
   useEffect(() => {
     if (initializedDefaults && initialBottleMl && initialBottleMl > 0) {
@@ -183,7 +193,18 @@ export function LogFeedPage({
     const plastic = bottleTares.find((t) => t.label.toLowerCase() === 'plastic');
     if (glass) setDraftGlassG(String(glass.tareGrams));
     if (plastic) setDraftPlasticG(String(plastic.tareGrams));
-  }, [bottleTares]);
+    if (
+      bottleTares.length > 0 &&
+      (!selectedTareLabel || !bottleTares.some((t) => t.label === selectedTareLabel))
+    ) {
+      setSelectedTareLabel(bottleTares[0].label);
+    }
+  }, [bottleTares, selectedTareLabel]);
+
+  const handleSelectTare = (label: string) => {
+    setSelectedTareLabel(label);
+    safeLocalStorageSet(LOG_BOTTLE_MATERIAL_KEY, label);
+  };
 
   const handleChangeVolUnit = (next: VolUnit) => {
     setVolUnit(next);
@@ -243,16 +264,13 @@ export function LogFeedPage({
     return resolvedStart.date.getTime() > pendingCarryOver.expiresAt.getTime();
   }, [pendingCarryOver, resolvedStart]);
 
-  const activeTotalBottleMl = usingCarryOver && pendingCarryOver
-    ? roundClean(pendingCarryOver.amountMl + addedFreshMl, 1)
-    : bottleMl;
+  // First-class bottle tare calculation for both Amount in Bottle and Amount Not Finished
+  const selectedTare = bottleTares.find((t) => t.label === selectedTareLabel) ?? bottleTares[0] ?? null;
 
-  // Scale calculation
-  const selectedTare = bottleTares.find((t) => t.label === selectedTareLabel) ?? null;
-  const scaleResult = useMemo(() => {
-    if (!scaleMode) return null;
-    if (!scaleWeightG.trim() || !selectedTare) return { status: 'incomplete' as const };
-    const gross = Number(scaleWeightG);
+  const computeTareDiff = (enabled: boolean, rawWeight: string) => {
+    if (!enabled) return null;
+    if (!rawWeight.trim() || !selectedTare) return { status: 'incomplete' as const };
+    const gross = Number(rawWeight);
     if (!Number.isFinite(gross)) return { status: 'invalid' as const };
     const diff = gross - selectedTare.tareGrams;
     if (diff < -SCALE_EMPTY_TOLERANCE_G) {
@@ -260,7 +278,29 @@ export function LogFeedPage({
     }
     const clampedMl = diff <= 0 ? 0 : roundClean(diff, 1);
     return { status: 'ok' as const, ml: clampedMl };
-  }, [scaleMode, scaleWeightG, selectedTare]);
+  };
+
+  const bottleScaleResult = useMemo(
+    () => computeTareDiff(bottleScaleMode && !usingCarryOver, bottleScaleWeightG),
+    [bottleScaleMode, usingCarryOver, bottleScaleWeightG, selectedTare]
+  );
+
+  const scaleResult = useMemo(
+    () => computeTareDiff(scaleMode, scaleWeightG),
+    [scaleMode, scaleWeightG, selectedTare]
+  );
+
+  const effectiveBottleMl =
+    bottleScaleMode && !usingCarryOver
+      ? bottleScaleResult?.status === 'ok'
+        ? bottleScaleResult.ml
+        : 0
+      : bottleMl;
+
+  const activeTotalBottleMl =
+    usingCarryOver && pendingCarryOver
+      ? roundClean(pendingCarryOver.amountMl + addedFreshMl, 1)
+      : effectiveBottleMl;
 
   const effectiveLeftoverMl = scaleMode
     ? scaleResult?.status === 'ok'
@@ -276,6 +316,29 @@ export function LogFeedPage({
 
   const displayBottleVal = (ml: number) =>
     volUnit === 'oz' ? String(mlToLogOz(ml)) : String(roundClean(ml, 1));
+
+  const handleToggleBottleScaleMode = () => {
+    if (!bottleScaleMode) {
+      const raw = lastBottleRawRef.current.trim();
+      const parsed = Number(raw);
+      if (
+        bottleEditedWhileOffRef.current &&
+        raw &&
+        Number.isFinite(parsed) &&
+        parsed > (selectedTare?.tareGrams ?? 0)
+      ) {
+        setBottleScaleWeightG(raw);
+      }
+      setBottleScaleMode(true);
+      return;
+    }
+    bottleEditedWhileOffRef.current = false;
+    if (bottleScaleResult?.status === 'ok') {
+      setBottleMl(bottleScaleResult.ml);
+      lastBottleRawRef.current = String(bottleScaleResult.ml);
+    }
+    setBottleScaleMode(false);
+  };
 
   const handleToggleScaleMode = () => {
     if (!scaleMode) {
@@ -332,8 +395,14 @@ export function LogFeedPage({
     setErrorBanner(null);
     setSuccessInfo(null);
 
+    if (bottleScaleMode && !usingCarryOver && (!selectedTare || bottleScaleResult?.status !== 'ok' || bottleScaleResult.ml <= 0)) {
+      setErrorBanner('Enter a valid starting bottle scale weight greater than the empty bottle tare.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     if (scaleMode && (!selectedTare || scaleResult?.status !== 'ok')) {
-      setErrorBanner('Select a bottle tare (Glass or Plastic) and enter a valid scale weight ≥ tare.');
+      setErrorBanner('Enter a valid leftover scale weight ≥ empty bottle tare.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -398,9 +467,12 @@ export function LogFeedPage({
       setExtrasOpen(false);
       setSettingsOpen(false);
       setEditingTares(false);
+      setBottleScaleMode(false);
+      setBottleScaleWeightG('');
+      lastBottleRawRef.current = '';
+      bottleEditedWhileOffRef.current = false;
       setScaleMode(false);
       setScaleWeightG('');
-      setSelectedTareLabel(null);
       lastNfRawRef.current = '';
       nfEditedWhileOffRef.current = false;
       setTimeMode('auto45');
@@ -570,20 +642,124 @@ export function LogFeedPage({
           onChange={clearSubmittedLock}
           onClick={clearSubmittedLock}
         >
+          {/* First-class Bottle Material (shared tare weight for both fields) */}
+          {bottleTares.length > 0 && (
+            <>
+              <div className="log-field log-bottle-material-bar">
+                <div className="log-field-head">
+                  <span className="log-label">Bottle</span>
+                  <button
+                    type="button"
+                    className="log-scale-edit-btn"
+                    onClick={() => setEditingTares((v) => !v)}
+                  >
+                    {editingTares ? 'Done' : 'Edit tares'}
+                  </button>
+                </div>
+                <div className="log-seg-group" role="group" aria-label="Bottle material">
+                  {bottleTares.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={selectedTare?.label === t.label ? 'log-seg-btn active' : 'log-seg-btn'}
+                      aria-pressed={selectedTare?.label === t.label}
+                      onClick={() => handleSelectTare(t.label)}
+                    >
+                      {t.label} · {t.tareGrams}g
+                    </button>
+                  ))}
+                </div>
+                {editingTares && (
+                  <div className="log-scale-editor">
+                    <div className="log-scale-editor-row">
+                      <label className="log-scale-editor-field">
+                        <span>Glass (g)</span>
+                        <input
+                          type="number"
+                          className="log-text-input log-scale-num"
+                          step="any"
+                          value={draftGlassG}
+                          onChange={(e) => setDraftGlassG(e.target.value)}
+                        />
+                      </label>
+                      <label className="log-scale-editor-field">
+                        <span>Plastic (g)</span>
+                        <input
+                          type="number"
+                          className="log-text-input log-scale-num"
+                          step="any"
+                          value={draftPlasticG}
+                          onChange={(e) => setDraftPlasticG(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={replaceTaresMut.isPending}
+                        onClick={() => void handleSaveTares()}
+                      >
+                        Save tares
+                      </button>
+                      <button
+                        type="button"
+                        className="log-scale-reset-btn"
+                        disabled={replaceTaresMut.isPending}
+                        onClick={() => {
+                          setDraftGlassG('160');
+                          setDraftPlasticG('54.54');
+                          void replaceTaresMut.mutateAsync([
+                            { label: 'Glass', tareGrams: 160, sortOrder: 1 },
+                            { label: 'Plastic', tareGrams: 54.54, sortOrder: 2 },
+                          ]);
+                        }}
+                      >
+                        Reset defaults
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <hr className="log-divider" />
+            </>
+          )}
+
           {/* Bottle / Fresh Milk Added */}
           <div className="log-field">
             <div className="log-field-head">
               <label className="log-label" htmlFor="input-bottle-ml">
-                <span>{usingCarryOver ? 'Fresh Milk Added' : 'Amount in Bottle'}</span>{' '}
-                <span className="log-unit">({formatVolUnitLabel(volUnit)})</span>
+                <span>
+                  {usingCarryOver
+                    ? 'Fresh Milk Added'
+                    : bottleScaleMode
+                      ? `Amount in Bottle + ${selectedTare?.label ?? 'Bottle'}`
+                      : 'Amount in Bottle'}
+                </span>{' '}
+                <span className="log-unit">
+                  ({bottleScaleMode && !usingCarryOver ? 'g' : formatVolUnitLabel(volUnit)})
+                </span>
               </label>
-              <span className="log-sticky-badge">
-                {usingCarryOver
-                  ? 'Top-up'
-                  : initialBottleMl && initialBottleMl > 0
-                    ? `Suggested ${displayBottleVal(initialBottleMl)} ${formatVolUnitLabel(volUnit)}`
-                    : `Default ${displayBottleVal(child?.defaultBottleMl ?? 100)} ${formatVolUnitLabel(volUnit)}`}
-              </span>
+              <div className="log-nf-head-right">
+                <span className="log-sticky-badge">
+                  {usingCarryOver
+                    ? 'Top-up'
+                    : initialBottleMl && initialBottleMl > 0
+                      ? `Suggested ${displayBottleVal(initialBottleMl)} ${formatVolUnitLabel(volUnit)}`
+                      : `Default ${displayBottleVal(child?.defaultBottleMl ?? 100)} ${formatVolUnitLabel(volUnit)}`}
+                </span>
+                {!usingCarryOver && selectedTare && (
+                  <button
+                    type="button"
+                    className={bottleScaleMode ? 'log-scale-toggle active' : 'log-scale-toggle'}
+                    aria-pressed={bottleScaleMode}
+                    aria-label="Include bottle weight in Amount in Bottle"
+                    onClick={handleToggleBottleScaleMode}
+                  >
+                    {bottleScaleMode ? `Incl. ${selectedTare.label} (g)` : '+ Bottle (g)'}
+                  </button>
+                )}
+              </div>
             </div>
 
             {hasOfferableCarryOver && pendingCarryOver && !usingCarryOver && (
@@ -596,6 +772,7 @@ export function LogFeedPage({
                   type="button"
                   className="log-carryover-reset"
                   onClick={() => {
+                    setBottleScaleMode(false);
                     setUsingCarryOver(true);
                     setAddedFreshMl(0);
                     setExpiredConfirmed(false);
@@ -652,13 +829,22 @@ export function LogFeedPage({
               <button
                 type="button"
                 className="log-step-btn"
-                onClick={() =>
-                  usingCarryOver
-                    ? setAddedFreshMl((v) => Math.max(0, roundClean(v - bottleStepMl, 1)))
-                    : setBottleMl((v) => Math.max(0, roundClean(v - bottleStepMl, 1)))
-                }
+                onClick={() => {
+                  if (bottleScaleMode && !usingCarryOver) {
+                    setBottleScaleWeightG((v) => String(Math.max(0, (Number(v) || 0) - 1)));
+                  } else if (usingCarryOver) {
+                    setAddedFreshMl((v) => Math.max(0, roundClean(v - bottleStepMl, 1)));
+                  } else {
+                    setBottleMl((v) => {
+                      const next = Math.max(0, roundClean(v - bottleStepMl, 1));
+                      lastBottleRawRef.current = displayBottleVal(next);
+                      bottleEditedWhileOffRef.current = true;
+                      return next;
+                    });
+                  }
+                }}
               >
-                {volUnit === 'oz' ? '−0.5' : '−5'}
+                {bottleScaleMode && !usingCarryOver ? '−1' : volUnit === 'oz' ? '−0.5' : '−5'}
               </button>
               <input
                 id="input-bottle-ml"
@@ -667,61 +853,112 @@ export function LogFeedPage({
                 inputMode="decimal"
                 min={usingCarryOver ? 0 : 1}
                 step="any"
-                value={usingCarryOver ? displayBottleVal(addedFreshMl) : displayBottleVal(bottleMl)}
+                placeholder={
+                  bottleScaleMode && !usingCarryOver
+                    ? String(Math.round((selectedTare?.tareGrams ?? 160) + bottleMl))
+                    : undefined
+                }
+                value={
+                  usingCarryOver
+                    ? displayBottleVal(addedFreshMl)
+                    : bottleScaleMode
+                      ? bottleScaleWeightG
+                      : displayBottleVal(bottleMl)
+                }
                 onChange={(e) => {
+                  if (bottleScaleMode && !usingCarryOver) {
+                    setBottleScaleWeightG(e.target.value);
+                    return;
+                  }
                   const num = Number(e.target.value);
                   if (!Number.isFinite(num)) return;
                   const ml = volUnit === 'oz' ? logOzToMl(num) : num;
-                  if (usingCarryOver) setAddedFreshMl(Math.max(0, ml));
-                  else setBottleMl(Math.max(0, ml));
+                  if (usingCarryOver) {
+                    setAddedFreshMl(Math.max(0, ml));
+                  } else {
+                    lastBottleRawRef.current = e.target.value;
+                    bottleEditedWhileOffRef.current = true;
+                    setBottleMl(Math.max(0, ml));
+                  }
                 }}
               />
               <button
                 type="button"
                 className="log-step-btn"
-                onClick={() =>
-                  usingCarryOver
-                    ? setAddedFreshMl((v) => roundClean(v + bottleStepMl, 1))
-                    : setBottleMl((v) => roundClean(v + bottleStepMl, 1))
-                }
+                onClick={() => {
+                  if (bottleScaleMode && !usingCarryOver) {
+                    setBottleScaleWeightG((v) => String((Number(v) || 0) + 1));
+                  } else if (usingCarryOver) {
+                    setAddedFreshMl((v) => roundClean(v + bottleStepMl, 1));
+                  } else {
+                    setBottleMl((v) => {
+                      const next = roundClean(v + bottleStepMl, 1);
+                      lastBottleRawRef.current = displayBottleVal(next);
+                      bottleEditedWhileOffRef.current = true;
+                      return next;
+                    });
+                  }
+                }}
               >
-                {volUnit === 'oz' ? '+0.5' : '+5'}
+                {bottleScaleMode && !usingCarryOver ? '+1' : volUnit === 'oz' ? '+0.5' : '+5'}
               </button>
             </div>
 
-            <div className="log-chips log-chips-tight">
-              {(usingCarryOver ? TOPUP_PRESETS[volUnit] : BOTTLE_PRESETS[volUnit]).map((preset) => {
-                const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
-                const active = usingCarryOver
-                  ? Math.abs(addedFreshMl - ml) < 0.2
-                  : Math.abs(bottleMl - ml) < 0.2;
-                return (
-                  <button
-                    key={preset}
-                    type="button"
-                    className={active ? 'log-chip active' : 'log-chip'}
-                    onClick={() => (usingCarryOver ? setAddedFreshMl(ml) : setBottleMl(ml))}
-                  >
-                    {usingCarryOver && preset === 0 ? '0 · Leftover only' : usingCarryOver ? `+${preset}` : preset}
-                  </button>
-                );
-              })}
-              {usingCarryOver &&
-                pendingCarryOver &&
-                (child?.defaultBottleMl ?? 100) > pendingCarryOver.amountMl + 0.5 && (
-                  <button
-                    type="button"
-                    className="log-chip log-chip-accent"
-                    onClick={() =>
-                      setAddedFreshMl(
-                        roundClean((child?.defaultBottleMl ?? 100) - pendingCarryOver.amountMl, 1)
-                      )
-                    }
-                  >
-                    Top to {displayBottleVal(child?.defaultBottleMl ?? 100)}
-                  </button>
-                )}
-            </div>
+            {bottleScaleMode && !usingCarryOver ? (
+              <div className="log-scale-bar">
+                <div className="log-scale-meta">
+                  <span className="log-scale-readout">
+                    {bottleScaleResult?.status === 'ok'
+                      ? `${bottleScaleWeightG}g − ${selectedTare?.tareGrams}g = ${bottleScaleResult.ml} mL milk`
+                      : bottleScaleResult?.status === 'below_tare'
+                        ? `Weight is below empty ${selectedTare?.label ?? 'bottle'} tare (${selectedTare?.tareGrams}g)`
+                        : `Enter gross scale weight (g) incl. ${selectedTare?.label ?? 'bottle'}`}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="log-chips log-chips-tight">
+                {(usingCarryOver ? TOPUP_PRESETS[volUnit] : BOTTLE_PRESETS[volUnit]).map((preset) => {
+                  const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
+                  const active = usingCarryOver
+                    ? Math.abs(addedFreshMl - ml) < 0.2
+                    : Math.abs(bottleMl - ml) < 0.2;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={active ? 'log-chip active' : 'log-chip'}
+                      onClick={() => {
+                        if (usingCarryOver) {
+                          setAddedFreshMl(ml);
+                        } else {
+                          lastBottleRawRef.current = String(preset);
+                          bottleEditedWhileOffRef.current = true;
+                          setBottleMl(ml);
+                        }
+                      }}
+                    >
+                      {usingCarryOver && preset === 0 ? '0 · Leftover only' : usingCarryOver ? `+${preset}` : preset}
+                    </button>
+                  );
+                })}
+                {usingCarryOver &&
+                  pendingCarryOver &&
+                  (child?.defaultBottleMl ?? 100) > pendingCarryOver.amountMl + 0.5 && (
+                    <button
+                      type="button"
+                      className="log-chip log-chip-accent"
+                      onClick={() =>
+                        setAddedFreshMl(
+                          roundClean((child?.defaultBottleMl ?? 100) - pendingCarryOver.amountMl, 1)
+                        )
+                      }
+                    >
+                      Top to {displayBottleVal(child?.defaultBottleMl ?? 100)}
+                    </button>
+                  )}
+              </div>
+            )}
             {!usingCarryOver && usualNowHint && (
               <p className="log-usual-hint">
                 Around {usualNowHint.label} (7d): usually drinks{' '}
@@ -733,23 +970,30 @@ export function LogFeedPage({
 
           <hr className="log-divider" />
 
-          {/* Amount Not Finished + optional Scale (g) */}
+          {/* Amount Not Finished + 1-click bottle weight */}
           <div className="log-field">
             <div className="log-field-head">
               <label className="log-label" htmlFor="input-not-finished">
-                <span>{scaleMode ? 'Bottle Scale Weight' : 'Amount Not Finished'}</span>{' '}
+                <span>
+                  {scaleMode
+                    ? `Amount Not Finished + ${selectedTare?.label ?? 'Bottle'}`
+                    : 'Amount Not Finished'}
+                </span>{' '}
                 <span className="log-unit">({scaleMode ? 'g' : volUnit})</span>
               </label>
               <div className="log-nf-head-right">
                 <span className="log-field-badge">of {formatVol(activeTotalBottleMl, volUnit)}</span>
-                <button
-                  type="button"
-                  className={scaleMode ? 'log-scale-toggle active' : 'log-scale-toggle'}
-                  aria-pressed={scaleMode}
-                  onClick={handleToggleScaleMode}
-                >
-                  Scale (g)
-                </button>
+                {selectedTare && (
+                  <button
+                    type="button"
+                    className={scaleMode ? 'log-scale-toggle active' : 'log-scale-toggle'}
+                    aria-pressed={scaleMode}
+                    aria-label="Include bottle weight in Amount Not Finished"
+                    onClick={handleToggleScaleMode}
+                  >
+                    {scaleMode ? `Incl. ${selectedTare.label} (g)` : '+ Bottle (g)'}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -841,86 +1085,15 @@ export function LogFeedPage({
               </div>
             ) : (
               <div className="log-scale-bar">
-                <div className="log-seg-group" role="group" aria-label="Empty bottle tare weight">
-                  {bottleTares.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className={selectedTareLabel === t.label ? 'log-seg-btn active' : 'log-seg-btn'}
-                      aria-pressed={selectedTareLabel === t.label}
-                      onClick={() => setSelectedTareLabel(t.label)}
-                    >
-                      {t.label} · {t.tareGrams}g
-                    </button>
-                  ))}
-                </div>
                 <div className="log-scale-meta">
                   <span className="log-scale-readout">
                     {scaleResult?.status === 'ok'
                       ? `${scaleWeightG}g − ${selectedTare?.tareGrams}g = ${scaleResult.ml} mL left`
                       : scaleResult?.status === 'below_tare'
-                        ? 'Weight is below empty bottle tare'
-                        : 'Enter scale weight (g) & tap bottle type'}
+                        ? `Weight is below empty ${selectedTare?.label ?? 'bottle'} tare (${selectedTare?.tareGrams}g)`
+                        : `Enter gross scale weight (g) incl. ${selectedTare?.label ?? 'bottle'}`}
                   </span>
-                  <button
-                    type="button"
-                    className="log-scale-edit-btn"
-                    onClick={() => setEditingTares((v) => !v)}
-                  >
-                    Edit tares
-                  </button>
                 </div>
-                {editingTares && (
-                  <div className="log-scale-editor">
-                    <div className="log-scale-editor-row">
-                      <label className="log-scale-editor-field">
-                        <span>Glass (g)</span>
-                        <input
-                          type="number"
-                          className="log-text-input log-scale-num"
-                          step="any"
-                          value={draftGlassG}
-                          onChange={(e) => setDraftGlassG(e.target.value)}
-                        />
-                      </label>
-                      <label className="log-scale-editor-field">
-                        <span>Plastic (g)</span>
-                        <input
-                          type="number"
-                          className="log-text-input log-scale-num"
-                          step="any"
-                          value={draftPlasticG}
-                          onChange={(e) => setDraftPlasticG(e.target.value)}
-                        />
-                      </label>
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        disabled={replaceTaresMut.isPending}
-                        onClick={() => void handleSaveTares()}
-                      >
-                        Save tares
-                      </button>
-                      <button
-                        type="button"
-                        className="log-scale-reset-btn"
-                        disabled={replaceTaresMut.isPending}
-                        onClick={() => {
-                          setDraftGlassG('160');
-                          setDraftPlasticG('54.54');
-                          void replaceTaresMut.mutateAsync([
-                            { label: 'Glass', tareGrams: 160, sortOrder: 1 },
-                            { label: 'Plastic', tareGrams: 54.54, sortOrder: 2 },
-                          ]);
-                        }}
-                      >
-                        Reset defaults
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             )}
 

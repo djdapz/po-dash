@@ -1322,3 +1322,9 @@
     margin-top: var(--space-5);
   }
 }
+
+.log-bottle-material-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

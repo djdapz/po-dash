@@ -78,8 +78,8 @@ test('logs a feed in Postgres and persists on Dashboard reload', async ({ page }
   await page.goto('/#/log');
   await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
 
-  await page.getByLabel(/Amount in Bottle/).fill('105');
-  await page.getByLabel(/Amount Not Finished/).fill('10');
+  await page.locator('#input-bottle-ml').fill('105');
+  await page.locator('#input-not-finished').fill('10');
   await page.getByRole('button', { name: 'Tubed', exact: true }).click();
   await page.getByLabel(/Emesis/).fill('5');
   await page.getByRole('button', { name: /Additions & note/ }).click();
@@ -110,8 +110,8 @@ test('logs a feed in Postgres and persists on Dashboard reload', async ({ page }
 test('handles carry-over bottle flow and clears 2-hour expiry banner', async ({ page }) => {
   // Log feed 1 with 25 mL left carried over
   await page.goto('/#/log');
-  await page.getByLabel(/Amount in Bottle/).fill('100');
-  await page.getByLabel(/Amount Not Finished/).fill('25');
+  await page.locator('#input-bottle-ml').fill('100');
+  await page.locator('#input-not-finished').fill('25');
   await page.getByRole('button', { name: 'Carry Over', exact: true }).click();
   await page.getByRole('button', { name: 'Log Feed' }).click();
   await expect(page.getByText('Feed logged!')).toBeVisible();
@@ -238,22 +238,39 @@ test('shows resolved time preview, preserves entered scale weight, and wraps cha
   await page.getByRole('button', { name: '30m', exact: true }).click();
   await expect(page.locator('.log-time-preview')).toContainText(/\d{1,2}:\d{2}\s[AP]M \(30m ago\)/);
 
-  // Typing 178 before tapping Scale (g) preserves 178 and toggling off/on retains it
+  // First-class Glass/Plastic selector + 1-click bottle weight on BOTH fields
+  const materialGroup = page.getByRole('group', { name: 'Bottle material' });
+  await expect(materialGroup.getByRole('button', { name: /Glass · 160g/ })).toBeVisible();
+  await expect(materialGroup.getByRole('button', { name: /Plastic · 54.54g/ })).toBeVisible();
+
+  const bottleInput = page.locator('#input-bottle-ml');
+  await bottleInput.fill('280');
+  await page.getByRole('button', { name: 'Include bottle weight in Amount in Bottle' }).click();
+  await expect(bottleInput).toHaveValue('280');
+  await expect(page.getByText('280g − 160g = 120 mL milk')).toBeVisible();
+
+  // Typing 178 before toggling leftover bottle weight preserves 178 and toggling off/on retains it
   const nfInput = page.locator('#input-not-finished');
   await nfInput.fill('178');
-  await page.getByRole('button', { name: 'Scale (g)' }).click();
+  await page.getByRole('button', { name: 'Include bottle weight in Amount Not Finished' }).click();
   await expect(nfInput).toHaveValue('178');
-  await page.getByRole('button', { name: /Glass/ }).click();
   await expect(page.getByText('178g − 160g = 18 mL left')).toBeVisible();
-  await page.getByRole('button', { name: 'Scale (g)' }).click();
+  await page.getByRole('button', { name: 'Include bottle weight in Amount Not Finished' }).click();
   await expect(nfInput).toHaveValue('18');
-  await page.getByRole('button', { name: 'Scale (g)' }).click();
+  await page.getByRole('button', { name: 'Include bottle weight in Amount Not Finished' }).click();
   await expect(nfInput).toHaveValue('178');
 
-  // Log a feed so DailyCharts renders, then confirm horizontal scroll container exists
+  // Switching bottle material recalculates both fields live
+  await materialGroup.getByRole('button', { name: /Plastic/ }).click();
+  await expect(page.getByText('280g − 54.54g = 225.5 mL milk')).toBeVisible();
+  await expect(page.getByText('178g − 54.54g = 123.5 mL left')).toBeVisible();
+  await materialGroup.getByRole('button', { name: /Glass/ }).click();
+
+  // Log the feed (120 mL - 18 mL = 102 mL digested) and confirm Dashboard renders scroller
   await page.getByRole('button', { name: 'Log Feed' }).click();
   await expect(page.getByText('Feed logged!')).toBeVisible();
   await page.getByRole('link', { name: /View Dashboard/ }).click();
+  await expect(page.getByText('102 mL digested', { exact: true })).toBeVisible();
   const scrollWrap = page.locator('.chart-scroll').first();
   await expect(scrollWrap).toBeVisible();
   await expect(scrollWrap).toHaveCSS('overflow-x', 'auto');
@@ -337,8 +354,8 @@ test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggle
 
 test('resets log form to defaults after submit and guards against double submission', async ({ page }) => {
   await page.goto('/#/log');
-  await page.getByLabel(/Amount in Bottle/).fill('105');
-  await page.getByLabel(/Amount Not Finished/).fill('15');
+  await page.locator('#input-bottle-ml').fill('105');
+  await page.locator('#input-not-finished').fill('15');
   await page.getByLabel(/Emesis/).fill('5');
   await page.getByRole('button', { name: '30m', exact: true }).click();
   await page.getByRole('button', { name: /Additions & note/ }).click();
@@ -363,7 +380,7 @@ test('resets log form to defaults after submit and guards against double submiss
   // Re-submitting and editing a field also unlocks submission
   await page.getByRole('button', { name: 'Log Feed' }).click();
   await expect(page.getByRole('button', { name: 'Feed Logged ✓' })).toBeDisabled();
-  await page.getByLabel(/Amount Not Finished/).fill('5');
+  await page.locator('#input-not-finished').fill('5');
   await expect(page.getByRole('button', { name: 'Log Feed' })).toBeEnabled();
 });
 
