@@ -25,7 +25,7 @@ import {
   toLocalDateInputValue,
   type VolUnit,
 } from '../lib/format';
-import { useCreateWeight, useDeleteWeight, useUpdateWeight } from '../lib/queries';
+import { useCreateWeight, useDeleteWeight, useUpdateWeight } from '../features/profile/queries';
 import { ChartCanvas, type WhoCurveLabelsOptions } from './ChartCanvas';
 
 interface GrowthChartCardProps {

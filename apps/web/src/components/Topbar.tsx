@@ -1,5 +1,5 @@
 import '../styles/modals-toast.css';
-import { getExportCsvUrl } from '../lib/api';
+import { getExportCsvUrl } from '../features/feeds/api';
 import type { VolUnit } from '../lib/format';
 
 interface TopbarProps {

@@ -3,7 +3,7 @@ import '../styles/feeds.css';
 import '../styles/backlog.css';
 import type { IssueCategory, IssueStatus } from '@po/shared';
 import { Topbar } from '../components/Topbar';
-import { useDeleteIssue, useIssues, useReorderIssues, useUpdateIssue } from '../lib/queries';
+import { useDeleteIssue, useIssues, useReorderIssues, useUpdateIssue } from '../features/backlog/queries';
 
 interface BacklogPageProps {
   theme: 'light' | 'dark';

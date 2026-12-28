@@ -58,15 +58,15 @@ Directly unblocks cleaner work on logging backlog items (form reset, first-class
 
 ### Step 3 — Split Remaining Web Monoliths & Data Layer
 
-- [ ] **Split `apps/web/src/lib/api.ts` & `apps/web/src/lib/queries.ts` by domain:**
-  - `apps/web/src/lib/http.ts` (`API_BASE`, `apiJson`)
+- [x] **Split `apps/web/src/lib/api.ts` & `apps/web/src/lib/queries.ts` by domain:**
+  - `apps/web/src/lib/http.ts` (`API_BASE`, `apiJson`, `QUERY_KEYS`)
   - `apps/web/src/features/feeds/{api,queries}.ts`
   - `apps/web/src/features/profile/{api,queries}.ts` (bootstrap, weights, settings, bottle tares, dismissed warnings)
   - `apps/web/src/features/backlog/{api,queries}.ts`
-- [ ] **Break up `apps/web/src/components/ArchivalDrawer.tsx` (~860 lines):**
+- [x] **Break up `apps/web/src/components/ArchivalDrawer.tsx` (~860 lines):**
   - Extract `TrialDialsCard.tsx`, `FortificationCard.tsx`, `PoRangesCard.tsx`, `EmesisBySlotCard.tsx`, `BreakdownCard.tsx`.
-- [ ] **Slim down `apps/web/src/components/HeroIntakeCard.tsx` (~620 lines):**
-  - Extract `HeroProgressTrack.tsx` and `HeroDrawers.tsx` (weight history + overnight plan drawers).
+- [x] **Slim down `apps/web/src/components/HeroIntakeCard.tsx` (~220 lines):**
+  - Extracted `HeroProgressTrack.tsx` (`HeroDrawers` was already extracted to `AssumptionsCard.tsx`).
 
 ### Step 4 — Slice Backend & Shared by Domain (`feeds`, `profile`, `issues`)
 

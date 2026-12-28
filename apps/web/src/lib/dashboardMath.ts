@@ -565,6 +565,8 @@ export function computeQuietWarnings(feeds: ComputedFeed[], daily: DailySummary[
   return warnings;
 }
 
+export type ChartPalette = ReturnType<typeof getChartPalette>;
+
 export function getChartPalette(isDark: boolean) {
   if (isDark) {
     return {

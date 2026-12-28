@@ -7,7 +7,7 @@ import {
   type WeightLog,
 } from '@po/shared';
 import { formatShortDate } from '../lib/format';
-import { useCreateWeight, useDeleteWeight, useUpdateSettings } from '../lib/queries';
+import { useCreateWeight, useDeleteWeight, useUpdateSettings } from '../features/profile/queries';
 
 interface AssumptionsCardProps {
   child: ChildProfile;

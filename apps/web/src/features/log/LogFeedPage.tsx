@@ -25,13 +25,12 @@ import {
   type VolUnit,
 } from '../../lib/format';
 import {
-  useBootstrap,
   useCreateFeed,
   useDeleteFeed,
   useFeeds,
-  useReplaceBottleTares,
   useRestoreFeed,
-} from '../../lib/queries';
+} from '../feeds/queries';
+import { useBootstrap, useReplaceBottleTares } from '../profile/queries';
 import { AdditionsNoteField } from './AdditionsNoteField';
 import { BottleAmountField } from './BottleAmountField';
 import { BottleMaterialBar } from './BottleMaterialBar';

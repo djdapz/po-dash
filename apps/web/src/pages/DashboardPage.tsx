@@ -1,16 +1,11 @@
 import { useMemo, useState } from 'react';
 import '../styles/backlog.css';
 import { computeCycleDate, computeIntakeGuideline, type ComputedFeed } from '@po/shared';
-import { getExportCsvUrl } from '../lib/api';
+import { getExportCsvUrl } from '../features/feeds/api';
+import { useDeleteFeed, useFeeds, useRestoreFeed } from '../features/feeds/queries';
+import { useBootstrap, useClearDismissedWarnings } from '../features/profile/queries';
 import { computeQuietWarnings, computeRollingStats } from '../lib/dashboardMath';
 import { formatVol, formatVolRange, type VolUnit } from '../lib/format';
-import {
-  useBootstrap,
-  useClearDismissedWarnings,
-  useDeleteFeed,
-  useFeeds,
-  useRestoreFeed,
-} from '../lib/queries';
 import { ArchivalDrawer } from '../components/ArchivalDrawer';
 import { AssumptionsCard } from '../components/AssumptionsCard';
 import { CarryOverBanner } from '../components/CarryOverBanner';

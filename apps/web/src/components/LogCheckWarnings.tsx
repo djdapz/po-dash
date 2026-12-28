@@ -1,7 +1,7 @@
 import '../styles/feeds.css';
 import type { ComputedFeed, DailySummary } from '@po/shared';
 import { computeQuietWarnings } from '../lib/dashboardMath';
-import { useClearDismissedWarnings, useDismissWarning } from '../lib/queries';
+import { useClearDismissedWarnings, useDismissWarning } from '../features/profile/queries';
 
 interface LogCheckWarningsProps {
   feeds: ComputedFeed[];

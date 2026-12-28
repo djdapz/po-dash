@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import '../styles/modals-toast.css';
 import type { AppIssue, IssueCategory } from '@po/shared';
-import { useCreateIssue } from '../lib/queries';
+import { useCreateIssue } from '../features/backlog/queries';
 
 interface ReportIssueModalProps {
   open: boolean;
