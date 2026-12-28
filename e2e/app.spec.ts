@@ -624,12 +624,13 @@ test('predicts next feed timing, suggests +1 oz when bottles are finished, and p
   await card.getByRole('button', { name: 'Increase suggested bottle by 5 ml' }).click();
   await expect(card.locator('.next-feed-vol-val')).toHaveText('170 mL');
 
-  // Tap Log This Feed -> navigates to /#/log pre-filled with 170 mL and timer NOT running
+  // Tap Log This Feed -> navigates to /#/log pre-filled with 170 mL and removed feed timer stays absent
   await card.getByRole('button', { name: /Log This Feed \(170 mL\)/ }).click();
   await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
   await expect(page.locator('#input-bottle-ml')).toHaveValue('170');
   await expect(page.getByText('Suggested 170 mL')).toBeVisible();
-  await expect(page.getByText('Feed timer running')).toHaveCount(0);
+  await expect(page.getByLabel('Feed start timer')).toHaveCount(0);
+  await expect(page.getByText('Starting a feed?')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

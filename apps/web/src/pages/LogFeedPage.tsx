@@ -46,7 +46,6 @@ interface LogFeedPageProps {
 
 const LOG_VOL_UNIT_KEY = 'po-log-vol-unit';
 const LOG_BOTTLE_MATERIAL_KEY = 'po-log-bottle-material';
-const TIMER_KEY = 'po-active-feed-start';
 const SCALE_EMPTY_TOLERANCE_G = 1;
 const ADDITION_OPTIONS = ['Reflux Meds', 'Veg Oil', 'Multivitamin'];
 
@@ -131,14 +130,6 @@ export function LogFeedPage({
   const [customTime, setCustomTime] = useState<string>(() => toLocalTimeInputValue(new Date()));
   const [customDate, setCustomDate] = useState<string>(() => toLocalDateInputValue(new Date()));
 
-  // Optional 1-tap feed start timer
-  const [timerStartMs, setTimerStartMs] = useState<number | null>(() => {
-    const raw = Number(safeLocalStorageGet(TIMER_KEY));
-    if (!Number.isFinite(raw) || raw <= 0) return null;
-    if (Date.now() - raw > 6 * 60 * 60 * 1000) return null;
-    return raw;
-  });
-
   // First-class bottle material tare + optional 1-click bottle-weight inclusion on both fields
   const [bottleScaleMode, setBottleScaleMode] = useState(false);
   const [bottleScaleWeightG, setBottleScaleWeightG] = useState('');
@@ -219,7 +210,7 @@ export function LogFeedPage({
     return () => window.clearInterval(id);
   }, []);
 
-  // Resolve exact startedAt timestamp based on timer / preset / slider / custom inputs
+  // Resolve exact startedAt timestamp based on preset / slider / custom inputs
   const resolvedStart = useMemo(() => {
     if (timeMode === 'custom') {
       const dt = new Date(`${customDate}T${customTime || '12:00'}:00`);
@@ -361,20 +352,6 @@ export function LogFeedPage({
     setScaleMode(false);
   };
 
-  const handleToggleTimer = () => {
-    if (timerStartMs) {
-      const elapsedMin = Math.max(5, Math.min(120, Math.round((Date.now() - timerStartMs) / 60_000)));
-      setMinutesAgo(elapsedMin);
-      setTimeMode('slider');
-      setTimerStartMs(null);
-      safeLocalStorageSet(TIMER_KEY, '');
-    } else {
-      const now = Date.now();
-      setTimerStartMs(now);
-      safeLocalStorageSet(TIMER_KEY, String(now));
-    }
-  };
-
   const handleSaveTares = async () => {
     const g = Number(draftGlassG);
     const p = Number(draftPlasticG);
@@ -480,8 +457,6 @@ export function LogFeedPage({
       setCustomTime(toLocalTimeInputValue(now));
       setCustomDate(toLocalDateInputValue(now));
       setNowMs(now.getTime());
-      setTimerStartMs(null);
-      safeLocalStorageSet(TIMER_KEY, '');
       if (leftoverActionToSubmit === 'tubed' || leftoverActionToSubmit === 'discarded') {
         setDefaultLeftoverAction(leftoverActionToSubmit);
         setFeedLeftoverAction(leftoverActionToSubmit);
@@ -605,42 +580,6 @@ export function LogFeedPage({
           </button>
         </section>
       )}
-
-      <section
-        className="log-timer-bar"
-        aria-label="Feed start timer"
-        onChange={clearSubmittedLock}
-        onClick={clearSubmittedLock}
-      >
-        <div className="log-timer-info">
-          <span className={timerStartMs ? 'log-timer-dot is-running' : 'log-timer-dot'} aria-hidden="true" />
-          <div className="log-timer-copy">
-            <span className="log-timer-title">{timerStartMs ? 'Feed timer running' : 'Starting a feed?'}</span>
-            <span className="log-timer-sub">
-              {timerStartMs
-                ? `Started ${formatClockTime(new Date(timerStartMs), child?.timezone)} (${formatDurationMs(Date.now() - timerStartMs)} ago)`
-                : 'Optional — tap when you pick up the bottle'}
-            </span>
-          </div>
-        </div>
-        <div className="log-timer-actions">
-          <button type="button" className="log-timer-btn" onClick={handleToggleTimer}>
-            {timerStartMs ? 'Use start time' : 'Start timer'}
-          </button>
-          {timerStartMs && (
-            <button
-              type="button"
-              className="log-timer-clear"
-              onClick={() => {
-                setTimerStartMs(null);
-                safeLocalStorageSet(TIMER_KEY, '');
-              }}
-            >
-              Clear
-            </button>
-          )}
-        </div>
-      </section>
 
       <form className="log-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
         <section
