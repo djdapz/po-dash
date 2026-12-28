@@ -15,6 +15,7 @@ import {
   type UpdateFeedInput,
   type UpdateIssueInput,
   type UpdateSettingsInput,
+  type UpdateWeightInput,
   type WeightLog,
 } from '@po/shared';
 import { withTransaction, type DbPool } from '../db.js';
@@ -49,6 +50,11 @@ export interface PoRepository {
   restoreFeed(childId: string, feedId: string): Promise<FeedRecord | null>;
   listWeights(childId: string): Promise<WeightLog[]>;
   createWeight(childId: string, input: CreateWeightInput): Promise<WeightLog>;
+  updateWeight(
+    childId: string,
+    weightId: string,
+    input: UpdateWeightInput
+  ): Promise<WeightLog | null>;
   softDeleteWeight(childId: string, weightId: string): Promise<WeightLog | null>;
   updateSettings(childId: string, input: UpdateSettingsInput): Promise<ChildProfile | null>;
   listBottleTares(childId: string): Promise<BottleTare[]>;
@@ -468,6 +474,40 @@ export function createPgRepository(pool: DbPool): PoRepository {
         [childId, measuredAt, input.weightGrams, input.source ?? null, input.note ?? null]
       );
       return mapWeightRow(res.rows[0]);
+    },
+
+    async updateWeight(childId: string, weightId: string, input: UpdateWeightInput) {
+      const sets: string[] = [];
+      const params: unknown[] = [];
+      const add = (col: string, val: unknown) => {
+        params.push(val);
+        sets.push(`${col} = $${params.length}`);
+      };
+
+      if (input.measuredAt !== undefined) add('measured_at', new Date(input.measuredAt).toISOString());
+      if (input.weightGrams !== undefined) add('weight_grams', input.weightGrams);
+      if (input.source !== undefined) add('source', input.source);
+      if (input.note !== undefined) add('note', input.note);
+
+      if (sets.length === 0) {
+        const res = await pool.query(
+          `SELECT * FROM weight_logs
+           WHERE child_id = $1 AND id = $2 AND deleted_at IS NULL
+           LIMIT 1`,
+          [childId, weightId]
+        );
+        return res.rows[0] ? mapWeightRow(res.rows[0]) : null;
+      }
+
+      params.push(childId, weightId);
+      const res = await pool.query(
+        `UPDATE weight_logs
+         SET ${sets.join(', ')}
+         WHERE child_id = $${params.length - 1} AND id = $${params.length} AND deleted_at IS NULL
+         RETURNING *`,
+        params
+      );
+      return res.rows[0] ? mapWeightRow(res.rows[0]) : null;
     },
 
     async softDeleteWeight(childId: string, weightId: string) {

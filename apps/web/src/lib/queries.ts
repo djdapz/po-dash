@@ -7,6 +7,7 @@ import type {
   UpdateFeedInput,
   UpdateIssueInput,
   UpdateSettingsInput,
+  UpdateWeightInput,
 } from '@po/shared';
 import {
   clearDismissedWarnings,
@@ -26,6 +27,7 @@ import {
   updateFeed,
   updateIssue,
   updateSettings,
+  updateWeight,
 } from './api';
 
 export const QUERY_KEYS = {
@@ -97,6 +99,14 @@ export function useCreateWeight() {
   const invalidate = useInvalidateAll();
   return useMutation({
     mutationFn: (input: CreateWeightInput) => createWeight(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateWeight() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: UpdateWeightInput }) => updateWeight(id, patch),
     onSuccess: invalidate,
   });
 }

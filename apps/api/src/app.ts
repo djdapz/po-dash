@@ -12,6 +12,7 @@ import {
   UpdateFeedInputSchema,
   UpdateIssueInputSchema,
   UpdateSettingsSchema,
+  UpdateWeightInputSchema,
   type ChildProfile,
 } from '@po/shared';
 import { serializeFeedsToCsv } from './csv.js';
@@ -198,6 +199,18 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     const input = CreateWeightInputSchema.parse(body);
     const weight = await repo.createWeight(child.id, input);
     return c.json({ weight }, 201);
+  });
+
+  app.patch('/api/weights/:id', async (c) => {
+    const id = assertUuid(c.req.param('id'), 'weight');
+    const child = await resolveChild();
+    const body = await c.req.json();
+    const input = UpdateWeightInputSchema.parse(body);
+    const weight = await repo.updateWeight(child.id, id, input);
+    if (!weight) {
+      throw new HttpError(404, 'Weight entry not found');
+    }
+    return c.json({ weight });
   });
 
   app.delete('/api/weights/:id', async (c) => {

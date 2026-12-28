@@ -159,6 +159,14 @@ export const CreateWeightInputSchema = z.object({
 });
 export type CreateWeightInput = z.infer<typeof CreateWeightInputSchema>;
 
+export const UpdateWeightInputSchema = z.object({
+  measuredAt: IsoDateTimeSchema.optional(),
+  weightGrams: z.number().int().min(500).max(30000).optional(),
+  source: z.string().trim().min(1).max(64).nullable().optional(),
+  note: z.string().trim().max(500).nullable().optional(),
+});
+export type UpdateWeightInput = z.infer<typeof UpdateWeightInputSchema>;
+
 export const BottleTareSchema = z.object({
   id: z.string().uuid(),
   childId: z.string().uuid(),

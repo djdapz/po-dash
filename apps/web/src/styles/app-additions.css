@@ -909,6 +909,11 @@
   background: var(--bg-canvas);
 }
 
+.growth-history-item.is-editing {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .growth-history-main {
   display: flex;
   align-items: center;

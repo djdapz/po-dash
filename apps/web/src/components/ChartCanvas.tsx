@@ -302,8 +302,8 @@ const whoCurveLabelsPlugin: Plugin = {
     // Sort top-to-bottom and nudge apart to avoid label overlap
     candidates.sort((a, b) => a.y - b.y);
     for (let i = 1; i < candidates.length; i++) {
-      if (candidates[i].y - candidates[i - 1].y < 11) {
-        candidates[i].y = Math.min(chartArea.bottom - 6, candidates[i - 1].y + 11);
+      if (candidates[i].y - candidates[i - 1].y < 12) {
+        candidates[i].y = Math.min(chartArea.bottom - 6, candidates[i - 1].y + 12);
       }
     }
 
@@ -311,11 +311,11 @@ const whoCurveLabelsPlugin: Plugin = {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     for (const c of candidates) {
-      ctx.font = c.isHighlight ? `700 10px ${CHART_FONT}` : `500 9.5px ${CHART_FONT}`;
+      ctx.font = c.isHighlight ? `700 11px ${CHART_FONT}` : `600 10.5px ${CHART_FONT}`;
       ctx.fillStyle = c.isHighlight
-        ? opts.highlightColor ?? opts.textColor ?? '#4a5568'
-        : opts.textColor ?? '#718096';
-      ctx.fillText(c.label, chartArea.right + 5, c.y);
+        ? opts.highlightColor ?? opts.textColor ?? '#334155'
+        : opts.textColor ?? '#475569';
+      ctx.fillText(c.label, chartArea.right + 6, c.y);
     }
     ctx.restore();
   },

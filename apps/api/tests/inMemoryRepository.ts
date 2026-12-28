@@ -13,6 +13,7 @@ import {
   type UpdateFeedInput,
   type UpdateIssueInput,
   type UpdateSettingsInput,
+  type UpdateWeightInput,
   type WeightLog,
 } from '@po/shared';
 import { HttpError, type PoRepository } from '../src/repositories/poRepository.js';
@@ -232,6 +233,18 @@ export function createInMemoryRepository(): PoRepository {
       };
       weights.set(id, record);
       return { ...record };
+    },
+
+    async updateWeight(childId: string, weightId: string, input: UpdateWeightInput) {
+      const existing = weights.get(weightId);
+      if (!existing || existing.childId !== childId || existing.deletedAt !== null) return null;
+      if (input.measuredAt !== undefined) {
+        existing.measuredAt = new Date(input.measuredAt).toISOString();
+      }
+      if (input.weightGrams !== undefined) existing.weightGrams = input.weightGrams;
+      if (input.source !== undefined) existing.source = input.source;
+      if (input.note !== undefined) existing.note = input.note;
+      return { ...existing };
     },
 
     async softDeleteWeight(childId: string, weightId: string) {

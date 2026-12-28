@@ -13,6 +13,7 @@ import type {
   UpdateFeedInput,
   UpdateIssueInput,
   UpdateSettingsInput,
+  UpdateWeightInput,
   WeightLog,
 } from '@po/shared';
 
@@ -95,6 +96,16 @@ export function createWeight(input: CreateWeightInput): Promise<{ weight: Weight
   return apiJson<{ weight: WeightLog }>('/api/weights', {
     method: 'POST',
     body: JSON.stringify(input),
+  });
+}
+
+export function updateWeight(
+  id: string,
+  patch: UpdateWeightInput
+): Promise<{ weight: WeightLog }> {
+  return apiJson<{ weight: WeightLog }>(`/api/weights/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
   });
 }
 

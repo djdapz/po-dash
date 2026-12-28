@@ -413,10 +413,26 @@ test('tracks daily weights on the WHO growth chart and updates intake goals', as
   await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('11 lb 0.0 oz');
   await growthCard.getByRole('group', { name: 'Growth chart age range' }).getByRole('button', { name: '0–6m' }).click();
 
-  // Reload confirms persistence of all 3 weigh-ins and updated goals
+  // Switch back to g, edit historical Dec 12 weigh-in, and confirm persistence after reload
+  await growthCard.getByRole('group', { name: 'Weight display unit' }).getByRole('button', { name: 'g' }).click();
+  await growthCard.getByRole('button', { name: 'Edit weigh-in on Dec 12' }).click();
+  await expect(growthCard.getByText('Edit Weigh-in')).toBeVisible();
+  await growthCard.getByLabel('Log weight in grams').fill('4500');
+  await growthCard.getByLabel('Weight note').fill('2-mo clinic visit');
+  await growthCard.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(growthCard.getByText('4,500 g').first()).toBeVisible();
+  await expect(growthCard.getByText('2-mo clinic visit')).toBeVisible();
+
   await page.reload();
   await expect(growthCard.getByText('Weigh-in History (3)')).toBeVisible();
-  await expect(page.getByRole('button', { name: /4990 g/ })).toBeVisible();
-  await expect(page.getByText(/660–825 mL/).first()).toBeVisible();
+  await expect(growthCard.getByText('4,500 g').first()).toBeVisible();
+  await expect(growthCard.getByText('2-mo clinic visit')).toBeVisible();
+
+  // Edit the latest weigh-in and confirm Hero weight pill updates automatically
+  await growthCard.locator('.growth-history-item').first().getByRole('button', { name: /^Edit weigh-in on/ }).click();
+  await growthCard.getByLabel('Log weight in grams').fill('5050');
+  await growthCard.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('5,050 g');
+  await expect(page.getByRole('button', { name: /5050 g/ })).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -172,6 +172,33 @@ describe('@po/api HTTP endpoints', () => {
     });
     assert.equal(wPost.status, 201);
     const createdW = ((await wPost.json()) as { weight: { id: string } }).weight;
+
+    const wPatch = await app.request(`/api/weights/${createdW.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        weightGrams: 4755,
+        measuredAt: '2026-12-21T12:00:00.000Z',
+        source: 'home_scale',
+        note: 'Updated weigh-in',
+      }),
+    });
+    assert.equal(wPatch.status, 200);
+    const patchedW = ((await wPatch.json()) as {
+      weight: { weightGrams: number; source: string | null; note: string | null; measuredAt: string };
+    }).weight;
+    assert.equal(patchedW.weightGrams, 4755);
+    assert.equal(patchedW.source, 'home_scale');
+    assert.equal(patchedW.note, 'Updated weigh-in');
+    assert.equal(patchedW.measuredAt, '2026-12-21T12:00:00.000Z');
+
+    const wMissing = await app.request('/api/weights/00000000-0000-4000-8000-000000000099', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ weightGrams: 4800 }),
+    });
+    assert.equal(wMissing.status, 404);
+
     const wDel = await app.request(`/api/weights/${createdW.id}`, { method: 'DELETE' });
     assert.equal(wDel.status, 200);
 

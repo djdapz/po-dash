@@ -446,6 +446,31 @@ describe('Real API -> PostgreSQL stack integration', () => {
     };
     assert.equal(weightsBody.weights[0].weightGrams, 4720);
 
+    const wPatch = await fetch(`${baseUrl}/api/weights/${createdW.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        weightGrams: 4780,
+        measuredAt: '2026-12-21T12:00:00.000Z',
+        source: 'home_scale',
+        note: 'Rechecked on home scale',
+      }),
+    });
+    assert.equal(wPatch.status, 200);
+    const patchedW = ((await wPatch.json()) as {
+      weight: { weightGrams: number; source: string | null; note: string | null };
+    }).weight;
+    assert.equal(patchedW.weightGrams, 4780);
+    assert.equal(patchedW.source, 'home_scale');
+    assert.equal(patchedW.note, 'Rechecked on home scale');
+
+    const wNotFound = await fetch(`${baseUrl}/api/weights/00000000-0000-4000-8000-000000000099`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ weightGrams: 4800 }),
+    });
+    assert.equal(wNotFound.status, 404);
+
     const wDel = await fetch(`${baseUrl}/api/weights/${createdW.id}`, { method: 'DELETE' });
     assert.equal(wDel.status, 200);
     weightsBody = (await (await fetch(`${baseUrl}/api/weights`)).json()) as typeof weightsBody;

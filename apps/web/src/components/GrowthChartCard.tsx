@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { ChartConfiguration, LegendItem, TooltipItem } from 'chart.js';
 import {
   WHO_CURVE_PERCENTILES,
@@ -11,6 +11,7 @@ import {
   lbsOzToGrams,
   whoGirlsWeightGramsAtPercentile,
   type ChildProfile,
+  type GrowthPoint,
   type IntakeGuideline,
   type WeightLog,
 } from '@po/shared';
@@ -23,7 +24,7 @@ import {
   toLocalDateInputValue,
   type VolUnit,
 } from '../lib/format';
-import { useCreateWeight, useDeleteWeight } from '../lib/queries';
+import { useCreateWeight, useDeleteWeight, useUpdateWeight } from '../lib/queries';
 import { ChartCanvas, type WhoCurveLabelsOptions } from './ChartCanvas';
 
 interface GrowthChartCardProps {
@@ -82,7 +83,10 @@ export function GrowthChartCard({
   );
   const [zoomMode, setZoomMode] = useState<ZoomMode>('zoom');
   const [loggerOpen, setLoggerOpen] = useState(false);
+  const [editingWeightId, setEditingWeightId] = useState<string | null>(null);
+  const [editingOrigDateKey, setEditingOrigDateKey] = useState<string | null>(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
+  const loggerRef = useRef<HTMLFormElement | null>(null);
 
   // Logger form state
   const [inputUnit, setInputUnit] = useState<WeightDisplayUnit>(weightUnit);
@@ -95,7 +99,9 @@ export function GrowthChartCard({
   const [formError, setFormError] = useState<string | null>(null);
 
   const createWeightMut = useCreateWeight();
+  const updateWeightMut = useUpdateWeight();
   const deleteWeightMut = useDeleteWeight();
+  const isSaving = createWeightMut.isPending || updateWeightMut.isPending;
 
   const palette = getChartPalette(isDark);
   const trend = useMemo(
@@ -112,12 +118,14 @@ export function GrowthChartCard({
   };
 
   const openLogger = () => {
-    if (loggerOpen) {
+    if (loggerOpen && !editingWeightId) {
       setLoggerOpen(false);
       return;
     }
     const baseGrams = latest?.weightGrams ?? 4624;
     const { lbs, oz } = gramsToLbsOz(baseGrams);
+    setEditingWeightId(null);
+    setEditingOrigDateKey(null);
     setInputUnit(weightUnit);
     setGramsStr(String(baseGrams));
     setLbsStr(String(lbs));
@@ -127,6 +135,26 @@ export function GrowthChartCard({
     setNote('');
     setFormError(null);
     setLoggerOpen(true);
+  };
+
+  const openEditWeight = (pt: GrowthPoint) => {
+    const { lbs, oz } = gramsToLbsOz(pt.weightGrams);
+    const normalizedSource: WeightSource =
+      pt.source === 'clinic' || pt.source === 'nicu' ? pt.source : 'home_scale';
+    setEditingWeightId(pt.id);
+    setEditingOrigDateKey(pt.dateKey);
+    setInputUnit(weightUnit);
+    setGramsStr(String(pt.weightGrams));
+    setLbsStr(String(lbs));
+    setOzStr(oz.toFixed(1));
+    setDateStr(pt.dateKey);
+    setSource(normalizedSource);
+    setNote(pt.note ?? '');
+    setFormError(null);
+    setLoggerOpen(true);
+    window.requestAnimationFrame(() => {
+      loggerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
   };
 
   const handleSwitchInputUnit = (next: WeightDisplayUnit) => {
@@ -185,12 +213,24 @@ export function GrowthChartCard({
         : new Date(`${dateStr}T12:00:00`).toISOString();
 
     try {
-      await createWeightMut.mutateAsync({
-        weightGrams: previewGrams,
-        measuredAt,
-        source,
-        note: note.trim() || null,
-      });
+      if (editingWeightId) {
+        const patch = {
+          weightGrams: previewGrams,
+          source,
+          note: note.trim() || null,
+          ...(dateStr !== editingOrigDateKey ? { measuredAt } : {}),
+        };
+        await updateWeightMut.mutateAsync({ id: editingWeightId, patch });
+        setEditingWeightId(null);
+        setEditingOrigDateKey(null);
+      } else {
+        await createWeightMut.mutateAsync({
+          weightGrams: previewGrams,
+          measuredAt,
+          source,
+          note: note.trim() || null,
+        });
+      }
       setNote('');
       setLoggerOpen(false);
     } catch (err) {
@@ -234,40 +274,57 @@ export function GrowthChartCard({
     }));
 
     const curveColor = (pct: number) => {
-      if (pct === 50) return isDark ? 'rgba(190, 200, 212, 0.58)' : 'rgba(90, 102, 117, 0.55)';
-      return isDark ? 'rgba(148, 163, 184, 0.3)' : 'rgba(100, 116, 139, 0.28)';
+      if (pct === 50) return isDark ? 'rgba(226, 232, 240, 0.85)' : 'rgba(51, 65, 85, 0.78)';
+      if (pct === 25 || pct === 75) {
+        return isDark ? 'rgba(203, 213, 225, 0.65)' : 'rgba(71, 85, 105, 0.58)';
+      }
+      return isDark ? 'rgba(186, 198, 214, 0.52)' : 'rgba(100, 116, 139, 0.48)';
     };
 
-    const whoDatasets = WHO_CURVE_PERCENTILES.map((pct) => ({
-      label: `WHO ${pct}th`,
-      whoLabel: `${pct}th`,
-      data: sampleAges.map((a) => ({
-        x: a,
-        y: toPlotY(whoGirlsWeightGramsAtPercentile(a, pct)),
-      })),
-      borderColor: curveColor(pct),
-      backgroundColor: 'transparent',
-      borderWidth: pct === 50 ? 1.6 : 1.1,
-      borderDash: pct === 50 ? [6, 4] : [3, 3],
-      pointRadius: 0,
-      pointHoverRadius: 0,
-      pointHitRadius: 0,
-      tension: 0.3,
-      fill: false,
-      order: 2,
-    }));
+    const whoDatasets = WHO_CURVE_PERCENTILES.map((pct) => {
+      const fill: number | false = pct === 75 ? 2 : pct === 95 ? 1 : false;
+      const backgroundColor =
+        pct === 75
+          ? isDark
+            ? 'rgba(148, 163, 184, 0.12)'
+            : 'rgba(100, 116, 139, 0.09)'
+          : pct === 95
+            ? isDark
+              ? 'rgba(148, 163, 184, 0.06)'
+              : 'rgba(100, 116, 139, 0.045)'
+            : 'transparent';
+
+      return {
+        label: `WHO ${pct}th`,
+        whoLabel: `${pct}th`,
+        data: sampleAges.map((a) => ({
+          x: a,
+          y: toPlotY(whoGirlsWeightGramsAtPercentile(a, pct)),
+        })),
+        borderColor: curveColor(pct),
+        backgroundColor,
+        borderWidth: pct === 50 ? 2 : pct === 25 || pct === 75 ? 1.5 : 1.4,
+        borderDash: pct === 50 ? [7, 4] : pct === 25 || pct === 75 ? [4, 3] : [2, 3],
+        pointRadius: 0,
+        pointHoverRadius: 0,
+        pointHitRadius: 0,
+        tension: 0.3,
+        fill,
+        order: 2,
+      };
+    });
 
     const childDataset = {
       label: `${child.name}'s Weight`,
       data: childPoints,
       borderColor: palette.digested,
       backgroundColor: palette.digested,
-      borderWidth: 2.5,
-      pointRadius: 4.5,
-      pointHoverRadius: 6.5,
+      borderWidth: 3,
+      pointRadius: 5,
+      pointHoverRadius: 7,
       pointBackgroundColor: palette.digested,
       pointBorderColor: isDark ? '#181b1f' : '#ffffff',
-      pointBorderWidth: 1.5,
+      pointBorderWidth: 2,
       tension: 0.15,
       fill: false,
       order: 1,
@@ -291,7 +348,7 @@ export function GrowthChartCard({
 
     const whoPluginOpts: WhoCurveLabelsOptions = {
       enabled: true,
-      textColor: palette.muted,
+      textColor: isDark ? '#cbd5e1' : '#334155',
       highlightColor: palette.text,
     };
 
@@ -304,7 +361,7 @@ export function GrowthChartCard({
         responsive: true,
         maintainAspectRatio: false,
         layout: {
-          padding: { right: 38, top: 6 },
+          padding: { right: 42, top: 6 },
         },
         interaction: {
           mode: 'nearest',
@@ -450,12 +507,15 @@ export function GrowthChartCard({
 
       {loggerOpen && (
         <form
+          ref={loggerRef}
           className="growth-logger"
-          aria-label="Log daily weight"
+          aria-label={editingWeightId ? 'Edit weigh-in' : 'Log daily weight'}
           onSubmit={(e) => void handleSave(e)}
         >
           <div className="growth-logger-top">
-            <span className="growth-logger-title">Record Weigh-in</span>
+            <span className="growth-logger-title">
+              {editingWeightId ? 'Edit Weigh-in' : 'Record Weigh-in'}
+            </span>
             <div className="mini-segmented" role="group" aria-label="Weight input unit">
               <button
                 type="button"
@@ -619,16 +679,20 @@ export function GrowthChartCard({
             <button
               type="button"
               className="btn-secondary"
-              onClick={() => setLoggerOpen(false)}
+              onClick={() => {
+                setEditingWeightId(null);
+                setEditingOrigDateKey(null);
+                setLoggerOpen(false);
+              }}
             >
               Cancel
             </button>
             <button
               type="submit"
               className="btn-primary"
-              disabled={createWeightMut.isPending}
+              disabled={isSaving}
             >
-              {createWeightMut.isPending ? 'Saving…' : 'Save Weigh-in'}
+              {isSaving ? 'Saving…' : editingWeightId ? 'Save Changes' : 'Save Weigh-in'}
             </button>
           </div>
         </form>
@@ -720,7 +784,14 @@ export function GrowthChartCard({
           </div>
           <div className="growth-history-list">
             {visibleHistory.map((pt) => (
-              <div key={pt.id} className="growth-history-item">
+              <div
+                key={pt.id}
+                className={
+                  editingWeightId === pt.id
+                    ? 'growth-history-item is-editing'
+                    : 'growth-history-item'
+                }
+              >
                 <div className="growth-history-main">
                   <span className="growth-history-date">{formatShortDate(pt.dateKey)}</span>
                   <strong className="growth-history-wt">
@@ -748,6 +819,14 @@ export function GrowthChartCard({
                 </div>
                 <div className="growth-history-right">
                   {pt.note && <span className="web-feed-note">{pt.note}</span>}
+                  <button
+                    type="button"
+                    className="feed-action-btn"
+                    aria-label={`Edit weigh-in on ${formatShortDate(pt.dateKey)}`}
+                    onClick={() => openEditWeight(pt)}
+                  >
+                    Edit
+                  </button>
                   {weights.length > 1 && (
                     <button
                       type="button"
