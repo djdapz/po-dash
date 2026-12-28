@@ -113,8 +113,25 @@ describe('@po/shared hourly usual-intake profile', () => {
     assert.ok(b2pm.smoothMl > 110 && b2pm.smoothMl < 120, `Expected ~115 mL at 2 PM, got ${b2pm.smoothMl}`);
     assert.ok(b2am.smoothMl > 75 && b2am.smoothMl < 85, `Expected ~80 mL at 2 AM, got ${b2am.smoothMl}`);
     assert.equal(b2pm.directCount, 7);
-    assert.equal(b2pm.suggestedPourMl, 120);
-    assert.equal(b2am.suggestedPourMl, 85);
+    assert.equal(b2pm.suggestedPourMl, 120); // 115 + 5 -> 120 mL (4.0 oz)
+    assert.equal(b2am.suggestedPourMl, 90);  // 80 + 5 -> 90 mL (3.0 oz)
+  });
+
+  it('sizes suggested bottles from the 80th percentile high end instead of the average', () => {
+    const raw = [
+      makeFeed('00000000-0000-4000-8000-000000000501', '2026-12-16T20:00:00.000Z', 125, 30), // 95 mL PO
+      makeFeed('00000000-0000-4000-8000-000000000502', '2026-12-17T20:00:00.000Z', 125, 20), // 105 mL PO
+      makeFeed('00000000-0000-4000-8000-000000000503', '2026-12-18T20:00:00.000Z', 125, 15), // 110 mL PO
+      makeFeed('00000000-0000-4000-8000-000000000504', '2026-12-19T20:00:00.000Z', 125, 0),  // 125 mL PO
+      makeFeed('00000000-0000-4000-8000-000000000505', '2026-12-20T20:00:00.000Z', 125, 0),  // 125 mL PO
+    ];
+    const { feeds, daily } = computeFeedAndDailyMetrics(raw);
+    const profile = computeHourlyIntakeProfile(feeds, daily, TEST_CHILD.timezone, { days: 7 });
+    const b2pm = profile.buckets[hourToSlotIndex(14, 7)];
+
+    assert.ok(b2pm.smoothMl < 115, `Mean should be ~112 mL, got ${b2pm.smoothMl}`);
+    assert.equal(b2pm.nearbyP80Ml, 125);
+    assert.equal(b2pm.suggestedPourMl, 135); // 125 + 5 -> 135 mL (4.5 oz), NOT 120 mL!
   });
 
   it('smoothly wraps overnight feeds across midnight (11 PM and 1 AM blend at 12 AM)', () => {

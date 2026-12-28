@@ -149,9 +149,9 @@ describe('@po/shared next feed recommendation', () => {
     assert.equal(rec.usuallyFinishesBottle, true);
     assert.equal(rec.finishCount, 3);
     assert.equal(rec.nearbyCount, 3);
-    assert.equal(rec.recommendedMl, 135); // 120 mL (4 oz) + 15 mL nudge for 3h 45m (> 3h 30m) gap
+    assert.equal(rec.recommendedMl, 150); // p80=120 + 5 -> 135 mL (4.5 oz) + 15 mL long-gap nudge = 150 mL
     assert.equal(rec.gapAdjustmentMl, 15);
-    assert.equal(rec.offerExtraOzMl, 165); // +30 mL (+1 oz)
+    assert.equal(rec.offerExtraOzMl, 180); // +30 mL (+1 oz)
   });
 
   it('rounds 110 mL usual intake up to a full 120 mL (4 oz) bottle without over-indexing on normal gaps', () => {
@@ -172,6 +172,27 @@ describe('@po/shared next feed recommendation', () => {
     assert.equal(rec.gapAdjustmentMl, 0);
     assert.equal(rec.recommendedMl, 120); // full 4 oz bottle!
     assert.equal(rec.usuallyFinishesBottle, false);
+  });
+
+  it('pushes mixed feeds (avg ~110 mL, p80 125 mL) to 135 mL (4.5 oz) to avoid re-warming', () => {
+    const raw = [
+      makeFeed('00000000-0000-4000-8000-000000000301', '2026-12-24T16:30:00-06:00', '2026-12-24', 125, 30), // 95
+      makeFeed('00000000-0000-4000-8000-000000000302', '2026-12-25T16:30:00-06:00', '2026-12-25', 125, 20), // 105
+      makeFeed('00000000-0000-4000-8000-000000000303', '2026-12-26T16:30:00-06:00', '2026-12-26', 125, 0),  // 125
+      makeFeed('00000000-0000-4000-8000-000000000304', '2026-12-27T16:30:00-06:00', '2026-12-27', 125, 0),  // 125
+      makeFeed('00000000-0000-4000-8000-000000000305', '2026-12-28T13:30:00-06:00', '2026-12-28', 125, 20), // 105, 3h gap
+    ];
+    const { feeds, daily } = computeFeedAndDailyMetrics(raw);
+    const rec = computeNextFeedRecommendation({
+      child: CHILD,
+      feeds,
+      daily,
+      now: new Date('2026-12-28T16:30:00-06:00'),
+    });
+
+    assert.equal(rec.gapAdjustmentMl, 0);
+    assert.equal(rec.highEndMl, 125);
+    assert.equal(rec.recommendedMl, 135); // 4.5 oz push bottle!
   });
 
   it('handles empty feed history cleanly', () => {

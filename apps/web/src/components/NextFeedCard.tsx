@@ -78,7 +78,9 @@ export function NextFeedCard({
   const metaParts: string[] = [];
   metaParts.push(
     rec.usedHistory
-      ? `7d usual: ~${formatVol(rec.baseUsualMl, volUnit)}`
+      ? rec.highEndMl > rec.baseUsualMl + 2
+        ? `7d high end: ${formatVol(rec.highEndMl, volUnit)} (avg ${formatVol(rec.baseUsualMl, volUnit)})`
+        : `7d usual: ~${formatVol(rec.baseUsualMl, volUnit)}`
       : `Default bottle: ${formatVol(rec.baseUsualMl, volUnit)}`
   );
   if (rec.gapAdjustmentMl !== 0) {

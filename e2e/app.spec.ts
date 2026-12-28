@@ -601,17 +601,17 @@ test('predicts next feed timing, suggests +1 oz when bottles are finished, and p
   await expect(extraChip).toBeVisible();
   await expect(card.getByText(/Usually finishes bottles around/)).toBeVisible();
 
-  // Tap +1 oz chip -> bottle switches from 120 mL (4 oz) to 150 mL (5 oz), then tap +5 -> 155 mL
+  // Tap +1 oz chip -> bottle switches from 135 mL (4.5 oz push target) to 165 mL, then tap +5 -> 170 mL
   await extraChip.click();
-  await expect(card.locator('.next-feed-vol-val')).toHaveText('150 mL');
+  await expect(card.locator('.next-feed-vol-val')).toHaveText('165 mL');
   await card.getByRole('button', { name: 'Increase suggested bottle by 5 ml' }).click();
-  await expect(card.locator('.next-feed-vol-val')).toHaveText('155 mL');
+  await expect(card.locator('.next-feed-vol-val')).toHaveText('170 mL');
 
-  // Tap Log This Feed -> navigates to /#/log pre-filled with 155 mL and timer NOT running
-  await card.getByRole('button', { name: /Log This Feed \(155 mL\)/ }).click();
+  // Tap Log This Feed -> navigates to /#/log pre-filled with 170 mL and timer NOT running
+  await card.getByRole('button', { name: /Log This Feed \(170 mL\)/ }).click();
   await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
-  await expect(page.locator('#input-bottle-ml')).toHaveValue('155');
-  await expect(page.getByText('Suggested 155 mL')).toBeVisible();
+  await expect(page.locator('#input-bottle-ml')).toHaveValue('170');
+  await expect(page.getByText('Suggested 170 mL')).toBeVisible();
   await expect(page.getByText('Feed timer running')).toHaveCount(0);
   expect(errors).toEqual([]);
 });

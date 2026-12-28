@@ -30,6 +30,20 @@ export function circularHourDistance(a: number, b: number): number {
   return Math.min(d, 24 - d);
 }
 
+function percentileSorted(sortedAsc: number[], q: number): number {
+  if (!sortedAsc.length) return 0;
+  if (sortedAsc.length === 1) return sortedAsc[0];
+  const pos = (sortedAsc.length - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sortedAsc[lo];
+  return sortedAsc[lo] + (sortedAsc[hi] - sortedAsc[lo]) * (pos - lo);
+}
+
+export function ceilToHalfOzMl(ml: number): number {
+  return Math.max(30, Math.ceil(ml / 15) * 15);
+}
+
 export interface HourlyFeedSample {
   id: string;
   cycleDate: string;
@@ -49,12 +63,14 @@ export interface HourlyIntakeBucket {
   smoothMl: number;
   smoothLowMl: number;
   smoothHighMl: number;
+  pushTargetMl: number;
   suggestedPourMl: number;
   directCount: number;
   directAvgMl: number | null;
   nearbyCount: number;
   nearbyMinMl: number | null;
   nearbyMaxMl: number | null;
+  nearbyP80Ml: number | null;
 }
 
 export interface HourlyIntakeProfile {
@@ -167,12 +183,18 @@ export function computeHourlyIntakeProfile(
     const nearby = samples.filter(
       (s) => circularHourDistance(s.localHourDecimal, hour) <= HOURLY_NEARBY_WINDOW_HOURS
     );
-    const nearbyMinMl = nearby.length ? Math.min(...nearby.map((x) => x.amountPO)) : null;
-    const nearbyMaxMl = nearby.length ? Math.max(...nearby.map((x) => x.amountPO)) : null;
+    const sortedNearbyPo = nearby.map((x) => x.amountPO).sort((a, b) => a - b);
+    const nearbyMinMl = sortedNearbyPo.length ? sortedNearbyPo[0] : null;
+    const nearbyMaxMl = sortedNearbyPo.length ? sortedNearbyPo[sortedNearbyPo.length - 1] : null;
+    const nearbyP80Ml = sortedNearbyPo.length ? percentileSorted(sortedNearbyPo, 0.8) : null;
 
-    const buffered = Math.round((smoothMl + 5) / 5) * 5;
-    const minCeil = Math.ceil(smoothMl / 5) * 5;
-    const suggestedPourMl = Math.max(minCeil, buffered);
+    // Size bottles for her upper end (80th percentile) + 5 mL headroom rounded to 0.5 oz (15 mL)
+    // so we don't have to warm extra milk mid-feed and gently push volume.
+    const highEndMl =
+      sortedNearbyPo.length >= 2 && nearbyP80Ml !== null
+        ? Math.max(smoothMl, nearbyP80Ml)
+        : Math.max(smoothMl, Math.min(smoothHighMl, smoothMl + 20));
+    const suggestedPourMl = ceilToHalfOzMl(highEndMl + 5);
 
     buckets.push({
       slotIndex,
@@ -182,12 +204,14 @@ export function computeHourlyIntakeProfile(
       smoothMl: Math.round(smoothMl * 10) / 10,
       smoothLowMl: Math.round(smoothLowMl * 10) / 10,
       smoothHighMl: Math.round(smoothHighMl * 10) / 10,
+      pushTargetMl: Math.round(highEndMl * 10) / 10,
       suggestedPourMl,
       directCount: direct.length,
       directAvgMl: directAvgMl === null ? null : Math.round(directAvgMl * 10) / 10,
       nearbyCount: nearby.length,
       nearbyMinMl: nearbyMinMl === null ? null : Math.round(nearbyMinMl * 10) / 10,
       nearbyMaxMl: nearbyMaxMl === null ? null : Math.round(nearbyMaxMl * 10) / 10,
+      nearbyP80Ml: nearbyP80Ml === null ? null : Math.round(nearbyP80Ml * 10) / 10,
     });
   }
 

@@ -10,6 +10,7 @@ import {
 import {
   HOURLY_LOOKBACK_DAYS,
   HOURLY_NEARBY_WINDOW_HOURS,
+  ceilToHalfOzMl,
   circularHourDistance,
   computeHourlyIntakeProfile,
   hourToSlotIndex,
@@ -52,6 +53,7 @@ export interface NextFeedRecommendation {
   remainingPlannedFeeds: number;
   targetHour: number;
   baseUsualMl: number;
+  highEndMl: number;
   usedHistory: boolean;
   gapAdjustmentMl: number;
   recommendedMl: number;
@@ -287,6 +289,7 @@ export function computeNextFeedRecommendation({
     ? hourlyProfile.buckets[hourToSlotIndex(targetHour, dayStartHour)]
     : undefined;
   const baseUsualMl = hourBucket?.smoothMl ?? child.defaultBottleMl;
+  const highEndMl = hourBucket?.pushTargetMl ?? child.defaultBottleMl;
 
   let gapAdjustmentMl = 0;
   if (lastFeedStartMs !== null && Number.isFinite(lastFeedStartMs)) {
@@ -302,8 +305,8 @@ export function computeNextFeedRecommendation({
     }
   }
 
-  // Round up to clean 0.5 oz (15 mL) bottle marks (e.g., 110 mL -> 120 mL / 4.0 oz)
-  const baseBottleMl = Math.ceil(baseUsualMl / 15) * 15;
+  // Push target: 80th percentile of nearby 7d feeds + 5 mL headroom rounded up to 0.5 oz (15 mL)
+  const baseBottleMl = hourBucket ? hourBucket.suggestedPourMl : ceilToHalfOzMl(child.defaultBottleMl + 5);
   const recommendedMl = Math.max(30, baseBottleMl + gapAdjustmentMl);
 
   // Finish-rate check over the last 7 cycle days within ±1.5h of targetHour
@@ -358,6 +361,7 @@ export function computeNextFeedRecommendation({
     remainingPlannedFeeds,
     targetHour,
     baseUsualMl: Math.round(baseUsualMl * 10) / 10,
+    highEndMl: Math.round(highEndMl * 10) / 10,
     usedHistory,
     gapAdjustmentMl,
     recommendedMl,
