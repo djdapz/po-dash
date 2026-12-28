@@ -122,6 +122,7 @@ function AppContent() {
         onClose={() => setReportIssueOpen(false)}
         onCreated={() => setIssueToastText('Saved to backlog')}
         onOpenBacklog={() => handleNavigate('backlog')}
+        hideViewBacklog={route === 'backlog'}
       />
 
       <UndoToast

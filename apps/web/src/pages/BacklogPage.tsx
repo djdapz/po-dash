@@ -28,11 +28,13 @@ const CATEGORY_META: Record<IssueCategory, { label: string; chipClass: string }>
   idea: { label: 'Idea', chipClass: 'web-chip web-chip-good' },
 };
 
-const STATUS_META: Record<IssueStatus, { label: string; chipClass: string }> = {
-  new: { label: 'New', chipClass: 'web-chip' },
-  in_flight: { label: 'In-Flight', chipClass: 'web-chip web-chip-warn' },
-  pushed: { label: 'Pushed', chipClass: 'web-chip web-chip-accent' },
-  verified: { label: 'Verified', chipClass: 'web-chip web-chip-good' },
+const CATEGORY_OPTIONS: IssueCategory[] = ['bug', 'ui', 'idea'];
+
+const STATUS_META: Record<IssueStatus, { label: string }> = {
+  new: { label: 'New' },
+  in_flight: { label: 'In-Flight' },
+  pushed: { label: 'Pushed' },
+  verified: { label: 'Verified' },
 };
 
 const STATUS_ORDER: IssueStatus[] = ['new', 'in_flight', 'pushed', 'verified'];
@@ -75,6 +77,11 @@ export function BacklogPage({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [draftActiveOrder, setDraftActiveOrder] = useState<string[] | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDetails, setEditDetails] = useState('');
+  const [editCategory, setEditCategory] = useState<IssueCategory>('bug');
+  const [editError, setEditError] = useState<string | null>(null);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<DragState | null>(null);
@@ -140,6 +147,41 @@ export function BacklogPage({
     const [moved] = nextOrder.splice(idx, 1);
     nextOrder.splice(targetIdx, 0, moved);
     commitOrderIfChanged(nextOrder, currentOrder);
+  };
+
+  const openEdit = (issue: (typeof issues)[number]) => {
+    setEditingId(issue.id);
+    setEditTitle(issue.title);
+    setEditDetails(issue.details ?? '');
+    setEditCategory(issue.category);
+    setEditError(null);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditError(null);
+  };
+
+  const saveEdit = async (issueId: string) => {
+    const trimmed = editTitle.trim();
+    if (!trimmed) {
+      setEditError('Title is required.');
+      return;
+    }
+    setEditError(null);
+    try {
+      await updateIssueMut.mutateAsync({
+        id: issueId,
+        patch: {
+          title: trimmed,
+          details: editDetails.trim() || null,
+          category: editCategory,
+        },
+      });
+      setEditingId(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Failed to save changes.');
+    }
   };
 
   const handleDragStart = (e: React.PointerEvent<HTMLButtonElement>, issueId: string) => {
@@ -275,23 +317,21 @@ export function BacklogPage({
 
       <main className="card backlog-card">
         <div className="backlog-toolbar">
-          <div className="backlog-filter-scroll">
-            <div className="segmented" role="group" aria-label="Filter backlog issues">
-              {filterTabs.map((tab) => (
-                <button
-                  key={tab.value}
-                  type="button"
-                  className={filter === tab.value ? 'seg-btn active' : 'seg-btn'}
-                  aria-pressed={filter === tab.value}
-                  onClick={() => setFilter(tab.value)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+          <div className="backlog-filter-bar" role="group" aria-label="Filter backlog issues">
+            {filterTabs.map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                className={filter === tab.value ? 'backlog-filter-btn active' : 'backlog-filter-btn'}
+                aria-pressed={filter === tab.value}
+                onClick={() => setFilter(tab.value)}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
           {filter !== 'verified' && activeCount > 1 && (
-            <span className="backlog-hint">Drag ⋮⋮ to prioritize top-down</span>
+            <span className="backlog-hint">Drag ⋮⋮ or use ↑↓ to prioritize</span>
           )}
         </div>
 
@@ -312,6 +352,7 @@ export function BacklogPage({
               const isVerified = issue.status === 'verified';
               const activeIdx = isVerified ? -1 : activeIssues.findIndex((i) => i.id === issue.id);
               const isDragging = draggingId === issue.id;
+              const isEditing = editingId === issue.id;
 
               return (
                 <article
@@ -319,128 +360,199 @@ export function BacklogPage({
                   data-open-issue-id={isVerified ? undefined : issue.id}
                   className={[
                     'backlog-item',
-                    isVerified ? 'is-done' : '',
+                    isVerified ? 'is-done is-verified-row' : '',
                     isDragging ? 'is-dragging' : '',
                   ]
                     .filter(Boolean)
                     .join(' ')}
                   style={isDragging ? { transform: `translateY(${dragOffsetY}px)` } : undefined}
                 >
-                  <div className="backlog-item-head">
-                    <div className="web-feed-tags">
-                      {!isVerified && (
-                        <button
-                          type="button"
-                          className="backlog-drag-handle"
-                          aria-label={`Drag to reorder ${issue.title}`}
-                          title="Drag to reorder"
-                          onPointerDown={(e) => handleDragStart(e, issue.id)}
-                          onPointerMove={handleDragMove}
-                          onPointerUp={handleDragEnd}
-                          onPointerCancel={handleDragEnd}
+                  {!isVerified && (
+                    <div className="backlog-rail">
+                      <button
+                        type="button"
+                        className="backlog-drag-handle"
+                        aria-label={`Drag to reorder ${issue.title}`}
+                        title="Drag to reorder"
+                        onPointerDown={(e) => handleDragStart(e, issue.id)}
+                        onPointerMove={handleDragMove}
+                        onPointerUp={handleDragEnd}
+                        onPointerCancel={handleDragEnd}
+                      >
+                        <svg
+                          viewBox="0 0 16 16"
+                          width="15"
+                          height="15"
+                          fill="currentColor"
+                          aria-hidden="true"
                         >
-                          <svg
-                            viewBox="0 0 16 16"
-                            width="14"
-                            height="14"
-                            fill="currentColor"
-                            aria-hidden="true"
-                          >
-                            <circle cx="5.5" cy="3.5" r="1.25" />
-                            <circle cx="10.5" cy="3.5" r="1.25" />
-                            <circle cx="5.5" cy="8" r="1.25" />
-                            <circle cx="10.5" cy="8" r="1.25" />
-                            <circle cx="5.5" cy="12.5" r="1.25" />
-                            <circle cx="10.5" cy="12.5" r="1.25" />
-                          </svg>
-                        </button>
-                      )}
-                      {!isVerified && activeIdx >= 0 && (
+                          <circle cx="5.5" cy="3.5" r="1.25" />
+                          <circle cx="10.5" cy="3.5" r="1.25" />
+                          <circle cx="5.5" cy="8" r="1.25" />
+                          <circle cx="10.5" cy="8" r="1.25" />
+                          <circle cx="5.5" cy="12.5" r="1.25" />
+                          <circle cx="10.5" cy="12.5" r="1.25" />
+                        </svg>
+                      </button>
+                      {activeIdx >= 0 && (
                         <span className="backlog-rank-badge" aria-label={`Priority ${activeIdx + 1}`}>
                           #{activeIdx + 1}
                         </span>
                       )}
-                      <span className={cat.chipClass}>{cat.label}</span>
-                      <span className={statusMeta.chipClass}>{statusMeta.label}</span>
                     </div>
-                    <div className="backlog-item-actions">
-                      {!isVerified && activeCount > 1 && (
-                        <>
-                          <button
-                            type="button"
-                            className="feed-action-btn backlog-nudge-btn"
-                            aria-label={`Move up ${issue.title}`}
-                            title="Move up"
-                            disabled={activeIdx <= 0 || reorderIssueMut.isPending}
-                            onClick={() => nudgeIssue(issue.id, -1)}
-                          >
-                            ↑
+                  )}
+
+                  <div className="backlog-body">
+                    {isEditing ? (
+                      <form
+                        className="backlog-edit-form"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void saveEdit(issue.id);
+                        }}
+                      >
+                        {editError && (
+                          <div className="web-error-text" role="alert">
+                            {editError}
+                          </div>
+                        )}
+                        <div className="log-chips" role="group" aria-label="Edit issue category">
+                          {CATEGORY_OPTIONS.map((opt) => (
+                            <button
+                              key={opt}
+                              type="button"
+                              className={editCategory === opt ? 'log-chip active' : 'log-chip'}
+                              aria-pressed={editCategory === opt}
+                              onClick={() => setEditCategory(opt)}
+                            >
+                              {CATEGORY_META[opt].label}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          className="modal-input"
+                          maxLength={240}
+                          aria-label="Edit issue title"
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                        />
+                        <textarea
+                          rows={2}
+                          className="modal-input"
+                          maxLength={4000}
+                          aria-label="Edit issue details"
+                          placeholder="Details (optional)"
+                          value={editDetails}
+                          onChange={(e) => setEditDetails(e.target.value)}
+                        />
+                        <div className="backlog-edit-actions">
+                          <button type="button" className="btn-secondary" onClick={cancelEdit}>
+                            Cancel
                           </button>
                           <button
-                            type="button"
-                            className="feed-action-btn backlog-nudge-btn"
-                            aria-label={`Move down ${issue.title}`}
-                            title="Move down"
-                            disabled={activeIdx >= activeCount - 1 || reorderIssueMut.isPending}
-                            onClick={() => nudgeIssue(issue.id, 1)}
+                            type="submit"
+                            className="btn-primary"
+                            disabled={updateIssueMut.isPending}
                           >
-                            ↓
+                            {updateIssueMut.isPending ? 'Saving…' : 'Save'}
                           </button>
-                        </>
-                      )}
-                      {issue.status === 'pushed' && (
-                        <button
-                          type="button"
-                          className="feed-action-btn backlog-verify-btn"
-                          disabled={updateIssueMut.isPending}
-                          onClick={() =>
-                            updateIssueMut.mutate({
-                              id: issue.id,
-                              patch: { status: 'verified' },
-                            })
-                          }
-                        >
-                          Verify ✓
-                        </button>
-                      )}
-                      <select
-                        className="backlog-status-select"
-                        aria-label={`Status for ${issue.title}`}
-                        value={issue.status}
-                        disabled={updateIssueMut.isPending}
-                        onChange={(e) =>
-                          updateIssueMut.mutate({
-                            id: issue.id,
-                            patch: { status: e.target.value as IssueStatus },
-                          })
-                        }
-                      >
-                        {STATUS_ORDER.map((st) => (
-                          <option key={st} value={st}>
-                            {STATUS_META[st].label}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        className="feed-action-btn feed-action-danger"
-                        disabled={deleteIssueMut.isPending}
-                        onClick={() => deleteIssueMut.mutate(issue.id)}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-
-                  <h3 className="backlog-item-title">{issue.title}</h3>
-                  {issue.details && <p className="backlog-item-details">{issue.details}</p>}
-
-                  <div className="backlog-item-meta">
-                    <span>{formatCreatedAt(issue.createdAt)}</span>
-                    {issue.pagePath && (
+                        </div>
+                      </form>
+                    ) : (
                       <>
-                        <span className="sep">•</span>
-                        <span className="web-chip">{issue.pagePath}</span>
+                        <h3 className="backlog-item-title">{issue.title}</h3>
+                        {issue.details && <p className="backlog-item-details">{issue.details}</p>}
+
+                        <div className="backlog-meta-row">
+                          <div className="web-feed-tags">
+                            <span className={cat.chipClass}>{cat.label}</span>
+                            <span className={`backlog-status-inline is-${issue.status}`}>
+                              <span className="backlog-status-dot" aria-hidden="true" />
+                              {statusMeta.label}
+                            </span>
+                          </div>
+                          <span className="backlog-time-text">{formatCreatedAt(issue.createdAt)}</span>
+                          {issue.pagePath && (
+                            <span className="backlog-path-text">{issue.pagePath}</span>
+                          )}
+                        </div>
+
+                        <div className="backlog-item-actions">
+                          {!isVerified && activeCount > 1 && (
+                            <div className="backlog-nudge-group" role="group" aria-label={`Reorder ${issue.title}`}>
+                              <button
+                                type="button"
+                                className="backlog-nudge-btn"
+                                aria-label={`Move up ${issue.title}`}
+                                title="Move up"
+                                disabled={activeIdx <= 0 || reorderIssueMut.isPending}
+                                onClick={() => nudgeIssue(issue.id, -1)}
+                              >
+                                ↑
+                              </button>
+                              <button
+                                type="button"
+                                className="backlog-nudge-btn"
+                                aria-label={`Move down ${issue.title}`}
+                                title="Move down"
+                                disabled={activeIdx >= activeCount - 1 || reorderIssueMut.isPending}
+                                onClick={() => nudgeIssue(issue.id, 1)}
+                              >
+                                ↓
+                              </button>
+                            </div>
+                          )}
+                          <select
+                            className="backlog-status-select"
+                            aria-label={`Status for ${issue.title}`}
+                            value={issue.status}
+                            disabled={updateIssueMut.isPending}
+                            onChange={(e) =>
+                              updateIssueMut.mutate({
+                                id: issue.id,
+                                patch: { status: e.target.value as IssueStatus },
+                              })
+                            }
+                          >
+                            {STATUS_ORDER.map((st) => (
+                              <option key={st} value={st}>
+                                {STATUS_META[st].label}
+                              </option>
+                            ))}
+                          </select>
+                          {issue.status === 'pushed' && (
+                            <button
+                              type="button"
+                              className="feed-action-btn backlog-verify-btn"
+                              disabled={updateIssueMut.isPending}
+                              onClick={() =>
+                                updateIssueMut.mutate({
+                                  id: issue.id,
+                                  patch: { status: 'verified' },
+                                })
+                              }
+                            >
+                              Verify ✓
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="feed-action-btn"
+                            aria-label={`Edit ${issue.title}`}
+                            onClick={() => openEdit(issue)}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="feed-action-btn feed-action-danger backlog-delete-btn"
+                            disabled={deleteIssueMut.isPending}
+                            onClick={() => deleteIssueMut.mutate(issue.id)}
+                          >
+                            Delete
+                          </button>
+                        </div>
                       </>
                     )}
                   </div>

@@ -8,6 +8,7 @@ interface ReportIssueModalProps {
   onClose: () => void;
   onCreated: (issue: AppIssue) => void;
   onOpenBacklog: () => void;
+  hideViewBacklog?: boolean;
 }
 
 const CATEGORY_OPTIONS: Array<{ value: IssueCategory; label: string }> = [
@@ -21,6 +22,7 @@ export function ReportIssueModal({
   onClose,
   onCreated,
   onOpenBacklog,
+  hideViewBacklog = false,
 }: ReportIssueModalProps) {
   const createIssueMut = useCreateIssue();
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -158,16 +160,20 @@ export function ReportIssueModal({
           </div>
 
           <div className="modal-actions">
-            <button
-              type="button"
-              className="footer-restore-btn"
-              onClick={() => {
-                onClose();
-                onOpenBacklog();
-              }}
-            >
-              View Backlog
-            </button>
+            {!hideViewBacklog ? (
+              <button
+                type="button"
+                className="footer-restore-btn"
+                onClick={() => {
+                  onClose();
+                  onOpenBacklog();
+                }}
+              >
+                View Backlog
+              </button>
+            ) : (
+              <span />
+            )}
             <div className="modal-actions-right">
               <button type="button" className="btn-secondary" onClick={onClose}>
                 Cancel

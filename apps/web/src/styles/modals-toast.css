@@ -26,7 +26,7 @@
   overflow-y: auto;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.28);
   display: flex;
   flex-direction: column;
@@ -52,9 +52,11 @@
   border: none;
   background: var(--bg-subtle);
   color: var(--text-secondary);
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-pill);
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: var(--radius-sm);
   font-size: 1.25rem;
   line-height: 1;
   cursor: pointer;
@@ -102,7 +104,8 @@
 }
 
 .modal-input:focus {
-  outline: 2px solid var(--accent-soft);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
   border-color: var(--accent);
 }
 
@@ -113,6 +116,13 @@
   gap: 10px;
   padding: 12px 18px 16px;
   border-top: 1px solid var(--border-subtle);
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  .modal-actions-right .btn-secondary,
+  .modal-actions-right .btn-primary {
+    min-height: 44px;
+  }
 }
 
 .modal-actions-right {
