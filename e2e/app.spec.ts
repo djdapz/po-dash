@@ -364,3 +364,59 @@ test('resets log form to defaults after submit and guards against double submiss
   await page.getByLabel(/Amount Not Finished/).fill('5');
   await expect(page.getByRole('button', { name: 'Log Feed' })).toBeEnabled();
 });
+
+test('tracks daily weights on the WHO growth chart and updates intake goals', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  await page.goto('/');
+  const growthCard = page.locator('#growth-chart-card');
+  await expect(growthCard.getByRole('heading', { name: 'Weight & Growth' })).toBeVisible();
+  await expect(growthCard.getByRole('img', { name: 'WHO Girls Weight-for-Age growth chart' })).toBeVisible();
+  await expect(growthCard.getByText('4,624 g').first()).toBeVisible();
+
+  // Backfill an earlier clinic weigh-in — should NOT overwrite latest weight
+  await growthCard.getByRole('button', { name: '+ Log Weight' }).click();
+  await growthCard.getByLabel('Log weight in grams').fill('4450');
+  await growthCard.getByLabel('Weigh-in date').fill('2026-12-12');
+  await growthCard.getByRole('button', { name: 'Doctor / Clinic' }).click();
+  await growthCard.getByLabel('Weight note').fill('2-mo checkup');
+  await growthCard.getByRole('button', { name: 'Save Weigh-in' }).click();
+
+  await expect(growthCard.getByText('2-mo checkup')).toBeVisible();
+  await expect(growthCard.getByText('Clinic')).toBeVisible();
+  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('4,624 g');
+
+  // Log a newer weight in lb & oz (11 lb 0 oz = 4990 g) and confirm goal preview + live Hero update
+  await growthCard.getByRole('button', { name: '+ Log Weight' }).click();
+  await growthCard.getByRole('group', { name: 'Weight input unit' }).getByRole('button', { name: 'lb & oz' }).click();
+  await growthCard.getByLabel('Weight pounds').fill('11');
+  await growthCard.getByLabel('Weight ounces').fill('0');
+  await expect(growthCard.locator('.growth-goal-preview')).toContainText('4,990 g');
+  await expect(growthCard.locator('.growth-goal-preview')).toContainText('660–825 mL');
+  await growthCard.getByRole('button', { name: 'Save Weigh-in' }).click();
+
+  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('4,990 g');
+  await expect(growthCard.getByText(/g\/day/)).toBeVisible();
+  await expect(growthCard.getByText(/%ile/)).toBeVisible();
+
+  // Hero weight pill and daily intake goals updated automatically
+  await expect(page.getByRole('button', { name: /4990 g/ })).toBeVisible();
+  await expect(page.getByText(/660–825 mL/).first()).toBeVisible();
+  await expect(page.getByText(/446–558 kcal/).first()).toBeVisible();
+
+  // Toggle lb display and 0–6m range cleanly
+  await growthCard.getByRole('group', { name: 'Weight display unit' }).getByRole('button', { name: 'lb' }).click();
+  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('11 lb 0.0 oz');
+  await growthCard.getByRole('group', { name: 'Growth chart age range' }).getByRole('button', { name: '0–6m' }).click();
+
+  // Reload confirms persistence of all 3 weigh-ins and updated goals
+  await page.reload();
+  await expect(growthCard.getByText('Weigh-in History (3)')).toBeVisible();
+  await expect(page.getByRole('button', { name: /4990 g/ })).toBeVisible();
+  await expect(page.getByText(/660–825 mL/).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});

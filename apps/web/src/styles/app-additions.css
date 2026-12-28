@@ -711,3 +711,228 @@
   border-radius: 2px;
   background: var(--status-warn, #d97706);
 }
+
+/* Weight & Growth Chart Card */
+.hero-growth-jump {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.growth-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.growth-header {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.growth-header-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.growth-log-btn {
+  padding: 6px 12px;
+  font-size: var(--text-xs);
+  min-height: 32px;
+  white-space: nowrap;
+}
+
+.growth-logger {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.growth-logger-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.growth-logger-title {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.growth-logger-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .growth-logger-grid {
+    grid-template-columns: 1.2fr 0.8fr;
+  }
+}
+
+.growth-grams-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.growth-grams-row .modal-input {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.growth-source-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.growth-note-input {
+  font-size: var(--text-sm);
+  padding: 8px 10px;
+}
+
+.growth-goal-preview {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  background: var(--status-good-soft);
+  border: 1px solid var(--status-good-border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+
+.growth-goal-preview strong {
+  color: var(--text-primary);
+}
+
+.growth-logger-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.growth-stats-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 520px) {
+  .growth-stats-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.growth-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+.growth-stat-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.growth-stat-val {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.growth-stat-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.growth-chart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.growth-chart-legend-note {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.growth-history {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.growth-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.growth-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.growth-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+}
+
+.growth-history-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.growth-history-date {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  min-width: 48px;
+}
+
+.growth-history-wt {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.growth-history-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}

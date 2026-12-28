@@ -53,6 +53,12 @@ export interface FortBarLabelsOptions {
   mutedColor?: string;
 }
 
+export interface WhoCurveLabelsOptions {
+  enabled: boolean;
+  textColor?: string;
+  highlightColor?: string;
+}
+
 const CHART_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 const targetRangeBandPlugin: Plugin = {
@@ -258,6 +264,63 @@ const fortBarLabelsPlugin: Plugin = {
   },
 };
 
+const whoCurveLabelsPlugin: Plugin = {
+  id: 'whoCurveLabels',
+  afterDatasetsDraw(chart) {
+    const opts = (chart.options.plugins as Record<string, unknown> | undefined)
+      ?.whoCurveLabels as WhoCurveLabelsOptions | undefined;
+    if (!opts?.enabled) return;
+    const { chartArea, ctx } = chart;
+    if (!chartArea) return;
+
+    const candidates: Array<{ label: string; y: number; isHighlight: boolean }> = [];
+    chart.data.datasets.forEach((ds, idx) => {
+      const dsAny = ds as { whoLabel?: string; label?: string };
+      const label =
+        dsAny.whoLabel ||
+        (typeof dsAny.label === 'string' && dsAny.label.startsWith('WHO ')
+          ? dsAny.label.slice(4)
+          : '');
+      if (!label) return;
+      const meta = chart.getDatasetMeta(idx);
+      if (!meta || meta.hidden || !meta.data.length) return;
+      for (let i = meta.data.length - 1; i >= 0; i--) {
+        const pt = meta.data[i];
+        if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+        if (pt.x <= chartArea.right + 2 && pt.x >= chartArea.left - 2) {
+          candidates.push({
+            label,
+            y: Math.max(chartArea.top + 8, Math.min(chartArea.bottom - 8, pt.y)),
+            isHighlight: label === '50th',
+          });
+          break;
+        }
+      }
+    });
+
+    if (!candidates.length) return;
+    // Sort top-to-bottom and nudge apart to avoid label overlap
+    candidates.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < candidates.length; i++) {
+      if (candidates[i].y - candidates[i - 1].y < 11) {
+        candidates[i].y = Math.min(chartArea.bottom - 6, candidates[i - 1].y + 11);
+      }
+    }
+
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (const c of candidates) {
+      ctx.font = c.isHighlight ? `700 10px ${CHART_FONT}` : `500 9.5px ${CHART_FONT}`;
+      ctx.fillStyle = c.isHighlight
+        ? opts.highlightColor ?? opts.textColor ?? '#4a5568'
+        : opts.textColor ?? '#718096';
+      ctx.fillText(c.label, chartArea.right + 5, c.y);
+    }
+    ctx.restore();
+  },
+};
+
 Chart.register(
   BarController,
   BarElement,
@@ -272,7 +335,8 @@ Chart.register(
   targetRangeBandPlugin,
   goalLinesPlugin,
   emesisEpisodeLabelsPlugin,
-  fortBarLabelsPlugin
+  fortBarLabelsPlugin,
+  whoCurveLabelsPlugin
 );
 
 interface ChartCanvasProps {

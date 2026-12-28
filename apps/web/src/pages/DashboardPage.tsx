@@ -15,6 +15,7 @@ import { CarryOverBanner } from '../components/CarryOverBanner';
 import { DailyCharts } from '../components/DailyCharts';
 import { DailySummaryTable } from '../components/DailySummaryTable';
 import { EditFeedModal } from '../components/EditFeedModal';
+import { GrowthChartCard } from '../components/GrowthChartCard';
 import { HeroIntakeCard } from '../components/HeroIntakeCard';
 import { LogCheckWarnings } from '../components/LogCheckWarnings';
 import { TodayFeedsCard } from '../components/TodayFeedsCard';
@@ -202,6 +203,14 @@ export function DashboardPage({
             daily={daily}
             range={range}
             onChangeRange={setRange}
+            volUnit={volUnit}
+            isDark={theme === 'dark'}
+            guideline={guideline}
+          />
+
+          <GrowthChartCard
+            child={child}
+            weights={weights}
             volUnit={volUnit}
             isDark={theme === 'dark'}
             guideline={guideline}

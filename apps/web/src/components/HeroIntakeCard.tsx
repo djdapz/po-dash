@@ -204,6 +204,16 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
                   )}
                 </div>
               ))}
+              <button
+                type="button"
+                className="log-scale-edit-btn hero-growth-jump"
+                onClick={() => {
+                  setOpenDrawer('none');
+                  document.getElementById('growth-chart-card')?.scrollIntoView({ behavior: 'smooth' });
+                }}
+              >
+                View growth chart ↓
+              </button>
             </div>
           )}
         </div>
