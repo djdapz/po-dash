@@ -11,6 +11,7 @@ const app = createApp({
   repo,
   corsOrigins: config.corsOrigins,
   defaultChildSlug: config.defaultChildSlug,
+  readCacheTtlMs: config.readCacheTtlMs,
 });
 
 const server = serve(

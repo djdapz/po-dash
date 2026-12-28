@@ -22,6 +22,7 @@ export interface CreateAppOptions {
   repo: PoRepository;
   corsOrigins: string[];
   defaultChildSlug: string;
+  readCacheTtlMs?: number;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -53,7 +54,12 @@ function parseDaysParam(raw: string | undefined): number | null {
   return n;
 }
 
-export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOptions): Hono {
+export function createApp({
+  repo,
+  corsOrigins,
+  defaultChildSlug,
+  readCacheTtlMs = 30_000,
+}: CreateAppOptions): Hono {
   const app = new Hono();
 
   app.use(
@@ -86,6 +92,29 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     return c.json({ error: 'Internal server error' }, 500);
   });
 
+  // Lightweight per-instance in-memory read cache (invalidated immediately on any write)
+  const readCache = new Map<string, { payload: unknown; expiresAt: number }>();
+
+  function getCached<T>(key: string): T | null {
+    if (readCacheTtlMs <= 0) return null;
+    const entry = readCache.get(key);
+    if (!entry) return null;
+    if (Date.now() > entry.expiresAt) {
+      readCache.delete(key);
+      return null;
+    }
+    return entry.payload as T;
+  }
+
+  function setCached(key: string, payload: unknown): void {
+    if (readCacheTtlMs <= 0) return;
+    readCache.set(key, { payload, expiresAt: Date.now() + readCacheTtlMs });
+  }
+
+  function invalidateReadCache(): void {
+    readCache.clear();
+  }
+
   async function resolveChild(): Promise<ChildProfile> {
     const child = await repo.getChildBySlug(defaultChildSlug);
     if (!child) {
@@ -105,46 +134,67 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
   });
 
   app.get('/api/bootstrap', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const cached = getCached<Record<string, unknown>>('bootstrap');
+    if (cached) {
+      c.header('X-Cache', 'HIT');
+      return c.json(cached);
+    }
     const child = await resolveChild();
     const [weights, bottleTares, dismissedWarnings] = await Promise.all([
       repo.listWeights(child.id),
       repo.listBottleTares(child.id),
       repo.listDismissedWarnings(child.id),
     ]);
-    return c.json({
+    const payload = {
       child,
       latestWeight: weights[0] ?? null,
       weights,
       bottleTares,
       dismissedWarnings,
-    });
+    };
+    setCached('bootstrap', payload);
+    c.header('X-Cache', 'MISS');
+    return c.json(payload);
   });
 
   app.get('/api/feeds', async (c) => {
+    c.header('Cache-Control', 'no-store');
     const daysParam = parseDaysParam(c.req.query('days'));
+    const cacheKey = `feeds:${daysParam === null ? 'all' : daysParam}`;
+    const cached = getCached<Record<string, unknown>>(cacheKey);
+    if (cached) {
+      c.header('X-Cache', 'HIT');
+      return c.json(cached);
+    }
     const child = await resolveChild();
     const rawFeeds = await repo.listFeeds(child.id);
     // Compute across all active feeds first so cross-day carry-overs remain exact before slicing
     const computed = computeFeedAndDailyMetrics(rawFeeds);
 
-    if (daysParam === null) {
-      return c.json({
-        childSlug: child.slug,
-        range: 'all',
-        feeds: computed.feeds,
-        daily: computed.daily,
-      });
-    }
+    const payload =
+      daysParam === null
+        ? {
+            childSlug: child.slug,
+            range: 'all',
+            feeds: computed.feeds,
+            daily: computed.daily,
+          }
+        : (() => {
+            const daily = computed.daily.slice(-daysParam);
+            const allowedDates = new Set(daily.map((d) => d.cycleDate));
+            const feeds = computed.feeds.filter((f) => allowedDates.has(f.cycleDate));
+            return {
+              childSlug: child.slug,
+              range: String(daysParam),
+              feeds,
+              daily,
+            };
+          })();
 
-    const daily = computed.daily.slice(-daysParam);
-    const allowedDates = new Set(daily.map((d) => d.cycleDate));
-    const feeds = computed.feeds.filter((f) => allowedDates.has(f.cycleDate));
-    return c.json({
-      childSlug: child.slug,
-      range: String(daysParam),
-      feeds,
-      daily,
-    });
+    setCached(cacheKey, payload);
+    c.header('X-Cache', 'MISS');
+    return c.json(payload);
   });
 
   app.post('/api/feeds', async (c) => {
@@ -152,6 +202,7 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     const body = await c.req.json();
     const input = CreateFeedInputSchema.parse(body);
     const result = await repo.createFeed(child, input);
+    invalidateReadCache();
     return c.json(result, result.created ? 201 : 200);
   });
 
@@ -164,6 +215,7 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     if (!feed) {
       throw new HttpError(404, 'Feed not found');
     }
+    invalidateReadCache();
     return c.json({ feed });
   });
 
@@ -174,6 +226,7 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     if (!feed) {
       throw new HttpError(404, 'Feed not found');
     }
+    invalidateReadCache();
     return c.json({ feed });
   });
 
@@ -184,6 +237,7 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     if (!feed) {
       throw new HttpError(404, 'Feed not found');
     }
+    invalidateReadCache();
     return c.json({ feed });
   });
 
@@ -198,6 +252,7 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     const body = await c.req.json();
     const input = CreateWeightInputSchema.parse(body);
     const weight = await repo.createWeight(child.id, input);
+    invalidateReadCache();
     return c.json({ weight }, 201);
   });
 
@@ -210,6 +265,7 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     if (!weight) {
       throw new HttpError(404, 'Weight entry not found');
     }
+    invalidateReadCache();
     return c.json({ weight });
   });
 
@@ -220,6 +276,7 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     if (!weight) {
       throw new HttpError(404, 'Weight entry not found');
     }
+    invalidateReadCache();
     return c.json({ weight });
   });
 
@@ -231,6 +288,7 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     if (!updated) {
       throw new HttpError(404, 'Child profile not found');
     }
+    invalidateReadCache();
     return c.json({ child: updated });
   });
 
@@ -239,6 +297,7 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     const body = await c.req.json();
     const input = ReplaceBottleTaresInputSchema.parse(body);
     const bottleTares = await repo.replaceBottleTares(child.id, input);
+    invalidateReadCache();
     return c.json({ bottleTares });
   });
 
@@ -249,6 +308,7 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     }
     const child = await resolveChild();
     await repo.dismissWarning(child.id, key);
+    invalidateReadCache();
     return c.json({ key, dismissed: true });
   });
 
@@ -259,12 +319,14 @@ export function createApp({ repo, corsOrigins, defaultChildSlug }: CreateAppOpti
     }
     const child = await resolveChild();
     await repo.restoreWarning(child.id, key);
+    invalidateReadCache();
     return c.json({ key, dismissed: false });
   });
 
   app.delete('/api/dismissed-warnings', async (c) => {
     const child = await resolveChild();
     await repo.clearDismissedWarnings(child.id);
+    invalidateReadCache();
     return c.json({ cleared: true });
   });
 

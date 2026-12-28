@@ -1392,3 +1392,68 @@
   flex-direction: column;
   gap: 8px;
 }
+
+/* Refreshing indicator & background sync strip */
+@keyframes po-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes po-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes po-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.live-dot.is-syncing {
+  background: var(--accent);
+  animation: po-pulse 1.1s ease-in-out infinite;
+}
+
+.icon-btn.is-spinning svg {
+  animation: po-spin 0.9s linear infinite;
+}
+
+.refresh-strip {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 12px;
+  margin-bottom: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.refresh-strip-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 35%;
+  background: var(--accent);
+  animation: po-shimmer 1.15s ease-in-out infinite;
+}
+
+.refresh-strip-label {
+  position: relative;
+  z-index: 1;
+}

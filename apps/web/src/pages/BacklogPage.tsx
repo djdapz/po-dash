@@ -251,6 +251,7 @@ export function BacklogPage({
         title="Issue Backlog"
         subtitle={`${activeCount} active · ${verifiedCount} verified`}
         syncStatus={syncStatus}
+        isRefreshing={!issuesQuery.isLoading && issuesQuery.isFetching}
         theme={theme}
         onToggleTheme={onToggleTheme}
         onNavigate={onNavigate}

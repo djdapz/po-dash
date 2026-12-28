@@ -61,6 +61,43 @@ describe('@po/api HTTP endpoints', () => {
     assert.equal(body.bottleTares.length, 2);
   });
 
+  it('serves cached reads for /api/bootstrap and /api/feeds and invalidates on writes', async () => {
+    const { app } = makeTestApp();
+
+    const b1 = await app.request('/api/bootstrap');
+    assert.equal(b1.status, 200);
+    assert.equal(b1.headers.get('X-Cache'), 'MISS');
+
+    const b2 = await app.request('/api/bootstrap');
+    assert.equal(b2.status, 200);
+    assert.equal(b2.headers.get('X-Cache'), 'HIT');
+
+    const f1 = await app.request('/api/feeds?days=all');
+    assert.equal(f1.status, 200);
+    assert.equal(f1.headers.get('X-Cache'), 'MISS');
+
+    const f2 = await app.request('/api/feeds?days=all');
+    assert.equal(f2.status, 200);
+    assert.equal(f2.headers.get('X-Cache'), 'HIT');
+
+    // Any write invalidates the read cache immediately
+    const sRes = await app.request('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ overnightFeedsPlanned: 1 }),
+    });
+    assert.equal(sRes.status, 200);
+
+    const b3 = await app.request('/api/bootstrap');
+    assert.equal(b3.status, 200);
+    assert.equal(b3.headers.get('X-Cache'), 'MISS');
+    const b3Body = (await b3.json()) as { child: { overnightFeedsPlanned: number } };
+    assert.equal(b3Body.child.overnightFeedsPlanned, 1);
+
+    const f3 = await app.request('/api/feeds?days=all');
+    assert.equal(f3.headers.get('X-Cache'), 'MISS');
+  });
+
   it('creates idempotent feeds, preserves sticky defaults on carry-over, edits, soft-deletes, and restores', async () => {
     const { app } = makeTestApp();
     const id1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';

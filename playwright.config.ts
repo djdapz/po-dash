@@ -26,6 +26,7 @@ export default defineConfig({
         DATABASE_URL,
         CORS_ORIGINS: `http://127.0.0.1:${WEB_PORT}`,
         DEFAULT_CHILD_SLUG: 'siena',
+        READ_CACHE_TTL_MS: '0',
       },
     },
     {

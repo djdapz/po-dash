@@ -28,7 +28,10 @@ import {
   updateIssue,
   updateSettings,
   updateWeight,
+  type FeedsResponse,
 } from './api';
+import type { BootstrapResponse } from '@po/shared';
+import { readQueryCache, writeQueryCache } from './queryCache';
 
 export const QUERY_KEYS = {
   bootstrap: ['bootstrap'] as const,
@@ -38,19 +41,35 @@ export const QUERY_KEYS = {
 };
 
 export function useBootstrap() {
+  const cacheKey = 'bootstrap';
   return useQuery({
     queryKey: QUERY_KEYS.bootstrap,
-    queryFn: fetchBootstrap,
+    queryFn: async () => {
+      const data = await fetchBootstrap();
+      writeQueryCache(cacheKey, data);
+      return data;
+    },
+    initialData: () => readQueryCache<BootstrapResponse>(cacheKey)?.data,
+    initialDataUpdatedAt: () => readQueryCache<BootstrapResponse>(cacheKey)?.updatedAt,
     staleTime: 30_000,
+    refetchOnMount: 'always',
     refetchOnWindowFocus: true,
   });
 }
 
 export function useFeeds(range: '7' | '14' | 'all' = 'all') {
+  const cacheKey = `feeds:${range}`;
   return useQuery({
     queryKey: QUERY_KEYS.feeds(range),
-    queryFn: () => fetchFeeds(range),
+    queryFn: async () => {
+      const data = await fetchFeeds(range);
+      writeQueryCache(cacheKey, data);
+      return data;
+    },
+    initialData: () => readQueryCache<FeedsResponse>(cacheKey)?.data,
+    initialDataUpdatedAt: () => readQueryCache<FeedsResponse>(cacheKey)?.updatedAt,
     staleTime: 15_000,
+    refetchOnMount: 'always',
     refetchOnWindowFocus: true,
   });
 }
@@ -161,10 +180,18 @@ export function useClearDismissedWarnings() {
 }
 
 export function useIssues() {
+  const cacheKey = 'issues';
   return useQuery({
     queryKey: QUERY_KEYS.issues,
-    queryFn: () => fetchIssues(),
+    queryFn: async () => {
+      const data = await fetchIssues();
+      writeQueryCache(cacheKey, data);
+      return data;
+    },
+    initialData: () => readQueryCache<{ issues: AppIssue[] }>(cacheKey)?.data,
+    initialDataUpdatedAt: () => readQueryCache<{ issues: AppIssue[] }>(cacheKey)?.updatedAt,
     staleTime: 15_000,
+    refetchOnMount: 'always',
     refetchOnWindowFocus: true,
   });
 }

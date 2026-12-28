@@ -11,6 +11,7 @@ export interface AppConfig {
   port: number;
   corsOrigins: string[];
   defaultChildSlug: string;
+  readCacheTtlMs: number;
   db: DbConfig;
 }
 
@@ -32,6 +33,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     : DEFAULT_CORS_ORIGINS;
 
   const defaultChildSlug = (env.DEFAULT_CHILD_SLUG ?? 'siena').trim() || 'siena';
+
+  const readCacheTtlRaw = env.READ_CACHE_TTL_MS !== undefined ? Number(env.READ_CACHE_TTL_MS) : 30_000;
+  const readCacheTtlMs =
+    Number.isFinite(readCacheTtlRaw) && readCacheTtlRaw >= 0 ? readCacheTtlRaw : 30_000;
 
   let db: DbConfig;
   if (env.DATABASE_URL) {
@@ -57,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     port,
     corsOrigins,
     defaultChildSlug,
+    readCacheTtlMs,
     db,
   };
 }

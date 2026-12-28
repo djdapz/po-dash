@@ -119,6 +119,7 @@ export function DashboardPage({
         title="Siena Feeding Overview"
         subtitle={subtitle}
         syncStatus={syncStatus}
+        isRefreshing={!isLoading && (bootQuery.isFetching || feedsQuery.isFetching)}
         volUnit={volUnit}
         onChangeVolUnit={onChangeVolUnit}
         theme={theme}

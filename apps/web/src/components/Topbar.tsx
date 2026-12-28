@@ -6,6 +6,7 @@ interface TopbarProps {
   title: string;
   subtitle: string;
   syncStatus: 'live' | 'syncing' | 'error';
+  isRefreshing?: boolean;
   volUnit?: VolUnit;
   onChangeVolUnit?: (unit: VolUnit) => void;
   theme: 'light' | 'dark';
@@ -20,6 +21,7 @@ export function Topbar({
   title,
   subtitle,
   syncStatus,
+  isRefreshing = false,
   volUnit = 'ml',
   onChangeVolUnit,
   theme,
@@ -28,15 +30,16 @@ export function Topbar({
   onRefresh,
   onReportIssue,
 }: TopbarProps) {
-  const statusText = syncStatus === 'live' ? 'Live' : syncStatus === 'error' ? 'Offline' : 'Syncing';
+  const statusText = syncStatus === 'live' ? 'Live' : syncStatus === 'error' ? 'Offline' : 'Refreshing…';
   const dotClass =
     syncStatus === 'live'
       ? 'live-dot is-live'
       : syncStatus === 'error'
         ? 'live-dot is-error'
-        : 'live-dot';
+        : 'live-dot is-syncing';
 
   return (
+    <>
     <header className={mode === 'log' ? 'topbar log-topbar' : 'topbar'}>
       <div className="topbar-title">
         <div className="title-row">
@@ -128,7 +131,13 @@ export function Topbar({
         )}
 
         {mode !== 'log' && onRefresh && (
-          <button type="button" className="icon-btn" aria-label="Refresh data" title="Refresh live data" onClick={onRefresh}>
+          <button
+            type="button"
+            className={syncStatus === 'syncing' ? 'icon-btn is-spinning' : 'icon-btn'}
+            aria-label="Refresh data"
+            title="Refresh live data"
+            onClick={onRefresh}
+          >
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
               <polyline points="21 3 21 9 15 9" />
@@ -156,5 +165,12 @@ export function Topbar({
         </button>
       </div>
     </header>
+    {isRefreshing && (
+      <div className="refresh-strip" role="status" aria-live="polite">
+        <span className="refresh-strip-bar" aria-hidden="true" />
+        <span className="refresh-strip-label">Refreshing latest data…</span>
+      </div>
+    )}
+    </>
   );
 }

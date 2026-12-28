@@ -528,7 +528,12 @@ export function LogFeedPage({
 
   const bottleStepMl = volUnit === 'oz' ? logOzToMl(0.5) : 5;
   const nfStepMl = volUnit === 'oz' ? logOzToMl(0.25) : 5;
-  const syncStatus = bootQuery.error || feedsQuery.error ? 'error' : bootQuery.isFetching ? 'syncing' : 'live';
+  const syncStatus =
+    bootQuery.error || feedsQuery.error
+      ? 'error'
+      : bootQuery.isFetching || feedsQuery.isFetching
+        ? 'syncing'
+        : 'live';
 
   return (
     <div className="app-shell log-shell">
@@ -537,6 +542,7 @@ export function LogFeedPage({
         title="Log Feed"
         subtitle={`Today: ${formatVol(todayDigestedMl, volUnit)} digested`}
         syncStatus={syncStatus}
+        isRefreshing={!bootQuery.isPending && (bootQuery.isFetching || feedsQuery.isFetching)}
         volUnit={volUnit}
         onChangeVolUnit={handleChangeVolUnit}
         theme={theme}

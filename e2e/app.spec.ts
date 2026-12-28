@@ -688,3 +688,43 @@ test('keeps chart Y-axes and legend fixed while horizontally scrolling across 10
   expect(Math.abs(leftBoxAfter!.x - leftBoxBefore!.x)).toBeLessThan(2);
   expect(errors).toEqual([]);
 });
+
+test('renders cached dashboard immediately on reopen and shows refreshing indicator', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  const res = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+      bottleMl: 115,
+      notFinishedMl: 0,
+      note: 'Cached snapshot feed',
+    },
+  });
+  expect(res.ok()).toBe(true);
+
+  // First load populates localStorage cache
+  await page.goto('/');
+  await expect(page.getByText('Cached snapshot feed')).toBeVisible();
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+
+  // Delay the refresh call on reopen to verify instant cached render + visible Refreshing indicator
+  await page.route('**/api/feeds?days=all', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    await route.continue();
+  });
+
+  await page.reload();
+  // Cached feed should appear IMMEDIATELY without blank loading card while refreshing indicator shows
+  await expect(page.getByText('Cached snapshot feed')).toBeVisible();
+  await expect(page.getByText('Refreshing latest data…')).toBeVisible();
+  await expect(page.getByText('Refreshing…')).toBeVisible();
+
+  // Once the delayed response resolves, Live returns and the refreshing strip disappears
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  await expect(page.getByText('Refreshing latest data…')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
