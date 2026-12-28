@@ -40,6 +40,8 @@ interface LogFeedPageProps {
   onToggleTheme: () => void;
   onNavigate: (route: 'dashboard' | 'log' | 'backlog') => void;
   onReportIssue: () => void;
+  initialBottleMl?: number | null;
+  onClearInitialBottle?: () => void;
 }
 
 const LOG_VOL_UNIT_KEY = 'po-log-vol-unit';
@@ -75,7 +77,14 @@ function generateClientUuid(): string {
   });
 }
 
-export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }: LogFeedPageProps) {
+export function LogFeedPage({
+  theme,
+  onToggleTheme,
+  onNavigate,
+  onReportIssue,
+  initialBottleMl = null,
+  onClearInitialBottle,
+}: LogFeedPageProps) {
   const [volUnit, setVolUnit] = useState<VolUnit>(() =>
     safeLocalStorageGet(LOG_VOL_UNIT_KEY) === 'oz' ? 'oz' : 'ml'
   );
@@ -154,14 +163,20 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
 
   useEffect(() => {
     if (!child || initializedDefaults) return;
-    setBottleMl(child.defaultBottleMl);
+    setBottleMl(initialBottleMl && initialBottleMl > 0 ? initialBottleMl : child.defaultBottleMl);
     setDefaultLeftoverAction(child.defaultLeftoverAction);
     setFeedLeftoverAction(child.defaultLeftoverAction);
     setFortKcal(child.defaultFortificationKcal);
     setBottleType(child.defaultBottleType);
     setNippleType(child.defaultNippleType);
     setInitializedDefaults(true);
-  }, [child, initializedDefaults]);
+  }, [child, initializedDefaults, initialBottleMl]);
+
+  useEffect(() => {
+    if (initializedDefaults && initialBottleMl && initialBottleMl > 0) {
+      setBottleMl(initialBottleMl);
+    }
+  }, [initializedDefaults, initialBottleMl]);
 
   useEffect(() => {
     const glass = bottleTares.find((t) => t.label.toLowerCase() === 'glass');
@@ -402,6 +417,7 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
         setFeedLeftoverAction(defaultLeftoverAction);
       }
       setBottleMl(usedCarry ? (child?.defaultBottleMl ?? 100) : activeTotalBottleMl);
+      onClearInitialBottle?.();
       setJustSubmitted(true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
@@ -562,7 +578,11 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
                 <span className="log-unit">({formatVolUnitLabel(volUnit)})</span>
               </label>
               <span className="log-sticky-badge">
-                {usingCarryOver ? 'Top-up' : `Default ${displayBottleVal(child?.defaultBottleMl ?? 100)} ${formatVolUnitLabel(volUnit)}`}
+                {usingCarryOver
+                  ? 'Top-up'
+                  : initialBottleMl && initialBottleMl > 0
+                    ? `Suggested ${displayBottleVal(initialBottleMl)} ${formatVolUnitLabel(volUnit)}`
+                    : `Default ${displayBottleVal(child?.defaultBottleMl ?? 100)} ${formatVolUnitLabel(volUnit)}`}
               </span>
             </div>
 

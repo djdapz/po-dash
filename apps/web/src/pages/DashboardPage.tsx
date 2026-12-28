@@ -18,6 +18,7 @@ import { EditFeedModal } from '../components/EditFeedModal';
 import { GrowthChartCard } from '../components/GrowthChartCard';
 import { HeroIntakeCard } from '../components/HeroIntakeCard';
 import { LogCheckWarnings } from '../components/LogCheckWarnings';
+import { NextFeedCard } from '../components/NextFeedCard';
 import { TodayFeedsCard } from '../components/TodayFeedsCard';
 import { Topbar } from '../components/Topbar';
 import { UndoToast } from '../components/UndoToast';
@@ -30,6 +31,7 @@ interface DashboardPageProps {
   onToggleTheme: () => void;
   onNavigate: (route: 'dashboard' | 'log' | 'backlog') => void;
   onReportIssue: () => void;
+  onStartNextFeed: (bottleMl: number) => void;
 }
 
 export function DashboardPage({
@@ -39,6 +41,7 @@ export function DashboardPage({
   onToggleTheme,
   onNavigate,
   onReportIssue,
+  onStartNextFeed,
 }: DashboardPageProps) {
   const [range, setRange] = useState<'7' | '14' | 'all'>('7');
   const [editingFeed, setEditingFeed] = useState<ComputedFeed | null>(null);
@@ -188,6 +191,15 @@ export function DashboardPage({
               </div>
             </article>
           </section>
+
+          <NextFeedCard
+            child={child}
+            feeds={allFeeds}
+            daily={daily}
+            guideline={guideline}
+            volUnit={volUnit}
+            onStartFeed={onStartNextFeed}
+          />
 
           <TodayFeedsCard
             feeds={todayFeeds}

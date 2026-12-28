@@ -534,3 +534,82 @@ test('shows smooth hourly usual-intake chart for last 7 days with scrubbable tim
   await expect(card.getByText('Now', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('predicts next feed timing, suggests +1 oz when bottles are finished, and pre-fills Log Feed', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  const dayKeyChicago = (daysAgo: number) => {
+    const dt = new Date(Date.now() - daysAgo * 86_400_000);
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Chicago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(dt);
+  };
+  const chicagoHourNow = Number(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Chicago',
+      hour12: false,
+      hour: '2-digit',
+    }).format(new Date())
+  ) % 24;
+
+  // Seed 3 prior days where she finished 120 mL bottles across the upcoming hours (every 3h so ±1.5h matches any targetHour!)
+  for (let d = 1; d <= 3; d++) {
+    const dayStr = dayKeyChicago(d);
+    for (const h of [0, 3, 6, 9, 12, 15, 18, 21]) {
+      const hh = String(h).padStart(2, '0');
+      const r = await page.request.post('/api/feeds', {
+        data: {
+          startedAt: `${dayStr}T${hh}:00:00-06:00`,
+          cycleDate: dayStr,
+          bottleMl: 120,
+          notFinishedMl: 0,
+        },
+      });
+      expect(r.ok()).toBe(true);
+    }
+  }
+
+  // Seed 1 feed ~2 hours ago so Next Feed sits cleanly ahead in the schedule
+  const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  const rLatest = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: twoHoursAgo.toISOString(),
+      bottleMl: 120,
+      notFinishedMl: 0,
+    },
+  });
+  expect(rLatest.ok()).toBe(true);
+  // Keep unused variable quiet
+  expect(chicagoHourNow).toBeGreaterThanOrEqual(0);
+
+  await page.goto('/');
+  const card = page.locator('#next-feed-card');
+  await expect(card).toBeVisible();
+  await expect(card.getByText('Next Feed', { exact: true })).toBeVisible();
+
+  // Finish-rate +1 oz suggestion renders because she finished 100% of nearby 120 mL bottles
+  const extraChip = card.getByRole('button', { name: /\+1 oz \(/ });
+  await expect(extraChip).toBeVisible();
+  await expect(card.getByText(/Usually finishes bottles around/)).toBeVisible();
+
+  // Tap +1 oz chip -> bottle switches from ~125 mL to ~155 mL, then tap +5 -> 160 mL
+  await extraChip.click();
+  await expect(card.locator('.next-feed-vol-val')).toHaveText('155 mL');
+  await card.getByRole('button', { name: 'Increase suggested bottle by 5 ml' }).click();
+  await expect(card.locator('.next-feed-vol-val')).toHaveText('160 mL');
+
+  // Tap Log This Feed -> navigates to /#/log pre-filled with 160 mL and timer NOT running
+  await card.getByRole('button', { name: /Log This Feed \(160 mL\)/ }).click();
+  await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
+  await expect(page.locator('#input-bottle-ml')).toHaveValue('160');
+  await expect(page.getByText('Suggested 160 mL')).toBeVisible();
+  await expect(page.getByText('Feed timer running')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
