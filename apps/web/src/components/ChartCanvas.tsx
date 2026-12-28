@@ -59,6 +59,18 @@ export interface WhoCurveLabelsOptions {
   highlightColor?: string;
 }
 
+export interface ActiveHourMarkerOptions {
+  enabled: boolean;
+  xValue: number;
+  yValue: number;
+  lineColor: string;
+  dotColor: string;
+  dotBorderColor: string;
+  pillBgColor: string;
+  pillTextColor: string;
+  label: string;
+}
+
 const CHART_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 const targetRangeBandPlugin: Plugin = {
@@ -321,6 +333,81 @@ const whoCurveLabelsPlugin: Plugin = {
   },
 };
 
+const activeHourMarkerPlugin: Plugin = {
+  id: 'activeHourMarker',
+  afterDatasetsDraw(chart) {
+    const markerChart = chart as Chart & { _activeHourMarker?: ActiveHourMarkerOptions };
+    const opts =
+      markerChart._activeHourMarker ??
+      ((chart.options.plugins as Record<string, unknown> | undefined)
+        ?.activeHourMarker as ActiveHourMarkerOptions | undefined);
+    if (!opts?.enabled) return;
+    const xScale = chart.scales.x;
+    const yScale = chart.scales.y;
+    const { chartArea, ctx } = chart;
+    if (!xScale || !yScale || !chartArea) return;
+
+    const xPx = xScale.getPixelForValue(opts.xValue);
+    const yPx = yScale.getPixelForValue(opts.yValue);
+    if (!Number.isFinite(xPx) || !Number.isFinite(yPx)) return;
+
+    ctx.save();
+    // Vertical scrub line
+    ctx.strokeStyle = opts.lineColor;
+    ctx.lineWidth = 1.75;
+    ctx.beginPath();
+    ctx.moveTo(xPx, chartArea.top);
+    ctx.lineTo(xPx, chartArea.bottom);
+    ctx.stroke();
+
+    // Soft outer halo + crisp active point dot
+    ctx.fillStyle = opts.lineColor;
+    ctx.globalAlpha = 0.22;
+    ctx.beginPath();
+    ctx.arc(xPx, yPx, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = opts.dotColor;
+    ctx.strokeStyle = opts.dotBorderColor;
+    ctx.lineWidth = 2.25;
+    ctx.beginPath();
+    ctx.arc(xPx, yPx, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Top pill label clamped neatly inside chartArea
+    if (opts.label) {
+      ctx.font = `700 10.5px ${CHART_FONT}`;
+      const textW = ctx.measureText(opts.label).width;
+      const padX = 7;
+      const boxW = textW + padX * 2;
+      const boxH = 18;
+      const boxX = Math.max(
+        chartArea.left + 4,
+        Math.min(chartArea.right - boxW - 4, xPx - boxW / 2)
+      );
+      const boxY = chartArea.top + 4;
+
+      ctx.fillStyle = opts.pillBgColor;
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(boxX, boxY, boxW, boxH, 9);
+      } else {
+        ctx.rect(boxX, boxY, boxW, boxH);
+      }
+      ctx.fill();
+
+      ctx.fillStyle = opts.pillTextColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(opts.label, boxX + boxW / 2, boxY + boxH / 2 + 0.5);
+    }
+
+    ctx.restore();
+  },
+};
+
 Chart.register(
   BarController,
   BarElement,
@@ -336,7 +423,8 @@ Chart.register(
   goalLinesPlugin,
   emesisEpisodeLabelsPlugin,
   fortBarLabelsPlugin,
-  whoCurveLabelsPlugin
+  whoCurveLabelsPlugin,
+  activeHourMarkerPlugin
 );
 
 interface ChartCanvasProps {
@@ -344,23 +432,48 @@ interface ChartCanvasProps {
   ariaLabel: string;
   minWidth?: number;
   scrollToEnd?: boolean;
+  activeMarker?: ActiveHourMarkerOptions;
 }
 
-export function ChartCanvas({ config, ariaLabel, minWidth, scrollToEnd = false }: ChartCanvasProps) {
+export function ChartCanvas({
+  config,
+  ariaLabel,
+  minWidth,
+  scrollToEnd = false,
+  activeMarker,
+}: ChartCanvasProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
+  const activeMarkerRef = useRef<ActiveHourMarkerOptions | undefined>(activeMarker);
+  activeMarkerRef.current = activeMarker;
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     chartRef.current?.destroy();
-    chartRef.current = new Chart(canvas, config);
+    const chart = new Chart(canvas, config) as Chart & {
+      _activeHourMarker?: ActiveHourMarkerOptions;
+    };
+    if (activeMarkerRef.current) {
+      chart._activeHourMarker = activeMarkerRef.current;
+      chart.render();
+    }
+    chartRef.current = chart;
     return () => {
       chartRef.current?.destroy();
       chartRef.current = null;
     };
   }, [config]);
+
+  useEffect(() => {
+    const chart = chartRef.current as (Chart & {
+      _activeHourMarker?: ActiveHourMarkerOptions;
+    }) | null;
+    if (!chart || !activeMarker) return;
+    chart._activeHourMarker = activeMarker;
+    chart.render();
+  }, [activeMarker]);
 
   useEffect(() => {
     if (!scrollToEnd || !minWidth) return;

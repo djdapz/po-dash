@@ -436,3 +436,84 @@ test('tracks daily weights on the WHO growth chart and updates intake goals', as
   await expect(page.getByRole('button', { name: /5050 g/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('shows smooth hourly usual-intake chart for last 7 days with scrubbable time marker', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  // Helper returning exact UTC ISO string for Chicago local date offset (winter CST = -06:00)
+  const dayKeyChicago = (daysAgo: number) => {
+    const dt = new Date(Date.now() - daysAgo * 86_400_000);
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Chicago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(dt);
+  };
+
+  // Seed 7 recent cycle days (daysAgo 0..6): 2 PM = 120 mL, 2 AM = 80 mL
+  for (let d = 0; d <= 6; d++) {
+    const dayStr = dayKeyChicago(d);
+    const rPm = await page.request.post('/api/feeds', {
+      data: {
+        startedAt: `${dayStr}T14:00:00-06:00`,
+        cycleDate: dayStr,
+        bottleMl: 120,
+        notFinishedMl: 0,
+      },
+    });
+    expect(rPm.ok()).toBe(true);
+
+    // 2 AM belongs to the prior 7 AM cycle day (so use dayStr for cycleDate explicitly)
+    const nextDay = dayKeyChicago(d - 1);
+    const rAm = await page.request.post('/api/feeds', {
+      data: {
+        startedAt: `${nextDay}T02:00:00-06:00`,
+        cycleDate: dayStr,
+        bottleMl: 80,
+        notFinishedMl: 0,
+      },
+    });
+    expect(rAm.ok()).toBe(true);
+  }
+
+  // Seed an 8th older cycle day (10 days ago, 200 mL at 2 PM) that MUST be excluded
+  const oldDay = dayKeyChicago(10);
+  const rOld = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: `${oldDay}T14:00:00-06:00`,
+      cycleDate: oldDay,
+      bottleMl: 200,
+      notFinishedMl: 0,
+    },
+  });
+  expect(rOld.ok()).toBe(true);
+
+  await page.goto('/');
+  const card = page.locator('#usual-intake-card');
+  await expect(card.getByRole('heading', { name: 'Usual Intake by Time of Day' })).toBeVisible();
+  await expect(card.getByRole('img', { name: 'Usual intake by time of day chart' })).toBeVisible();
+  await expect(card.getByText(/Last 7 days \(14 feeds\)/)).toBeVisible();
+
+  const slider = card.getByRole('slider', { name: 'Time of day marker' });
+  // Slide to 2 PM (slot 7 in 7 AM cycle): expect ~120 mL (not skewed by 200 mL day-10 feed)
+  await slider.fill('7');
+  await expect(card.locator('.hourly-readout-kicker')).toHaveText('Around 2 PM');
+  await expect(card.locator('.hourly-readout-val')).toContainText(/~120 mL/);
+  await expect(card.locator('.hourly-readout-suggest')).toContainText(/~125 mL/);
+
+  // Slide to 2 AM (slot 19 in 7 AM cycle): expect ~80 mL
+  await slider.fill('19');
+  await expect(card.locator('.hourly-readout-kicker')).toHaveText('Around 2 AM');
+  await expect(card.locator('.hourly-readout-val')).toContainText(/~80 mL/);
+  await expect(card.locator('.hourly-readout-suggest')).toContainText(/~85 mL/);
+
+  // Reset button jumps back to current local hour
+  await card.getByRole('button', { name: /Back to now/ }).click();
+  await expect(card.getByText('Now', { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});

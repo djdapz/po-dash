@@ -146,6 +146,13 @@ function getLocalParts(utcDate: Date, timeZone: string): Required<LocalWallClock
   };
 }
 
+export function getLocalTimeParts(
+  utcDate: Date,
+  timeZone: string
+): Required<LocalWallClockParts> {
+  return getLocalParts(utcDate, timeZone);
+}
+
 /**
  * Converts a local wall-clock date/time in `timeZone` into the exact UTC `Date`.
  * Host-timezone-independent and handles DST transitions accurately via iterative offset refinement.

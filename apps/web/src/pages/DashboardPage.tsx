@@ -21,6 +21,7 @@ import { LogCheckWarnings } from '../components/LogCheckWarnings';
 import { TodayFeedsCard } from '../components/TodayFeedsCard';
 import { Topbar } from '../components/Topbar';
 import { UndoToast } from '../components/UndoToast';
+import { UsualIntakeByHourCard } from '../components/UsualIntakeByHourCard';
 
 interface DashboardPageProps {
   volUnit: VolUnit;
@@ -197,6 +198,14 @@ export function DashboardPage({
             onLogNew={() => onNavigate('log')}
             onEdit={setEditingFeed}
             onDelete={handleDelete}
+          />
+
+          <UsualIntakeByHourCard
+            child={child}
+            feeds={allFeeds}
+            daily={daily}
+            volUnit={volUnit}
+            isDark={theme === 'dark'}
           />
 
           <DailyCharts

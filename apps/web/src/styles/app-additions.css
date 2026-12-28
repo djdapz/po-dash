@@ -941,3 +941,130 @@
   gap: 8px;
   margin-left: auto;
 }
+
+/* Usual Intake by Time of Day Card */
+.hourly-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hourly-now-btn {
+  appearance: none;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hourly-now-btn:hover {
+  border-color: var(--accent);
+}
+
+.hourly-readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+.hourly-readout-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hourly-readout-kicker-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hourly-readout-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.hourly-readout-val {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.hourly-readout-unit {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.hourly-readout-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: right;
+}
+
+@media (max-width: 520px) {
+  .hourly-readout-meta {
+    text-align: left;
+  }
+}
+
+.hourly-readout-suggest {
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+}
+
+.hourly-readout-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.hourly-slider-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 4px 0;
+}
+
+.hourly-slider {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+  margin: 0;
+  height: 28px;
+}
+
+.hourly-slider-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.log-usual-hint {
+  margin: 6px 0 0;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.log-usual-hint strong {
+  color: var(--text-primary);
+}

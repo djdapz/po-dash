@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   computeCycleDate,
+  computeHourlyIntakeProfile,
+  getLocalTimeParts,
+  hourToSlotIndex,
   type ComputedFeed,
   type LeftoverAction,
   type StickyLeftoverAction,
@@ -410,6 +413,18 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
   };
 
   const recentFeeds = useMemo(() => [...allFeeds].reverse().slice(0, 8), [allFeeds]);
+  const usualNowHint = useMemo(() => {
+    if (!child || !allFeeds.length) return null;
+    const daily = feedsQuery.data?.daily ?? [];
+    const profile = computeHourlyIntakeProfile(allFeeds, daily, child.timezone, {
+      days: 7,
+      dayStartHour: child.dayStartHour,
+    });
+    if (!profile.buckets.length) return null;
+    const curHour = getLocalTimeParts(new Date(nowMs), child.timezone).hour;
+    const bucket = profile.buckets[hourToSlotIndex(curHour, child.dayStartHour)];
+    return bucket ?? null;
+  }, [child, allFeeds, feedsQuery.data?.daily, nowMs]);
   const todayCycleDate = child ? computeCycleDate(new Date(), child.timezone, child.dayStartHour) : '';
   const todayDigestedMl = useMemo(
     () =>
@@ -687,6 +702,13 @@ export function LogFeedPage({ theme, onToggleTheme, onNavigate, onReportIssue }:
                   </button>
                 )}
             </div>
+            {!usingCarryOver && usualNowHint && (
+              <p className="log-usual-hint">
+                Around {usualNowHint.label} (7d): usually drinks{' '}
+                <strong>~{formatVol(usualNowHint.smoothMl, volUnit)}</strong> (suggested{' '}
+                {formatVol(usualNowHint.suggestedPourMl, volUnit)})
+              </p>
+            )}
           </div>
 
           <hr className="log-divider" />
