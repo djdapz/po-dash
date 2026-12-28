@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { ChartConfiguration } from 'chart.js';
 import type { DailySummary, IntakeGuideline } from '@po/shared';
 import { getChartPalette } from '../lib/dashboardMath';
 import {
   formatShortDate,
+  formatVol,
   formatVolNum,
   formatVolRange,
   formatVolUnitLabel,
@@ -19,7 +20,6 @@ interface DailyChartsProps {
   volUnit: VolUnit;
   isDark: boolean;
   guideline: IntakeGuideline;
-  latestFortKcal: number | null;
 }
 
 export function DailyCharts({
@@ -29,9 +29,7 @@ export function DailyCharts({
   volUnit,
   isDark,
   guideline,
-  latestFortKcal,
 }: DailyChartsProps) {
-  const [intakeMode, setIntakeMode] = useState<'vol' | 'kcal'>('vol');
   const palette = getChartPalette(isDark);
 
   const visibleDays = useMemo(() => {
@@ -41,41 +39,37 @@ export function DailyCharts({
 
   const labels = useMemo(() => visibleDays.map((d) => formatShortDate(d.cycleDate)), [visibleDays]);
   const hasTubed = useMemo(() => visibleDays.some((d) => d.totalDigestedTubed > 0.1), [visibleDays]);
+  const hasFortBonus = useMemo(() => visibleDays.some((d) => d.totalFortBonusMl > 0.1), [visibleDays]);
+  const volUnitLabel = formatVolUnitLabel(volUnit);
 
   const intakeConfig = useMemo<ChartConfiguration>(() => {
-    const isKcal = intakeMode === 'kcal';
-    const fortMlMin =
-      latestFortKcal !== null
-        ? Math.round(guideline.kcalMin / (latestFortKcal / 29.5735))
-        : guideline.mlMin;
-    const fortMlMax =
-      latestFortKcal !== null
-        ? Math.round(guideline.kcalMax / (latestFortKcal / 29.5735))
-        : guideline.mlMax;
-    const bandMin = isKcal ? guideline.kcalMin : toDashboardVol(fortMlMin, volUnit);
-    const bandMax = isKcal ? guideline.kcalMax : toDashboardVol(fortMlMax, volUnit);
-    const bandLabel = isKcal
-      ? `Goal: ${guideline.kcalMin}–${guideline.kcalMax} kcal`
-      : latestFortKcal !== null
-        ? `Goal @ ${latestFortKcal} cal: ${formatVolRange(fortMlMin, fortMlMax, volUnit)} (${guideline.kcalMin}–${guideline.kcalMax} kcal)`
-        : `Goal: ${formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} (${guideline.kcalMin}–${guideline.kcalMax} kcal)`;
+    const bandMin = toDashboardVol(guideline.mlMin, volUnit);
+    const bandMax = toDashboardVol(guideline.mlMax, volUnit);
+    const bandLabel = `Goal: ${formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} (${guideline.kcalMin}–${guideline.kcalMax} kcal)`;
 
     const digestedData = visibleDays.map((d) =>
-      isKcal ? Math.round(d.totalDigestedPOKcal ?? 0) : Number(toDashboardVol(d.totalDigestedPO, volUnit).toFixed(1))
+      Number(toDashboardVol(d.totalDigestedPO, volUnit).toFixed(1))
     );
     const tubedData = visibleDays.map((d) =>
-      isKcal
-        ? Math.round(d.totalDigestedTubedKcal ?? 0)
-        : Number(toDashboardVol(d.totalDigestedTubed, volUnit).toFixed(1))
+      Number(toDashboardVol(d.totalDigestedTubed, volUnit).toFixed(1))
+    );
+    const fortBonusData = visibleDays.map((d) =>
+      Number(toDashboardVol(d.totalFortBonusMl, volUnit).toFixed(1))
     );
     const emesisData = visibleDays.map((d) =>
-      isKcal ? Math.round(d.totalEmesisKcal ?? 0) : Number(toDashboardVol(d.emesis, volUnit).toFixed(1))
+      Number(toDashboardVol(d.emesis, volUnit).toFixed(1))
     );
 
-    const maxStack = visibleDays.reduce((m, d, i) => {
-      const total = digestedData[i] + tubedData[i] + emesisData[i];
+    const maxStack = visibleDays.reduce((m, _d, i) => {
+      const total = digestedData[i] + tubedData[i] + fortBonusData[i] + emesisData[i];
       return Math.max(m, total);
     }, bandMax);
+
+    const yMaxVol =
+      volUnit === 'oz'
+        ? Math.ceil((maxStack * 1.12) / 5) * 5
+        : Math.ceil((maxStack * 1.12) / 100) * 100;
+    const yMaxKcal = yMaxVol * (volUnit === 'oz' ? 30 : 1) * (20 / 29.5735);
 
     const datasets = [
       {
@@ -91,6 +85,17 @@ export function DailyCharts({
               label: 'Digested (Tubed)',
               data: tubedData,
               backgroundColor: palette.tubed,
+              stack: 'intake',
+              borderRadius: 4,
+            },
+          ]
+        : []),
+      ...(hasFortBonus
+        ? [
+            {
+              label: 'Fortification Bonus',
+              data: fortBonusData,
+              backgroundColor: isDark ? '#e2ad4d' : '#d49022',
               stack: 'intake',
               borderRadius: 4,
             },
@@ -130,8 +135,13 @@ export function DailyCharts({
           },
           tooltip: {
             callbacks: {
-              label: (ctx: { dataset: { label?: string }; parsed: { y: number | null } }) =>
-                `${ctx.dataset.label ?? ''}: ${ctx.parsed.y ?? 0} ${isKcal ? 'kcal' : formatVolUnitLabel(volUnit)}`,
+              label: (ctx: { dataset: { label?: string }; parsed: { y: number | null } }) => {
+                const suffix =
+                  ctx.dataset.label === 'Fortification Bonus'
+                    ? `${volUnitLabel} eq`
+                    : volUnitLabel;
+                return `${ctx.dataset.label ?? ''}: ${ctx.parsed.y ?? 0} ${suffix}`;
+              },
               afterBody: (items: Array<{ dataIndex: number }>) => {
                 if (!items.length) return [];
                 const day = visibleDays[items[0].dataIndex];
@@ -150,12 +160,13 @@ export function DailyCharts({
                       ? ` (${levels[0]} cal)`
                       : '';
                 const lines: string[] = [];
-                if (isKcal) {
+                if (day.totalFortBonusMl > 0.1) {
                   lines.push(
-                    `Digested vol: ${formatVolNum(day.totalDigested, volUnit)} ${formatVolUnitLabel(volUnit)}${fortTag}`
+                    `Kept: ${formatVol(day.totalDigested, volUnit)} fluid (+${formatVol(day.totalFortBonusMl, volUnit)} eq)`
                   );
-                } else if (day.totalDigestedKcal !== null) {
-                  lines.push(`Digested kcal: ${Math.round(day.totalDigestedKcal)} kcal${fortTag}`);
+                }
+                if (day.totalDigestedKcal !== null) {
+                  lines.push(`Total kcal: ${Math.round(day.totalDigestedKcal)} kcal${fortTag}`);
                 }
                 return lines;
               },
@@ -171,15 +182,28 @@ export function DailyCharts({
           },
           y: {
             stacked: true,
-            beginAtZero: true,
-            suggestedMax: Math.ceil(maxStack * 1.12),
+            min: 0,
+            max: yMaxVol,
             grid: { color: palette.grid },
             ticks: { color: palette.muted, font: { size: 11 } },
+            title: { display: true, text: volUnitLabel, color: palette.muted, font: { size: 11 } },
+          },
+          yKcal: {
+            position: 'right',
+            min: 0,
+            max: yMaxKcal,
+            grid: { drawOnChartArea: false },
+            ticks: {
+              color: palette.muted,
+              font: { size: 11 },
+              callback: (v) => `${Math.round(Number(v))}`,
+            },
+            title: { display: true, text: 'kcal', color: palette.muted, font: { size: 11 } },
           },
         },
       },
     };
-  }, [visibleDays, labels, hasTubed, intakeMode, volUnit, guideline, latestFortKcal, palette, isDark]);
+  }, [visibleDays, labels, hasTubed, hasFortBonus, volUnit, volUnitLabel, guideline, palette, isDark]);
 
   const emesisHeldConfig = useMemo<ChartConfiguration>(() => {
     const emesisData = visibleDays.map((d) => Number(formatVolNum(d.emesis, volUnit)));
@@ -194,7 +218,7 @@ export function DailyCharts({
         datasets: [
           {
             type: 'bar',
-            label: `Emesis (${formatVolUnitLabel(volUnit)})`,
+            label: `Emesis (${volUnitLabel})`,
             data: emesisData,
             backgroundColor: palette.emesis,
             borderRadius: 4,
@@ -232,7 +256,7 @@ export function DailyCharts({
             beginAtZero: true,
             grid: { color: palette.grid },
             ticks: { color: palette.muted, font: { size: 11 } },
-            title: { display: true, text: formatVolUnitLabel(volUnit), color: palette.muted, font: { size: 11 } },
+            title: { display: true, text: volUnitLabel, color: palette.muted, font: { size: 11 } },
           },
           y1: {
             position: 'right',
@@ -248,7 +272,7 @@ export function DailyCharts({
         },
       },
     };
-  }, [visibleDays, labels, volUnit, palette]);
+  }, [visibleDays, labels, volUnit, volUnitLabel, palette]);
 
   return (
     <>
@@ -275,32 +299,8 @@ export function DailyCharts({
             <div>
               <h2>Daily Intake vs. Goal</h2>
               <p className="card-sub">
-                {intakeMode === 'kcal'
-                  ? 'Daily digested calories (per-feed fortification) vs. shaded AAP goal range'
-                  : latestFortKcal !== null
-                    ? `Daily digested volume vs. AAP calorie goal at ${latestFortKcal} kcal/oz`
-                    : 'Daily digested volume vs. shaded AAP goal range'}
+                Digested fluid + fortification bonus vs. Cleveland Clinic goal (left: {volUnitLabel}, right: kcal)
               </p>
-            </div>
-            <div className="chart-header-controls">
-              <div className="mini-segmented" role="group" aria-label="Daily intake chart unit">
-                <button
-                  type="button"
-                  className={intakeMode === 'vol' ? 'mini-seg-btn active' : 'mini-seg-btn'}
-                  aria-pressed={intakeMode === 'vol'}
-                  onClick={() => setIntakeMode('vol')}
-                >
-                  {formatVolUnitLabel(volUnit)}
-                </button>
-                <button
-                  type="button"
-                  className={intakeMode === 'kcal' ? 'mini-seg-btn active' : 'mini-seg-btn'}
-                  aria-pressed={intakeMode === 'kcal'}
-                  onClick={() => setIntakeMode('kcal')}
-                >
-                  kcal
-                </button>
-              </div>
             </div>
           </div>
           <div className="chart-wrap chart-wrap-tall">

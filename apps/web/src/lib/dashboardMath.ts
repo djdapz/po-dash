@@ -153,18 +153,16 @@ export interface TodayPace {
   isFreshCycleEmpty: boolean;
   activeFeeds: ComputedFeed[];
   digestedMl: number;
+  fortBonusMl: number;
+  effectiveMl: number;
   digestedKcal: number;
   hasKcal: boolean;
-  currentKcalPerOz: number | null;
-  kcalPerMl: number | null;
-  blendedKcalPerOz: number | null;
+  meanFortKcal: number;
+  meanFortLabel: string;
   distinctKcalLevels: number[];
   isMixedFortification: boolean;
   densityLabel: string | null;
   guideline: IntakeGuideline;
-  targetMlMin: number;
-  targetMlMax: number;
-  isFortAdjustedTarget: boolean;
   elapsedMinutes: number;
   remainingMs: number;
   weightedFraction: number;
@@ -172,17 +170,17 @@ export interface TodayPace {
   perNightFeedMl: number;
   nightPct: number;
   daytimePctLabel: string;
-  paceTargetMl: number;
-  deltaMl: number;
-  paceTargetKcal: number;
-  deltaKcal: number;
-  luriePaceMl: number;
+  paceTargetEqMl: number;
+  deltaEqMl: number;
   yesterdaySameTimeMl: number | null;
+  yesterdaySameTimeEffectiveMl: number | null;
   yesterdaySameTimeKcal: number | null;
-  neededMl: number;
-  mlToMax: number;
+  yesterdayHasDistinctCal: boolean;
+  neededEqMl: number;
+  neededPourMl: number;
+  eqMlToMax: number;
+  pourMlToMax: number;
   neededKcal: number;
-  kcalToMax: number;
   mlPerHourForVolMin: number;
   mlPerRemainingNightFeed: number;
   statusLabel: string;
@@ -190,19 +188,13 @@ export interface TodayPace {
   overnight: OvernightPlanStatus;
 }
 
-export function resolveLatestFortificationKcal(
-  daily: DailySummary[],
-  child?: Pick<ChildProfile, 'defaultFortificationKcal'> | null
-): number | null {
-  for (let i = daily.length - 1; i >= 0; i--) {
-    const feeds = daily[i].feeds;
-    for (let j = feeds.length - 1; j >= 0; j--) {
-      if (feeds[j].fortificationKcal !== null) {
-        return feeds[j].fortificationKcal;
-      }
-    }
-  }
-  return child?.defaultFortificationKcal ?? null;
+function computeDayMeanFortification(day: DailySummary | null): number | null {
+  if (!day) return null;
+  const known = day.feeds.filter((f) => f.fortificationKcal !== null && f.amountDigested > 0);
+  const ml = known.reduce((s, f) => s + f.amountDigested, 0);
+  if (ml <= 0) return null;
+  const kcal = known.reduce((s, f) => s + (f.digestedKcal ?? 0), 0);
+  return (kcal / ml) * 29.5735;
 }
 
 export function computeTodayPace(
@@ -220,6 +212,8 @@ export function computeTodayPace(
   const activeDay = daily.find((d) => d.cycleDate === currentCycleDate) ?? null;
   const activeFeeds = activeDay ? activeDay.feeds : [];
   const digestedMl = activeDay ? activeDay.totalDigested : 0;
+  const fortBonusMl = activeDay ? activeDay.totalFortBonusMl : 0;
+  const effectiveMl = digestedMl + fortBonusMl;
   const digestedKcal = activeDay?.totalDigestedKcal ?? 0;
 
   const guideline = computeIntakeGuideline(weightGrams, child.dob, currentCycleDate);
@@ -229,74 +223,52 @@ export function computeTodayPace(
   const nightPct = Math.round(nightShare * 100);
   const daytimePctLabel = child.overnightFeedsPlanned === 1 ? '87.5%' : `${100 - nightPct}%`;
 
-  // Latest recorded fortification density across active day (fallback to prior days, then profile default)
-  let refKcal: number | null = null;
-  for (let i = activeFeeds.length - 1; i >= 0; i--) {
-    if (activeFeeds[i].fortificationKcal !== null) {
-      refKcal = activeFeeds[i].fortificationKcal;
-      break;
-    }
-  }
-  if (refKcal === null) {
-    refKcal = resolveLatestFortificationKcal(daily, child);
-  }
-
-  // Blended density across today's digested feeds (detects mixed 20/22/24 days)
+  // Volume-weighted mean fortification for today (fallback to latest recorded day, then profile default, then 20)
   const knownDigestFeeds = activeFeeds.filter(
     (f) => f.fortificationKcal !== null && f.amountDigested > 0
   );
   const distinctKcalLevels = Array.from(
     new Set(knownDigestFeeds.map((f) => f.fortificationKcal as number))
   ).sort((a, b) => a - b);
-  const knownDigestedMl = knownDigestFeeds.reduce((s, f) => s + f.amountDigested, 0);
-  const knownDigestedKcal = knownDigestFeeds.reduce((s, f) => s + (f.digestedKcal ?? 0), 0);
-  const blendedKcalPerOz =
-    knownDigestedMl > 0 ? (knownDigestedKcal / knownDigestedMl) * 29.5735 : refKcal;
   const isMixedFortification = distinctKcalLevels.length > 1;
+
+  let meanFortKcal = computeDayMeanFortification(activeDay);
+  if (meanFortKcal === null) {
+    for (let i = daily.length - 1; i >= 0; i--) {
+      const m = computeDayMeanFortification(daily[i]);
+      if (m !== null) {
+        meanFortKcal = m;
+        break;
+      }
+    }
+  }
+  const hasKcal = Boolean(activeDay?.hasKcal) || meanFortKcal !== null;
+  const resolvedMeanFort = meanFortKcal ?? child.defaultFortificationKcal ?? 20;
+  const isNearInt = Math.abs(resolvedMeanFort - Math.round(resolvedMeanFort)) < 0.05;
+  const meanFortLabel = isNearInt
+    ? `${Math.round(resolvedMeanFort)} cal`
+    : `${resolvedMeanFort.toFixed(1)} cal avg`;
+
   const densityLabel =
-    isMixedFortification && blendedKcalPerOz !== null
-      ? `${blendedKcalPerOz.toFixed(1)} kcal/oz avg (${distinctKcalLevels.join(' & ')})`
+    isMixedFortification && meanFortKcal !== null
+      ? `${meanFortKcal.toFixed(1)} kcal/oz avg (${distinctKcalLevels.join(' & ')})`
       : distinctKcalLevels.length === 1
         ? `${distinctKcalLevels[0]} kcal/oz`
-        : refKcal !== null
-          ? `${refKcal} kcal/oz`
+        : meanFortKcal !== null
+          ? `${isNearInt ? Math.round(meanFortKcal) : meanFortKcal.toFixed(1)} kcal/oz`
           : null;
 
-  const hasKcal = refKcal !== null;
-  const kcalPerMl = refKcal !== null ? refKcal / 29.5735 : null;
-  const allActiveHaveKcal = activeFeeds.every(
-    (f) => f.fortificationKcal !== null || f.amountDigested <= 0
-  );
+  const pourFactor = 20 / resolvedMeanFort;
+  const paceTargetEqMl = guideline.mlMin * weightedFraction;
+  const deltaEqMl = effectiveMl - paceTargetEqMl;
 
-  // Fortification-adjusted volume target: exact mL required to reach AAP calorie range,
-  // blending what was already digested today + assuming remaining feeds use the last feed's strength.
-  const isFortAdjustedTarget = kcalPerMl !== null;
-  const targetMlMin =
-    kcalPerMl !== null
-      ? allActiveHaveKcal
-        ? Math.max(0, Math.round(digestedMl + (guideline.kcalMin - digestedKcal) / kcalPerMl))
-        : Math.round(guideline.kcalMin / kcalPerMl)
-      : guideline.mlMin;
-  const targetMlMax =
-    kcalPerMl !== null
-      ? allActiveHaveKcal
-        ? Math.max(
-            targetMlMin,
-            Math.round(digestedMl + (guideline.kcalMax - digestedKcal) / kcalPerMl)
-          )
-        : Math.round(guideline.kcalMax / kcalPerMl)
-      : guideline.mlMax;
-
-  const daytimeTargetMl = targetMlMin * daytimeShare;
+  const daytimeTargetMl = guideline.mlMin * daytimeShare * pourFactor;
   const perNightFeedMl =
-    child.overnightFeedsPlanned > 0 ? (targetMlMin * nightShare) / child.overnightFeedsPlanned : 0;
+    child.overnightFeedsPlanned > 0
+      ? (guideline.mlMin * nightShare * pourFactor) / child.overnightFeedsPlanned
+      : 0;
 
-  const paceTargetMl = targetMlMin * weightedFraction;
-  const deltaMl = digestedMl - paceTargetMl;
-  const paceTargetKcal = guideline.kcalMin * weightedFraction;
-  const deltaKcal = digestedKcal - paceTargetKcal;
-  const luriePaceMl = child.nicuDailyGoalMl * weightedFraction;
-
+  // Yesterday same-time ticks (both fluid volume and 20-cal equivalent calories)
   const yesterdayDate = addDaysToDateOnly(currentCycleDate, -1);
   const yesterdayDay = daily.find((d) => d.cycleDate === yesterdayDate) ?? null;
   const yesterdaySameTimeFeeds = yesterdayDay
@@ -307,25 +279,23 @@ export function computeTodayPace(
   const yesterdaySameTimeMl = yesterdaySameTimeFeeds
     ? yesterdaySameTimeFeeds.reduce((s, f) => s + f.amountDigested, 0)
     : null;
+  const yesterdaySameTimeEffectiveMl = yesterdaySameTimeFeeds
+    ? yesterdaySameTimeFeeds.reduce((s, f) => s + f.amountDigested + f.fortBonusMl, 0)
+    : null;
   const yesterdaySameTimeKcal =
     yesterdaySameTimeFeeds && yesterdayDay?.hasKcal
       ? yesterdaySameTimeFeeds.reduce((s, f) => s + (f.digestedKcal ?? 0), 0)
       : null;
+  const yesterdayHasDistinctCal =
+    yesterdaySameTimeMl !== null &&
+    yesterdaySameTimeEffectiveMl !== null &&
+    Math.abs(yesterdaySameTimeEffectiveMl - yesterdaySameTimeMl) >= 0.5;
 
-  const neededKcal = hasKcal && allActiveHaveKcal
-    ? Math.max(0, guideline.kcalMin - digestedKcal)
-    : kcalPerMl !== null
-      ? Math.max(0, targetMlMin - digestedMl) * kcalPerMl
-      : 0;
-  const kcalToMax = hasKcal && allActiveHaveKcal
-    ? Math.max(0, guideline.kcalMax - digestedKcal)
-    : 0;
-
-  const neededMl =
-    kcalPerMl !== null && allActiveHaveKcal
-      ? neededKcal / kcalPerMl
-      : Math.max(0, targetMlMin - digestedMl);
-  const mlToMax = Math.max(0, targetMlMax - digestedMl);
+  const neededEqMl = Math.max(0, guideline.mlMin - effectiveMl);
+  const neededKcal = neededEqMl * (20 / 29.5735);
+  const neededPourMl = neededEqMl * pourFactor;
+  const eqMlToMax = Math.max(0, guideline.mlMax - effectiveMl);
+  const pourMlToMax = eqMlToMax * pourFactor;
 
   const overnight = computeOvernightPlanStatus(
     activeFeeds,
@@ -335,19 +305,19 @@ export function computeTodayPace(
     child.timezone,
     child.dayStartHour
   );
-  const mlPerHourForVolMin = remainingHours > 0 && neededMl > 0 ? neededMl / remainingHours : 0;
+  const mlPerHourForVolMin = remainingHours > 0 && neededPourMl > 0 ? neededPourMl / remainingHours : 0;
   const mlPerRemainingNightFeed =
-    overnight.remainingCount > 0 && neededMl > 0 ? neededMl / overnight.remainingCount : 0;
+    overnight.remainingCount > 0 && neededPourMl > 0 ? neededPourMl / overnight.remainingCount : 0;
 
   let statusLabel: string;
   let statusClass: TodayPace['statusClass'];
-  if (neededMl <= 0.5) {
+  if (neededEqMl <= 0.5) {
     statusClass = 'good';
-    statusLabel = digestedMl > targetMlMax ? '✓ Above Daily Goal' : '✓ Daily Goal Hit';
-  } else if (deltaMl >= -targetMlMin * 0.04) {
+    statusLabel = effectiveMl > guideline.mlMax ? '✓ Above Daily Goal' : '✓ Daily Goal Hit';
+  } else if (deltaEqMl >= -guideline.mlMin * 0.04) {
     statusClass = 'good';
     statusLabel = 'On Track · Daily Goal';
-  } else if (deltaMl >= -targetMlMin * 0.15) {
+  } else if (deltaEqMl >= -guideline.mlMin * 0.15) {
     statusClass = 'mid';
     statusLabel = 'Close · Daily Goal';
   } else {
@@ -361,18 +331,16 @@ export function computeTodayPace(
     isFreshCycleEmpty: !activeDay,
     activeFeeds,
     digestedMl,
+    fortBonusMl,
+    effectiveMl,
     digestedKcal,
     hasKcal,
-    currentKcalPerOz: refKcal,
-    kcalPerMl,
-    blendedKcalPerOz,
+    meanFortKcal: resolvedMeanFort,
+    meanFortLabel,
     distinctKcalLevels,
     isMixedFortification,
     densityLabel,
     guideline,
-    targetMlMin,
-    targetMlMax,
-    isFortAdjustedTarget,
     elapsedMinutes,
     remainingMs,
     weightedFraction,
@@ -380,17 +348,17 @@ export function computeTodayPace(
     perNightFeedMl,
     nightPct,
     daytimePctLabel,
-    paceTargetMl,
-    deltaMl,
-    paceTargetKcal,
-    deltaKcal,
-    luriePaceMl,
+    paceTargetEqMl,
+    deltaEqMl,
     yesterdaySameTimeMl,
+    yesterdaySameTimeEffectiveMl,
     yesterdaySameTimeKcal,
-    neededMl,
-    mlToMax,
+    yesterdayHasDistinctCal,
+    neededEqMl,
+    neededPourMl,
+    eqMlToMax,
+    pourMlToMax,
     neededKcal,
-    kcalToMax,
     mlPerHourForVolMin,
     mlPerRemainingNightFeed,
     statusLabel,

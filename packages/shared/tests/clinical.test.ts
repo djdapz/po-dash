@@ -134,14 +134,18 @@ describe('@po/shared clinical formulas', () => {
     assert.equal(feeds[0].amountDiscarded, 0);
     assert.equal(feeds[0].amountDigested, 90);
     assert.ok(Math.abs((feeds[0].digestedKcal ?? 0) - 90 * (24 / VOLUMETRIC_ML_PER_OZ)) < 1e-6);
+    assert.ok(Math.abs(feeds[0].fortBonusMl - 18) < 1e-6); // 90 * (24 - 20) / 20 = 18
 
     assert.equal(feeds[1].amountPO, 75);
     assert.equal(feeds[1].amountDiscarded, 25);
     assert.equal(feeds[1].amountDigested, 70);
+    assert.equal(feeds[1].fortBonusMl, 0);
 
     assert.equal(daily.length, 1);
     assert.equal(daily[0].totalFed, 200);
     assert.equal(daily[0].totalDigested, 160);
+    assert.ok(Math.abs(daily[0].totalFortBonusMl - 18) < 1e-6);
+    assert.ok(Math.abs(daily[0].totalEffectiveMl - 178) < 1e-6);
     assert.equal(daily[0].emesis, 15);
     assert.equal(daily[0].totalDiscarded, 25);
     assert.equal(daily[0].totalTubed, 20);
@@ -205,14 +209,29 @@ describe('@po/shared clinical formulas', () => {
     assert.equal(daily[0].totalDiscarded, 30);
   });
 
-  it('computes weight conversion and AAP age-bracketed guidelines', () => {
+  it('computes weight conversion and Cleveland Clinic expressed breast milk guidelines', () => {
     assert.deepEqual(gramsToLbsOz(4624), { grams: 4624, lbs: 10, oz: 3.1, totalOz: 163.1 });
+
+    const guideWk = computeIntakeGuideline(4624, '2026-12-01', '2026-12-19');
+    assert.equal(guideWk.ageBand, '2–3 wk');
+    assert.equal(guideWk.ozMin, 15);
+    assert.equal(guideWk.ozMax, 25);
+    assert.equal(guideWk.mlMin, 450);
+    assert.equal(guideWk.mlMax, 750);
+
     const guide = computeIntakeGuideline(4624, '2026-10-01', '2026-12-19');
-    assert.equal(guide.ageBand, '0–3 mo');
-    assert.equal(guide.mlMin, Math.round(4.624 * 140));
-    assert.equal(guide.mlMax, Math.round(4.624 * 160));
-    assert.equal(guide.kcalMin, Math.round(4.624 * 100));
-    assert.equal(guide.kcalMax, Math.round(4.624 * 120));
+    assert.equal(guide.ageBand, '1–6 mo');
+    assert.equal(guide.ozMin, 24);
+    assert.equal(guide.ozMax, 30);
+    assert.equal(guide.mlMin, 720);
+    assert.equal(guide.mlMax, 900);
+    assert.equal(guide.kcalMin, Math.round(720 * (20 / VOLUMETRIC_ML_PER_OZ)));
+    assert.equal(guide.kcalMax, Math.round(900 * (20 / VOLUMETRIC_ML_PER_OZ)));
+
+    const guide6p = computeIntakeGuideline(7500, '2026-05-01', '2026-12-19');
+    assert.equal(guide6p.ageBand, '6+ mo');
+    assert.equal(guide6p.mlMin, 540);
+    assert.equal(guide6p.mlMax, 720);
   });
 });
 

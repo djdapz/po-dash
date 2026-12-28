@@ -1,11 +1,7 @@
 import { useMemo, useState } from 'react';
 import { computeCycleDate, computeIntakeGuideline, type ComputedFeed } from '@po/shared';
 import { getExportCsvUrl } from '../lib/api';
-import {
-  computeQuietWarnings,
-  computeRollingStats,
-  resolveLatestFortificationKcal,
-} from '../lib/dashboardMath';
+import { computeQuietWarnings, computeRollingStats } from '../lib/dashboardMath';
 import { formatVol, formatVolRange, type VolUnit } from '../lib/format';
 import {
   useBootstrap,
@@ -76,10 +72,6 @@ export function DashboardPage({
 
   const rolling3 = useMemo(() => computeRollingStats(daily, 3), [daily]);
   const rolling7 = useMemo(() => computeRollingStats(daily, 7), [daily]);
-  const latestFortKcal = useMemo(
-    () => resolveLatestFortificationKcal(daily, child),
-    [daily, child]
-  );
   const rolling3InGoal = Boolean(
     rolling3 &&
       guideline &&
@@ -87,14 +79,6 @@ export function DashboardPage({
         ? rolling3.avgDigestedKcal >= guideline.kcalMin
         : rolling3.avgDigestedMl >= guideline.mlMin)
   );
-  const rollingTargetMlMin =
-    guideline && latestFortKcal !== null
-      ? Math.round(guideline.kcalMin / (latestFortKcal / 29.5735))
-      : guideline?.mlMin ?? 0;
-  const rollingTargetMlMax =
-    guideline && latestFortKcal !== null
-      ? Math.round(guideline.kcalMax / (latestFortKcal / 29.5735))
-      : guideline?.mlMax ?? 0;
   const latestDay = daily[daily.length - 1] ?? null;
   const hiddenWarningCount = useMemo(() => {
     const dismissedSet = new Set(dismissedWarnings);
@@ -175,8 +159,7 @@ export function DashboardPage({
                   : 'No completed days yet'}
               </div>
               <div className="kpi-submeta">
-                Goal{latestFortKcal ? ` @ ${latestFortKcal} cal` : ''}:{' '}
-                {formatVolRange(rollingTargetMlMin, rollingTargetMlMax, volUnit)} ({guideline.kcalMin}–{guideline.kcalMax} kcal)
+                Goal: {formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} ({guideline.kcalMin}–{guideline.kcalMax} kcal)
                 {rolling7 ? ` • 7d avg: ${formatVol(rolling7.avgDigestedMl, volUnit)}` : ''}
               </div>
             </article>
@@ -222,7 +205,6 @@ export function DashboardPage({
             volUnit={volUnit}
             isDark={theme === 'dark'}
             guideline={guideline}
-            latestFortKcal={latestFortKcal}
           />
 
           <DailySummaryTable

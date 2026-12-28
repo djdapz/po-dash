@@ -34,6 +34,7 @@ export interface ComputedFeed extends FeedRecord {
   digestedPO: number;
   digestedTubed: number;
   digestedKcal: number | null;
+  fortBonusMl: number;
   isCarryOver: boolean;
   isDiscarded: boolean;
   carriedInAmount: number;
@@ -65,6 +66,8 @@ export interface DailySummary {
   totalDigested: number;
   totalDigestedPO: number;
   totalDigestedTubed: number;
+  totalFortBonusMl: number;
+  totalEffectiveMl: number;
   hasKcal: boolean;
   totalDigestedKcal: number | null;
   totalDigestedPOKcal: number | null;
@@ -98,6 +101,9 @@ export interface IntakeGuideline {
   kcalMax: number;
   mlMin: number;
   mlMax: number;
+  ozMin: number;
+  ozMax: number;
+  sourceLabel: string;
 }
 
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
@@ -277,6 +283,10 @@ function recomputeFeedDerivedFields(feed: ComputedFeed): void {
     feed.fortificationKcal !== null
       ? amountDigested * (feed.fortificationKcal / VOLUMETRIC_ML_PER_OZ)
       : null;
+  const fortBonusMl =
+    feed.fortificationKcal !== null && feed.fortificationKcal > 20
+      ? amountDigested * ((feed.fortificationKcal - 20) / 20)
+      : 0;
 
   feed.amountEffectiveBottle = amountEffectiveBottle;
   feed.amountPO = amountPO;
@@ -288,6 +298,7 @@ function recomputeFeedDerivedFields(feed: ComputedFeed): void {
   feed.digestedPO = digestedPO;
   feed.digestedTubed = digestedTubed;
   feed.digestedKcal = digestedKcal;
+  feed.fortBonusMl = fortBonusMl;
 }
 
 /**
@@ -332,6 +343,7 @@ export function computeFeedAndDailyMetrics(rawFeeds: FeedRecord[]): FeedAndDaily
       digestedPO: 0,
       digestedTubed: 0,
       digestedKcal: null,
+      fortBonusMl: 0,
       isCarryOver,
       isDiscarded,
       carriedInAmount: 0,
@@ -438,6 +450,8 @@ export function computeFeedAndDailyMetrics(rawFeeds: FeedRecord[]): FeedAndDaily
       const totalDigested = dayFeeds.reduce((s, f) => s + f.amountDigested, 0);
       const totalDigestedPO = dayFeeds.reduce((s, f) => s + f.digestedPO, 0);
       const totalDigestedTubed = dayFeeds.reduce((s, f) => s + f.digestedTubed, 0);
+      const totalFortBonusMl = dayFeeds.reduce((s, f) => s + f.fortBonusMl, 0);
+      const totalEffectiveMl = totalDigested + totalFortBonusMl;
       const pctTargetDigested = totalFed > 0 ? totalDigested / totalFed : null;
       const pctHeldDown =
         totalEntered > 0 ? Math.max(0, totalEntered - emesis) / totalEntered : null;
@@ -490,6 +504,8 @@ export function computeFeedAndDailyMetrics(rawFeeds: FeedRecord[]): FeedAndDaily
         totalDigested,
         totalDigestedPO,
         totalDigestedTubed,
+        totalFortBonusMl,
+        totalEffectiveMl,
         hasKcal,
         totalDigestedKcal,
         totalDigestedPOKcal,
@@ -521,7 +537,9 @@ function dateOnlyToSerial(dateStr: string): number {
 }
 
 /**
- * AAP age-bracketed daily energy & volume target ranges for infants.
+ * Cleveland Clinic expressed breast milk daily volume guidelines,
+ * with baseline calories derived at unfortified 20 kcal/oz.
+ * Source: https://my.clevelandclinic.org/health/articles/9693-feeding-your-baby-the-first-year
  */
 export function computeIntakeGuideline(
   weightGrams: number,
@@ -534,25 +552,21 @@ export function computeIntakeGuideline(
   const ageDays = Math.max(0, dateOnlyToSerial(refDateOnly) - dateOnlyToSerial(dobDateOnly));
   const ageMonths = ageDays / 30.4375;
 
-  let bracket: {
-    ageBand: string;
-    kcalPerKgMin: number;
-    kcalPerKgMax: number;
-    mlPerKgMin: number;
-    mlPerKgMax: number;
-  };
-  if (ageMonths < 3) {
-    bracket = { ageBand: '0–3 mo', kcalPerKgMin: 100, kcalPerKgMax: 120, mlPerKgMin: 140, mlPerKgMax: 160 };
+  let bracket: { ageBand: string; ozMin: number; ozMax: number };
+  if (ageDays < 7) {
+    bracket = { ageBand: '0–7 d', ozMin: 10, ozMax: 20 };
+  } else if (ageDays < 28) {
+    bracket = { ageBand: '2–3 wk', ozMin: 15, ozMax: 25 };
   } else if (ageMonths < 6) {
-    bracket = { ageBand: '3–6 mo', kcalPerKgMin: 90, kcalPerKgMax: 110, mlPerKgMin: 130, mlPerKgMax: 150 };
-  } else if (ageMonths < 9) {
-    bracket = { ageBand: '6–9 mo', kcalPerKgMin: 80, kcalPerKgMax: 100, mlPerKgMin: 110, mlPerKgMax: 140 };
-  } else if (ageMonths < 12) {
-    bracket = { ageBand: '9–12 mo', kcalPerKgMin: 80, kcalPerKgMax: 95, mlPerKgMin: 100, mlPerKgMax: 125 };
+    bracket = { ageBand: '1–6 mo', ozMin: 24, ozMax: 30 };
   } else {
-    bracket = { ageBand: '12+ mo', kcalPerKgMin: 75, kcalPerKgMax: 95, mlPerKgMin: 90, mlPerKgMax: 115 };
+    bracket = { ageBand: '6+ mo', ozMin: 18, ozMax: 24 };
   }
 
+  const mlMin = bracket.ozMin * CLINICAL_ML_PER_OZ;
+  const mlMax = bracket.ozMax * CLINICAL_ML_PER_OZ;
+  const kcalMin = Math.round(mlMin * (20 / VOLUMETRIC_ML_PER_OZ));
+  const kcalMax = Math.round(mlMax * (20 / VOLUMETRIC_ML_PER_OZ));
   const ageLabel = ageDays < 60 ? `${Math.floor(ageDays / 7)} wk` : `${ageMonths.toFixed(1)} mo`;
 
   return {
@@ -565,10 +579,17 @@ export function computeIntakeGuideline(
     ageDays,
     ageMonths,
     ageLabel,
-    ...bracket,
-    kcalMin: Math.round(weightKg * bracket.kcalPerKgMin),
-    kcalMax: Math.round(weightKg * bracket.kcalPerKgMax),
-    mlMin: Math.round(weightKg * bracket.mlPerKgMin),
-    mlMax: Math.round(weightKg * bracket.mlPerKgMax),
+    ageBand: bracket.ageBand,
+    ozMin: bracket.ozMin,
+    ozMax: bracket.ozMax,
+    mlMin,
+    mlMax,
+    kcalMin,
+    kcalMax,
+    mlPerKgMin: Math.round(mlMin / weightKg),
+    mlPerKgMax: Math.round(mlMax / weightKg),
+    kcalPerKgMin: Math.round(kcalMin / weightKg),
+    kcalPerKgMax: Math.round(kcalMax / weightKg),
+    sourceLabel: 'Cleveland Clinic (expressed breast milk)',
   };
 }

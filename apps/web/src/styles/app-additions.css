@@ -639,40 +639,30 @@
   touch-action: pan-x pan-y;
 }
 
-.hero-pace-toggle {
-  margin-left: auto;
+.kpi-cal-bonus {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  background: var(--gold, #d49022);
+  z-index: 1;
 }
 
-.hero-dual-tracks {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.kpi-cal-swatch.is-bonus {
+  width: 10px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--gold, #d49022);
 }
 
-.hero-track-block {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+.kpi-cal-marker.is-yesterday-cal {
+  background: var(--status-warn, #d97706);
+  z-index: 3;
 }
 
-.hero-track-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
-.hero-track-title {
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.hero-track-goal {
-  font-variant-numeric: tabular-nums;
-}
-
-.hero-track-goal strong {
-  color: var(--text-primary);
+.kpi-cal-swatch.is-yesterday-cal {
+  width: 2.5px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--status-warn, #d97706);
 }
