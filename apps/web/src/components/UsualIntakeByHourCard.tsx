@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { Chart, ChartConfiguration, ChartEvent, LegendItem } from 'chart.js';
+import type { ChartConfiguration, LegendItem } from 'chart.js';
 import {
   computeHourlyIntakeProfile,
   formatHourLabel,
@@ -39,8 +39,13 @@ export function UsualIntakeByHourCard({
   const currentSlotIdx = hourToSlotIndex(currentHour, child.dayStartHour);
   const [selectedSlotIdx, setSelectedSlotIdx] = useState<number>(currentSlotIdx);
 
-  const palette = getChartPalette(isDark);
+  const palette = useMemo(() => getChartPalette(isDark), [isDark]);
   const volUnitLabel = formatVolUnitLabel(volUnit);
+
+  const handleScrubX = (rawX: number) => {
+    const clamped = Math.max(0, Math.min(23, Math.round(rawX)));
+    setSelectedSlotIdx((prev) => (prev === clamped ? prev : clamped));
+  };
 
   const profile = useMemo(
     () =>
@@ -143,14 +148,6 @@ export function UsualIntakeByHourCard({
         layout: {
           padding: { top: 26, right: 6 },
         },
-        onClick: (event: ChartEvent, _elements: unknown, chart: Chart) => {
-          const x = event.x;
-          if (typeof x !== 'number' || !chart.scales?.x) return;
-          const val = chart.scales.x.getValueForPixel(x);
-          if (typeof val !== 'number' || !Number.isFinite(val)) return;
-          const clamped = Math.max(0, Math.min(23, Math.round(val)));
-          setSelectedSlotIdx(clamped);
-        },
         plugins: {
           legend: {
             position: 'bottom',
@@ -215,7 +212,6 @@ export function UsualIntakeByHourCard({
   }, [activeBucket, volUnit, isDark]);
 
   const isNow = selectedSlotIdx === currentSlotIdx;
-  const sliderTickSlots = [0, 4, 8, 12, 16, 20, 23];
 
   return (
     <article
@@ -227,8 +223,8 @@ export function UsualIntakeByHourCard({
         <div>
           <h2>Usual Intake by Time of Day</h2>
           <p className="card-sub">
-            Last 7 days ({profile.feedCount} feed{profile.feedCount === 1 ? '' : 's'}) • Slide or tap
-            to size bottles
+            Last 7 days ({profile.feedCount} feed{profile.feedCount === 1 ? '' : 's'}) • Drag or tap
+            chart to check any time
           </p>
         </div>
         {activeBucket && !isNow && (
@@ -277,28 +273,9 @@ export function UsualIntakeByHourCard({
             <ChartCanvas
               config={chartConfig}
               activeMarker={activeMarker}
+              onScrubX={handleScrubX}
               ariaLabel="Usual intake by time of day chart"
             />
-          </div>
-
-          <div className="hourly-slider-wrap">
-            <input
-              type="range"
-              className="hourly-slider"
-              min={0}
-              max={23}
-              step={1}
-              value={selectedSlotIdx}
-              aria-label="Time of day marker"
-              onChange={(e) => setSelectedSlotIdx(Number(e.target.value))}
-            />
-            <div className="hourly-slider-ticks" aria-hidden="true">
-              {sliderTickSlots.map((slot) => (
-                <span key={slot}>
-                  {formatHourLabel(slotIndexToHour(slot, child.dayStartHour), true)}
-                </span>
-              ))}
-            </div>
           </div>
         </>
       )}

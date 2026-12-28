@@ -495,22 +495,39 @@ test('shows smooth hourly usual-intake chart for last 7 days with scrubbable tim
 
   await page.goto('/');
   const card = page.locator('#usual-intake-card');
+  const canvas = card.getByRole('img', { name: 'Usual intake by time of day chart' });
   await expect(card.getByRole('heading', { name: 'Usual Intake by Time of Day' })).toBeVisible();
-  await expect(card.getByRole('img', { name: 'Usual intake by time of day chart' })).toBeVisible();
+  await expect(canvas).toBeVisible();
   await expect(card.getByText(/Last 7 days \(14 feeds\)/)).toBeVisible();
+  // Bottom range slider removed in favor of direct scrubbing on the chart
+  await expect(card.locator('input[type="range"]')).toHaveCount(0);
+  await expect(canvas).toHaveAttribute('data-scrubbable', 'true');
+  const mountsBeforeScrub = await canvas.getAttribute('data-chart-mounts');
+  expect(Number(mountsBeforeScrub)).toBeGreaterThanOrEqual(1);
 
-  const slider = card.getByRole('slider', { name: 'Time of day marker' });
-  // Slide to 2 PM (slot 7 in 7 AM cycle): expect ~120 mL (not skewed by 200 mL day-10 feed)
-  await slider.fill('7');
-  await expect(card.locator('.hourly-readout-kicker')).toHaveText('Around 2 PM');
-  await expect(card.locator('.hourly-readout-val')).toContainText(/~120 mL/);
-  await expect(card.locator('.hourly-readout-suggest')).toContainText(/~125 mL/);
+  await canvas.scrollIntoViewIfNeeded();
+  const box = await canvas.boundingBox();
+  expect(box).not.toBeNull();
+  // Approximate Chart.js plot area left/right bounds inside the canvas on mobile
+  const plotLeft = box!.x + 56;
+  const plotRight = box!.x + box!.width - 10;
+  const yMid = box!.y + box!.height * 0.5;
+  const xForSlot = (slot: number) => plotLeft + (slot / 23) * (plotRight - plotLeft);
 
-  // Slide to 2 AM (slot 19 in 7 AM cycle): expect ~80 mL
-  await slider.fill('19');
-  await expect(card.locator('.hourly-readout-kicker')).toHaveText('Around 2 AM');
-  await expect(card.locator('.hourly-readout-val')).toContainText(/~80 mL/);
-  await expect(card.locator('.hourly-readout-suggest')).toContainText(/~85 mL/);
+  // Tap/press at ~2 PM (slot 7): expect ~120 mL (not skewed by 200 mL day-10 feed)
+  await page.mouse.move(xForSlot(7), yMid);
+  await page.mouse.down();
+  await expect(card.locator('.hourly-readout-kicker')).toHaveText(/Around (1|2|3) PM/);
+  await expect(card.locator('.hourly-readout-val')).toContainText(/~1(1[5-9]|2[0-5]) mL/);
+
+  // Drag straight across the graph to ~2 AM (slot 19): expect ~80 mL without remounting chart
+  await page.mouse.move(xForSlot(19), yMid, { steps: 12 });
+  await page.mouse.up();
+  await expect(card.locator('.hourly-readout-kicker')).toHaveText(/Around (1|2|3) AM/);
+  await expect(card.locator('.hourly-readout-val')).toContainText(/~(7[5-9]|8[0-5]) mL/);
+
+  // Crucial regression (#9): scrubbing NEVER destroys/re-mounts the Chart.js canvas
+  await expect(canvas).toHaveAttribute('data-chart-mounts', mountsBeforeScrub!);
 
   // Reset button jumps back to current local hour
   await card.getByRole('button', { name: /Back to now/ }).click();

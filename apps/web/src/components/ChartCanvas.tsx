@@ -433,6 +433,7 @@ interface ChartCanvasProps {
   minWidth?: number;
   scrollToEnd?: boolean;
   activeMarker?: ActiveHourMarkerOptions;
+  onScrubX?: (xValue: number) => void;
 }
 
 export function ChartCanvas({
@@ -441,12 +442,61 @@ export function ChartCanvas({
   minWidth,
   scrollToEnd = false,
   activeMarker,
+  onScrubX,
 }: ChartCanvasProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
   const activeMarkerRef = useRef<ActiveHourMarkerOptions | undefined>(activeMarker);
   activeMarkerRef.current = activeMarker;
+  const onScrubXRef = useRef<((xValue: number) => void) | undefined>(onScrubX);
+  onScrubXRef.current = onScrubX;
+  const scrubPointerIdRef = useRef<number | null>(null);
+
+  const emitScrubAtClientX = (clientX: number) => {
+    const chart = chartRef.current;
+    const canvas = canvasRef.current;
+    const cb = onScrubXRef.current;
+    if (!chart || !canvas || !cb || !chart.scales?.x || !chart.chartArea) return;
+    const rect = canvas.getBoundingClientRect();
+    const relX = clientX - rect.left;
+    const clampedPx = Math.max(chart.chartArea.left, Math.min(chart.chartArea.right, relX));
+    const xVal = chart.scales.x.getValueForPixel(clampedPx);
+    if (typeof xVal === 'number' && Number.isFinite(xVal)) {
+      cb(xVal);
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!onScrubXRef.current) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    scrubPointerIdRef.current = e.pointerId;
+    if (e.pointerType !== 'touch') {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures in synthetic environments
+      }
+    }
+    emitScrubAtClientX(e.clientX);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (scrubPointerIdRef.current !== e.pointerId) return;
+    emitScrubAtClientX(e.clientX);
+  };
+
+  const handlePointerEnd = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (scrubPointerIdRef.current !== e.pointerId) return;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+    scrubPointerIdRef.current = null;
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -455,6 +505,7 @@ export function ChartCanvas({
     const chart = new Chart(canvas, config) as Chart & {
       _activeHourMarker?: ActiveHourMarkerOptions;
     };
+    canvas.dataset.chartMounts = String((Number(canvas.dataset.chartMounts) || 0) + 1);
     if (activeMarkerRef.current) {
       chart._activeHourMarker = activeMarkerRef.current;
       chart.render();
@@ -500,5 +551,17 @@ export function ChartCanvas({
     );
   }
 
-  return <canvas ref={canvasRef} aria-label={ariaLabel} role="img" />;
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-label={ariaLabel}
+      role="img"
+      data-scrubbable={onScrubX ? 'true' : undefined}
+      style={onScrubX ? { touchAction: 'pan-y', cursor: 'ew-resize' } : undefined}
+      onPointerDown={onScrubX ? handlePointerDown : undefined}
+      onPointerMove={onScrubX ? handlePointerMove : undefined}
+      onPointerUp={onScrubX ? handlePointerEnd : undefined}
+      onPointerCancel={onScrubX ? handlePointerEnd : undefined}
+    />
+  );
 }

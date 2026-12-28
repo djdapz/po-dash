@@ -1037,29 +1037,6 @@
   color: var(--text-secondary);
 }
 
-.hourly-slider-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 2px 4px 0;
-}
-
-.hourly-slider {
-  width: 100%;
-  accent-color: var(--accent);
-  cursor: pointer;
-  margin: 0;
-  height: 28px;
-}
-
-.hourly-slider-ticks {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
 .log-usual-hint {
   margin: 6px 0 0;
   font-size: var(--text-xs);
