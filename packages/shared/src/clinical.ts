@@ -537,9 +537,9 @@ function dateOnlyToSerial(dateStr: string): number {
 }
 
 /**
- * Cleveland Clinic expressed breast milk daily volume guidelines,
- * with baseline calories derived at unfortified 20 kcal/oz.
- * Source: https://my.clevelandclinic.org/health/articles/9693-feeding-your-baby-the-first-year
+ * Weight-based daily breast milk volume target: 2.0–2.5 oz/lb capped at the
+ * 24–30 oz/d (720–900 mL) breastmilk plateau for 0–6 mo, and 18–24 oz/d after 6 mo
+ * as solids begin. Baseline calories are derived at unfortified 20 kcal/oz.
  */
 export function computeIntakeGuideline(
   weightGrams: number,
@@ -552,19 +552,25 @@ export function computeIntakeGuideline(
   const ageDays = Math.max(0, dateOnlyToSerial(refDateOnly) - dateOnlyToSerial(dobDateOnly));
   const ageMonths = ageDays / 30.4375;
 
-  let bracket: { ageBand: string; ozMin: number; ozMax: number };
-  if (ageDays < 7) {
-    bracket = { ageBand: '0–7 d', ozMin: 10, ozMax: 20 };
-  } else if (ageDays < 28) {
-    bracket = { ageBand: '2–3 wk', ozMin: 15, ozMax: 25 };
-  } else if (ageMonths < 6) {
-    bracket = { ageBand: '1–6 mo', ozMin: 24, ozMax: 30 };
+  let ageBand: string;
+  let ozMin: number;
+  let ozMax: number;
+  let sourceLabel: string;
+
+  if (ageMonths < 6) {
+    ageBand = '0–6 mo';
+    ozMin = Math.min(24, Number((weightLbs * 2.0).toFixed(1)));
+    ozMax = Math.min(30, Number((weightLbs * 2.5).toFixed(1)));
+    sourceLabel = '2–2.5 oz/lb (capped at 24–30 oz breast milk)';
   } else {
-    bracket = { ageBand: '6+ mo', ozMin: 18, ozMax: 24 };
+    ageBand = '6+ mo';
+    ozMin = 18;
+    ozMax = 24;
+    sourceLabel = '18–24 oz/d (6+ mo with solids)';
   }
 
-  const mlMin = bracket.ozMin * CLINICAL_ML_PER_OZ;
-  const mlMax = bracket.ozMax * CLINICAL_ML_PER_OZ;
+  const mlMin = Math.round(ozMin * CLINICAL_ML_PER_OZ);
+  const mlMax = Math.round(ozMax * CLINICAL_ML_PER_OZ);
   const kcalMin = Math.round(mlMin * (20 / VOLUMETRIC_ML_PER_OZ));
   const kcalMax = Math.round(mlMax * (20 / VOLUMETRIC_ML_PER_OZ));
   const ageLabel = ageDays < 60 ? `${Math.floor(ageDays / 7)} wk` : `${ageMonths.toFixed(1)} mo`;
@@ -579,9 +585,9 @@ export function computeIntakeGuideline(
     ageDays,
     ageMonths,
     ageLabel,
-    ageBand: bracket.ageBand,
-    ozMin: bracket.ozMin,
-    ozMax: bracket.ozMax,
+    ageBand,
+    ozMin,
+    ozMax,
     mlMin,
     mlMax,
     kcalMin,
@@ -590,6 +596,6 @@ export function computeIntakeGuideline(
     mlPerKgMax: Math.round(mlMax / weightKg),
     kcalPerKgMin: Math.round(kcalMin / weightKg),
     kcalPerKgMax: Math.round(kcalMax / weightKg),
-    sourceLabel: 'Cleveland Clinic (expressed breast milk)',
+    sourceLabel,
   };
 }

@@ -636,7 +636,7 @@ export function ArchivalDrawer({
                     {formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)}/day • {guideline.kcalMin}–{guideline.kcalMax} kcal/day
                   </div>
                   <div className="fort-goal-meta">
-                    DOB {dob} • Cleveland Clinic ({guideline.ageBand} breast milk) @ 20 cal/oz
+                    DOB {dob} • {guideline.weightKg.toFixed(2)} kg • {guideline.sourceLabel} @ 20 cal/oz
                   </div>
                 </div>
               </div>

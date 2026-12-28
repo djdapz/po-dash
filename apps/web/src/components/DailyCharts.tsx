@@ -299,7 +299,7 @@ export function DailyCharts({
             <div>
               <h2>Daily Intake vs. Goal</h2>
               <p className="card-sub">
-                Digested fluid + fortification bonus vs. Cleveland Clinic goal (left: {volUnitLabel}, right: kcal)
+                Digested fluid + fortification bonus vs. daily goal (left: {volUnitLabel}, right: kcal)
               </p>
             </div>
           </div>

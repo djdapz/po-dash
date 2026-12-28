@@ -282,7 +282,7 @@ test('reorders backlog issues top-down via drag-and-drop and nudge controls', as
   await expect(titles).toHaveText(['First story', 'Third story', 'Second story']);
 });
 
-test('stacks fortification bonus on constant Cleveland Clinic goal bar without toggles', async ({ page }) => {
+test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggles', async ({ page }) => {
   const now = Date.now();
   // Seed a mixed day inside the current 7 AM cycle: 100 mL @ 20 kcal/oz followed by 100 mL @ 22 kcal/oz
   const r1 = await page.request.post('/api/feeds', {
@@ -307,14 +307,14 @@ test('stacks fortification bonus on constant Cleveland Clinic goal bar without t
   expect(r2.ok()).toBe(true);
 
   await page.goto('/');
-  // Toggles and Lurie marker are removed; single stacked bar uses constant Cleveland Clinic baseline
+  // Toggles and Lurie marker are removed; single stacked bar uses weight-based 2–2.5 oz/lb baseline
   await expect(page.getByRole('group', { name: 'Today pace view' })).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Daily intake chart unit' })).toHaveCount(0);
   await expect(page.getByText(/Lurie/)).toHaveCount(0);
 
-  await expect(page.getByText(/Cleveland Clinic \(1–6 mo breast milk\)/)).toBeVisible();
-  await expect(page.getByText(/720–900 mL/).first()).toBeVisible();
-  await expect(page.getByText(/487–609 kcal/).first()).toBeVisible();
+  await expect(page.getByText(/Goal \(2–2\.5 oz\/lb, max 24–30 oz\)/)).toBeVisible();
+  await expect(page.getByText(/612–765 mL/).first()).toBeVisible();
+  await expect(page.getByText(/414–517 kcal/).first()).toBeVisible();
   await expect(page.locator('.kpi-cal-bonus')).toBeVisible();
   await expect(page.getByText(/Fort\. bonus:/)).toBeVisible();
   await expect(page.getByText(/\+10 mL eq/)).toBeVisible();

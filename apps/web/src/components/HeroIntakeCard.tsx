@@ -462,7 +462,7 @@ export function HeroIntakeCard({ child, weights, daily, volUnit }: HeroIntakeCar
 
       <div className="kpi-submeta kpi-hero-footer">
         <span>
-          <strong>Cleveland Clinic ({guideline.ageBand} breast milk):</strong>{' '}
+          <strong>Goal ({guideline.ageBand === '6+ mo' ? '6+ mo with solids' : '2–2.5 oz/lb, max 24–30 oz'}):</strong>{' '}
           {formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} ({guideline.kcalMin}–{guideline.kcalMax} kcal @ 20 cal/oz)
           {pace.densityLabel ? ` • Today: ${pace.densityLabel}` : ''}
         </span>
