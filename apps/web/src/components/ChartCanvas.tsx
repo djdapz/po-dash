@@ -443,15 +443,6 @@ interface ChartCanvasProps {
   onScrubX?: (xValue: number) => void;
 }
 
-interface PinnedBandPill {
-  label: string;
-  top: number;
-  right: number;
-  maxWidth: number;
-  color: string;
-  bg: string;
-}
-
 interface ScaleFontLike {
   size?: number;
   weight?: string | number;
@@ -707,13 +698,11 @@ export function ChartCanvas({
     leftCfg: ScaleConfigLike | undefined;
     rightKey: string | null;
     rightCfg: ScaleConfigLike | undefined;
-    bandOpts: TargetBandOptions | undefined;
   }>({
     leftKey: null,
     leftCfg: undefined,
     rightKey: null,
     rightCfg: undefined,
-    bandOpts: undefined,
   });
   const activeMarkerRef = useRef<ActiveHourMarkerOptions | undefined>(activeMarker);
   activeMarkerRef.current = activeMarker;
@@ -721,7 +710,6 @@ export function ChartCanvas({
   onScrubXRef.current = onScrubX;
   const scrubPointerIdRef = useRef<number | null>(null);
   const [scrollViewportW, setScrollViewportW] = useState(0);
-  const [pinnedBandPill, setPinnedBandPill] = useState<PinnedBandPill | null>(null);
 
   const isScrollable = totalPoints !== undefined || Boolean(minWidth && minWidth > 0);
 
@@ -766,6 +754,20 @@ export function ChartCanvas({
       });
   }, [config, isScrollable]);
 
+  const fixedBandLegendItem = useMemo(() => {
+    if (!isScrollable) return null;
+    const bandOpts = (
+      config.options?.plugins as { targetRangeBand?: TargetBandOptions } | undefined
+    )?.targetRangeBand;
+    if (!bandOpts?.enabled || !bandOpts.label) return null;
+    return {
+      label: bandOpts.label,
+      fillColor: bandOpts.fillColor,
+      strokeColor: bandOpts.strokeColor,
+      textColor: bandOpts.textColor,
+    };
+  }, [config, isScrollable]);
+
   const syncSplitAxes = useCallback((chart: Chart | null) => {
     const leftCanvas = leftAxisRef.current;
     const rightCanvas = rightAxisRef.current;
@@ -775,7 +777,6 @@ export function ChartCanvas({
     if (!chart || !frameEl || !chart.chartArea) {
       leftCanvas.style.display = 'none';
       rightCanvas.style.display = 'none';
-      setPinnedBandPill((prev) => (prev === null ? prev : null));
       return;
     }
 
@@ -784,8 +785,8 @@ export function ChartCanvas({
     const defaultTextColor = styles.getPropertyValue('--text-muted').trim() || '#625C66';
     const defaultBorderColor = styles.getPropertyValue('--border-subtle').trim() || '#DBD9D5';
 
-    const { leftKey, leftCfg, rightKey, rightCfg, bandOpts } = splitScalesRef.current;
-    const leftW = drawSplitAxis(
+    const { leftKey, leftCfg, rightKey, rightCfg } = splitScalesRef.current;
+    drawSplitAxis(
       leftCanvas,
       chart,
       leftKey ? chart.scales[leftKey] : undefined,
@@ -795,7 +796,7 @@ export function ChartCanvas({
       defaultTextColor,
       defaultBorderColor
     );
-    const rightW = drawSplitAxis(
+    drawSplitAxis(
       rightCanvas,
       chart,
       rightKey ? chart.scales[rightKey] : undefined,
@@ -805,39 +806,6 @@ export function ChartCanvas({
       defaultTextColor,
       defaultBorderColor
     );
-
-    if (bandOpts?.enabled && bandOpts.label && leftKey && chart.scales[leftKey]) {
-      const yScale = chart.scales[leftKey];
-      const yTop = Math.max(chart.chartArea.top, yScale.getPixelForValue(bandOpts.max));
-      const pillTop = Math.max(chart.chartArea.top + 2, yTop - 22);
-      const pillRight = rightW + 6;
-      const frameW = frameEl.clientWidth || 320;
-      const maxWidth = Math.max(80, frameW - leftW - rightW - 12);
-      const next: PinnedBandPill = {
-        label: bandOpts.label,
-        top: Math.round(pillTop),
-        right: Math.round(pillRight),
-        maxWidth: Math.round(maxWidth),
-        color: bandOpts.textColor,
-        bg: bandOpts.pillBgColor ?? bgColor,
-      };
-      setPinnedBandPill((prev) => {
-        if (
-          prev &&
-          prev.label === next.label &&
-          Math.abs(prev.top - next.top) < 1 &&
-          Math.abs(prev.right - next.right) < 1 &&
-          Math.abs(prev.maxWidth - next.maxWidth) < 2 &&
-          prev.color === next.color &&
-          prev.bg === next.bg
-        ) {
-          return prev;
-        }
-        return next;
-      });
-    } else {
-      setPinnedBandPill((prev) => (prev === null ? prev : null));
-    }
   }, []);
 
   const emitScrubAtClientX = (clientX: number) => {
@@ -923,13 +891,11 @@ export function ChartCanvas({
         }
       }
 
-      const bandOpts = origPlugins.targetRangeBand as TargetBandOptions | undefined;
       splitScalesRef.current = {
         leftKey,
         leftCfg,
         rightKey,
         rightCfg,
-        bandOpts,
       };
 
       const axisSyncPlugin: Plugin = {
@@ -1044,23 +1010,8 @@ export function ChartCanvas({
             data-axis="right"
             aria-hidden="true"
           />
-          {pinnedBandPill && (
-            <div
-              className="chart-band-pill"
-              aria-hidden="true"
-              style={{
-                top: `${pinnedBandPill.top}px`,
-                right: `${pinnedBandPill.right}px`,
-                maxWidth: `${pinnedBandPill.maxWidth}px`,
-                color: pinnedBandPill.color,
-                backgroundColor: pinnedBandPill.bg,
-              }}
-            >
-              {pinnedBandPill.label}
-            </div>
-          )}
         </div>
-        {fixedLegendItems.length > 0 && (
+        {(fixedLegendItems.length > 0 || fixedBandLegendItem) && (
           <div className="chart-fixed-legend" aria-hidden="true">
             {fixedLegendItems.map((item) => (
               <span key={item.label} className="chart-fixed-legend-item">
@@ -1071,6 +1022,20 @@ export function ChartCanvas({
                 <span>{item.label}</span>
               </span>
             ))}
+            {fixedBandLegendItem && (
+              <span className="chart-fixed-legend-item chart-fixed-legend-band">
+                <span
+                  className="chart-fixed-legend-band-swatch"
+                  style={{
+                    backgroundColor: fixedBandLegendItem.fillColor,
+                    borderColor: fixedBandLegendItem.strokeColor,
+                  }}
+                />
+                <span style={{ color: fixedBandLegendItem.textColor }}>
+                  {fixedBandLegendItem.label}
+                </span>
+              </span>
+            )}
           </div>
         )}
       </div>

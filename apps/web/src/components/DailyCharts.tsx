@@ -186,7 +186,7 @@ export function DailyCharts({
             min: 0,
             max: yMaxVol,
             grid: { color: palette.grid },
-            ticks: { color: palette.muted, font: { size: 12 } },
+            ticks: { color: palette.muted, font: { size: 12 }, includeBounds: false },
             title: { display: true, text: volUnitLabel, color: palette.muted, font: { size: 12 } },
           },
           yKcal: {
