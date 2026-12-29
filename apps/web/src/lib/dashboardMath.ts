@@ -10,9 +10,7 @@ import {
 } from '@po/shared';
 
 const DAYTIME_END_CYCLE_MIN = 16 * 60; // 11:00 PM (960 min)
-const LATE_NIGHT_WINDOW_START_MIN = 15.5 * 60; // 10:30 PM (930 min)
 const LATE_NIGHT_PACE_END_MIN = 18 * 60; // 1:00 AM (1080 min)
-const LATE_NIGHT_WINDOW_END_MIN = 19 * 60; // 2:00 AM (1140 min)
 const EARLY_AM_PACE_START_MIN = 20.5 * 60; // 3:30 AM (1230 min)
 const EARLY_AM_PACE_END_MIN = 23 * 60; // 6:00 AM (1380 min)
 const NIGHT_FEED_SHARE = 0.125;
@@ -76,81 +74,9 @@ export function computeWeightedCycleFraction(elapsedMinutes: number, overnightFe
   return m <= DAYTIME_END_CYCLE_MIN ? m / DAYTIME_END_CYCLE_MIN : 1;
 }
 
-export interface OvernightSlotStatus {
-  id: string;
-  label: string;
-  done: boolean;
-  missed: boolean;
-  digestedMl: number;
-  timeIso: string | null;
-}
-
-export interface OvernightPlanStatus {
-  slots: OvernightSlotStatus[];
-  remainingSlots: OvernightSlotStatus[];
-  doneCount: number;
-  remainingCount: number;
-  summaryLabel: string;
-}
-
-export function computeOvernightPlanStatus(
-  activeFeeds: ComputedFeed[],
-  elapsedMinutes: number,
-  overnightFeeds: 0 | 1 | 2,
-  isActiveCycle: boolean,
-  timeZone: string,
-  dayStartHour = DAY_START_HOUR
-): OvernightPlanStatus {
-  const build = (id: string, label: string, matching: ComputedFeed[], endMin: number): OvernightSlotStatus => {
-    const done = matching.length > 0;
-    return {
-      id,
-      label,
-      done,
-      missed: !done && (!isActiveCycle || elapsedMinutes >= endMin),
-      digestedMl: matching.reduce((s, f) => s + f.amountDigested, 0),
-      timeIso: matching[0]?.startedAt ?? null,
-    };
-  };
-
-  let slots: OvernightSlotStatus[] = [];
-  let summaryLabel = 'Daytime only';
-
-  if (overnightFeeds === 2) {
-    const lateNight = activeFeeds.filter((f) => {
-      const cm = getCycleMinutes(f.startedAt, timeZone, dayStartHour);
-      return cm >= LATE_NIGHT_WINDOW_START_MIN && cm < LATE_NIGHT_WINDOW_END_MIN;
-    });
-    const earlyAm = activeFeeds.filter(
-      (f) => getCycleMinutes(f.startedAt, timeZone, dayStartHour) >= LATE_NIGHT_WINDOW_END_MIN
-    );
-    slots = [
-      build('late_night', '11/12 AM', lateNight, LATE_NIGHT_WINDOW_END_MIN),
-      build('early_am', '~4 AM', earlyAm, EARLY_AM_PACE_END_MIN),
-    ];
-    summaryLabel = '11/12 AM + ~4 AM';
-  } else if (overnightFeeds === 1) {
-    const overnight = activeFeeds.filter(
-      (f) => getCycleMinutes(f.startedAt, timeZone, dayStartHour) >= LATE_NIGHT_WINDOW_START_MIN
-    );
-    slots = [build('overnight', '1 overnight', overnight, EARLY_AM_PACE_END_MIN)];
-    summaryLabel = '1 overnight feed';
-  }
-
-  const remainingSlots = isActiveCycle ? slots.filter((s) => !s.done && !s.missed) : [];
-  return {
-    slots,
-    remainingSlots,
-    doneCount: slots.filter((s) => s.done).length,
-    remainingCount: remainingSlots.length,
-    summaryLabel,
-  };
-}
-
 export interface TodayPace {
   cycleDate: string;
   isCurrentCycle: boolean;
-  isFreshCycleEmpty: boolean;
   activeFeeds: ComputedFeed[];
   digestedMl: number;
   fortBonusMl: number;
@@ -164,14 +90,6 @@ export interface TodayPace {
   densityLabel: string | null;
   guideline: IntakeGuideline;
   elapsedMinutes: number;
-  remainingMs: number;
-  weightedFraction: number;
-  daytimeTargetMl: number;
-  perNightFeedMl: number;
-  nightPct: number;
-  daytimePctLabel: string;
-  paceTargetEqMl: number;
-  deltaEqMl: number;
   yesterdaySameTimeMl: number | null;
   yesterdaySameTimeEffectiveMl: number | null;
   yesterdaySameTimeKcal: number | null;
@@ -181,11 +99,8 @@ export interface TodayPace {
   eqMlToMax: number;
   pourMlToMax: number;
   neededKcal: number;
-  mlPerHourForVolMin: number;
-  mlPerRemainingNightFeed: number;
   statusLabel: string;
   statusClass: 'good' | 'mid' | 'warn';
-  overnight: OvernightPlanStatus;
 }
 
 function computeDayMeanFortification(day: DailySummary | null): number | null {
@@ -205,9 +120,6 @@ export function computeTodayPace(
 ): TodayPace {
   const currentCycleDate = computeCycleDate(now, child.timezone, child.dayStartHour);
   const elapsedMinutes = getCycleMinutes(now, child.timezone, child.dayStartHour);
-  const remainingMinutes = Math.max(0, 24 * 60 - elapsedMinutes);
-  const remainingMs = remainingMinutes * 60_000;
-  const remainingHours = remainingMinutes / 60;
 
   const activeDay = daily.find((d) => d.cycleDate === currentCycleDate) ?? null;
   const activeFeeds = activeDay ? activeDay.feeds : [];
@@ -218,10 +130,6 @@ export function computeTodayPace(
 
   const guideline = computeIntakeGuideline(weightGrams, child.dob, currentCycleDate);
   const weightedFraction = computeWeightedCycleFraction(elapsedMinutes, child.overnightFeedsPlanned);
-  const nightShare = child.overnightFeedsPlanned * NIGHT_FEED_SHARE;
-  const daytimeShare = 1 - nightShare;
-  const nightPct = Math.round(nightShare * 100);
-  const daytimePctLabel = child.overnightFeedsPlanned === 1 ? '87.5%' : `${100 - nightPct}%`;
 
   // Volume-weighted mean fortification for today (fallback to latest recorded day, then profile default, then 20)
   const knownDigestFeeds = activeFeeds.filter(
@@ -262,12 +170,6 @@ export function computeTodayPace(
   const paceTargetEqMl = guideline.mlMin * weightedFraction;
   const deltaEqMl = effectiveMl - paceTargetEqMl;
 
-  const daytimeTargetMl = guideline.mlMin * daytimeShare * pourFactor;
-  const perNightFeedMl =
-    child.overnightFeedsPlanned > 0
-      ? (guideline.mlMin * nightShare * pourFactor) / child.overnightFeedsPlanned
-      : 0;
-
   // Yesterday same-time ticks (both fluid volume and 20-cal equivalent calories)
   const yesterdayDate = addDaysToDateOnly(currentCycleDate, -1);
   const yesterdayDay = daily.find((d) => d.cycleDate === yesterdayDate) ?? null;
@@ -297,18 +199,6 @@ export function computeTodayPace(
   const eqMlToMax = Math.max(0, guideline.mlMax - effectiveMl);
   const pourMlToMax = eqMlToMax * pourFactor;
 
-  const overnight = computeOvernightPlanStatus(
-    activeFeeds,
-    elapsedMinutes,
-    child.overnightFeedsPlanned,
-    true,
-    child.timezone,
-    child.dayStartHour
-  );
-  const mlPerHourForVolMin = remainingHours > 0 && neededPourMl > 0 ? neededPourMl / remainingHours : 0;
-  const mlPerRemainingNightFeed =
-    overnight.remainingCount > 0 && neededPourMl > 0 ? neededPourMl / overnight.remainingCount : 0;
-
   let statusLabel: string;
   let statusClass: TodayPace['statusClass'];
   if (neededEqMl <= 0.5) {
@@ -328,7 +218,6 @@ export function computeTodayPace(
   return {
     cycleDate: currentCycleDate,
     isCurrentCycle: Boolean(activeDay),
-    isFreshCycleEmpty: !activeDay,
     activeFeeds,
     digestedMl,
     fortBonusMl,
@@ -342,14 +231,6 @@ export function computeTodayPace(
     densityLabel,
     guideline,
     elapsedMinutes,
-    remainingMs,
-    weightedFraction,
-    daytimeTargetMl,
-    perNightFeedMl,
-    nightPct,
-    daytimePctLabel,
-    paceTargetEqMl,
-    deltaEqMl,
     yesterdaySameTimeMl,
     yesterdaySameTimeEffectiveMl,
     yesterdaySameTimeKcal,
@@ -359,11 +240,8 @@ export function computeTodayPace(
     eqMlToMax,
     pourMlToMax,
     neededKcal,
-    mlPerHourForVolMin,
-    mlPerRemainingNightFeed,
     statusLabel,
     statusClass,
-    overnight,
   };
 }
 

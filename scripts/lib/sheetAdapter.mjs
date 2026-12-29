@@ -1,78 +1,16 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
-import { fileURLToPath } from 'node:url';
 import {
   localWallClockToUtcDate,
   parseFortificationKcal,
   splitAdditionsAndNote,
 } from '../../packages/shared/dist/index.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const APP_JS_PATH = path.join(REPO_ROOT, 'app.js');
+import { processCSV } from './sheetCsvParser.mjs';
 
 export const LIVE_SHEET_CSV_URL =
   'https://docs.google.com/spreadsheets/d/1GkyOyF334sP27ZbtpILwU3AFTpuj61q2iMQ41uSXr1g/gviz/tq?tqx=out:csv&gid=873090269';
 
-function createSheetVm() {
-  const appJsSource = fs.readFileSync(APP_JS_PATH, 'utf8');
-  const storage = new Map();
-  const sandbox = {
-    console,
-    Date,
-    Math,
-    Number,
-    String,
-    Array,
-    Map,
-    Set,
-    Object,
-    RegExp,
-    Error,
-    Promise,
-    setTimeout,
-    clearTimeout,
-    encodeURIComponent,
-    Chart: { register() {} },
-    localStorage: {
-      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
-      setItem: (k, v) => storage.set(k, String(v)),
-    },
-    window: {
-      location: { protocol: 'https:' },
-      matchMedia: () => ({ matches: false, addEventListener() {} }),
-    },
-    document: {
-      documentElement: { getAttribute: () => 'light', setAttribute() {} },
-      getElementById: () => null,
-      querySelectorAll: () => [],
-      addEventListener() {},
-      createElement: () => ({}),
-      head: { appendChild() {} },
-    },
-    fetch: globalThis.fetch,
-  };
-
-  // Expose rowIndex strictly in the VM copy so legacy_sheet_row tracks the original sheet row.
-  const instrumented = appJsSource
-    .replace(
-      '      feeds.push({\n        timestamp: f.timestamp,',
-      '      feeds.push({\n        rowIndex: f.rowIndex,\n        timestamp: f.timestamp,'
-    )
-    .replace(
-      "document.addEventListener('DOMContentLoaded'",
-      'globalThis.__sheetApp = { parseCSV, processRows, processCSV }; document.addEventListener(\'DOMContentLoaded\''
-    );
-
-  vm.runInNewContext(instrumented, sandbox);
-  return sandbox.__sheetApp;
-}
-
 export function parseSheetCsvViaAppJs(csvText) {
-  const app = createSheetVm();
-  return app.processCSV(csvText);
+  return processCSV(csvText);
 }
 
 function dateObjToLocalParts(d) {

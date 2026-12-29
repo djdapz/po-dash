@@ -50,4 +50,3 @@ export const ReorderIssuesInputSchema = z.object({
       message: 'Issue IDs must be unique',
     }),
 });
-export type ReorderIssuesInput = z.infer<typeof ReorderIssuesInputSchema>;

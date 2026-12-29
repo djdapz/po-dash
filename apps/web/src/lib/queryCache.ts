@@ -42,12 +42,3 @@ export function writeQueryCache<T>(key: string, data: T): void {
     // Ignore quota or private-browsing storage errors
   }
 }
-
-export function clearQueryCache(key: string): void {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.removeItem(`${CACHE_PREFIX}${key}`);
-  } catch {
-    // Ignore storage errors
-  }
-}

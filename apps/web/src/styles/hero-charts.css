@@ -14,28 +14,6 @@
   white-space: nowrap;
 }
 
-.weight-history-list {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.weight-history-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
-.weight-history-row strong {
-  color: var(--text-primary);
-}
-
 .chart-scroll {
   flex: 1;
   min-width: 0;
@@ -825,12 +803,6 @@
 /* Above-the-fold Hero cleanup & Assumptions card */
 .hero-section-wrap {
   margin-bottom: var(--space-4);
-}
-
-.kpi-cal-legend-paces.is-stacked {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
 }
 
 .kpi-hero-goal-box {

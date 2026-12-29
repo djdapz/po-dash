@@ -13,11 +13,6 @@ export const LOG_BOTTLE_MATERIAL_KEY = 'po-log-bottle-material';
 export const SCALE_EMPTY_TOLERANCE_G = 1;
 export const ADDITION_OPTIONS = ['Reflux Meds', 'Veg Oil', 'Multivitamin'] as const;
 
-export const BOTTLE_PRESETS: Record<VolUnit, number[]> = {
-  ml: [85, 90, 95, 100, 105, 110],
-  oz: [2.5, 3, 3.5, 4, 4.5, 5],
-};
-
 export function computeDynamicBottlePresets(
   defaultBottleMl: number,
   suggestedBottleMl: number | null,
