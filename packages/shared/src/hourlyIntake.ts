@@ -44,6 +44,12 @@ export function ceilToHalfOzMl(ml: number): number {
   return Math.max(30, Math.ceil(ml / 15) * 15);
 }
 
+export function isCarryOverContinuation(
+  feed: Pick<ComputedFeed, 'carriedInAmount' | 'parentFeedId' | 'usedCarryover'>
+): boolean {
+  return feed.carriedInAmount > 0 || feed.parentFeedId !== null || feed.usedCarryover === true;
+}
+
 export interface HourlyFeedSample {
   id: string;
   cycleDate: string;
@@ -53,6 +59,7 @@ export interface HourlyFeedSample {
   slotX: number;
   amountPO: number;
   amountBottle: number;
+  isCarryOverContinuation: boolean;
 }
 
 export interface HourlyIntakeBucket {
@@ -77,9 +84,11 @@ export interface HourlyIntakeProfile {
   lookbackDays: number;
   dayCount: number;
   feedCount: number;
+  excludedFeedCount: number;
   overallAvgMl: number | null;
   buckets: HourlyIntakeBucket[];
   samples: HourlyFeedSample[];
+  excludedSamples: HourlyFeedSample[];
 }
 
 export interface ComputeHourlyIntakeOptions {
@@ -103,9 +112,11 @@ export function computeHourlyIntakeProfile(
       lookbackDays,
       dayCount: 0,
       feedCount: 0,
+      excludedFeedCount: 0,
       overallAvgMl: null,
       buckets: [],
       samples: [],
+      excludedSamples: [],
     };
   }
 
@@ -113,6 +124,7 @@ export function computeHourlyIntakeProfile(
   const allowedCycleDates = new Set(recentDays.map((d) => d.cycleDate));
 
   const samples: HourlyFeedSample[] = [];
+  const excludedSamples: HourlyFeedSample[] = [];
   for (const f of feeds) {
     if (!allowedCycleDates.has(f.cycleDate)) continue;
     if (!(f.amountPO > 0)) continue;
@@ -121,7 +133,8 @@ export function computeHourlyIntakeProfile(
     const parts = getLocalTimeParts(dt, timeZone);
     const localHourDecimal = parts.hour + parts.minute / 60;
     const slotX = (((localHourDecimal - dayStartHour) % 24) + 24) % 24;
-    samples.push({
+    const isContinuation = isCarryOverContinuation(f);
+    const sample: HourlyFeedSample = {
       id: f.id,
       cycleDate: f.cycleDate,
       startedAt: f.startedAt,
@@ -130,7 +143,13 @@ export function computeHourlyIntakeProfile(
       slotX,
       amountPO: f.amountPO,
       amountBottle: f.amountBottle,
-    });
+      isCarryOverContinuation: isContinuation,
+    };
+    if (isContinuation) {
+      excludedSamples.push(sample);
+    } else {
+      samples.push(sample);
+    }
   }
 
   if (!samples.length) {
@@ -138,9 +157,11 @@ export function computeHourlyIntakeProfile(
       lookbackDays,
       dayCount: recentDays.length,
       feedCount: 0,
+      excludedFeedCount: excludedSamples.length,
       overallAvgMl: null,
       buckets: [],
       samples: [],
+      excludedSamples,
     };
   }
 
@@ -219,8 +240,10 @@ export function computeHourlyIntakeProfile(
     lookbackDays,
     dayCount: recentDays.length,
     feedCount: samples.length,
+    excludedFeedCount: excludedSamples.length,
     overallAvgMl: Math.round(overallAvgMl * 10) / 10,
     buckets,
     samples,
+    excludedSamples,
   };
 }

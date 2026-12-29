@@ -76,10 +76,15 @@ export function UsualIntakeByHourCard({
       x: Number(s.slotX.toFixed(2)),
       y: Number(toDashboardVol(s.amountPO, volUnit).toFixed(1)),
     }));
+    const excludedPts = profile.excludedSamples.map((s) => ({
+      x: Number(s.slotX.toFixed(2)),
+      y: Number(toDashboardVol(s.amountPO, volUnit).toFixed(1)),
+    }));
 
     const maxYRaw = Math.max(
       ...highPts.map((p) => p.y),
       ...samplePts.map((p) => p.y),
+      ...excludedPts.map((p) => p.y),
       volUnit === 'oz' ? 4 : 120
     );
     const yMax =
@@ -141,6 +146,24 @@ export function UsualIntakeByHourCard({
             pointHitRadius: 0,
             order: 2,
           },
+          ...(excludedPts.length > 0
+            ? [
+                {
+                  label: 'Carryover finishes (excl.)',
+                  data: excludedPts,
+                  showLine: false,
+                  borderColor: palette.heldLine,
+                  backgroundColor: isDark
+                    ? 'rgba(227, 175, 84, 0.24)'
+                    : 'rgba(154, 104, 20, 0.16)',
+                  borderWidth: 1.5,
+                  pointRadius: 3.5,
+                  pointHoverRadius: 3.5,
+                  pointHitRadius: 0,
+                  order: 3,
+                },
+              ]
+            : []),
         ],
       },
       options: {
@@ -225,8 +248,11 @@ export function UsualIntakeByHourCard({
         <div>
           <h2>Usual Intake by Time of Day</h2>
           <p className="card-sub">
-            Last 7 days ({profile.feedCount} feed{profile.feedCount === 1 ? '' : 's'}) • Drag or tap
-            chart to check any time
+            Last 7 days ({profile.feedCount} feed{profile.feedCount === 1 ? '' : 's'}
+            {profile.excludedFeedCount > 0
+              ? `, ${profile.excludedFeedCount} carryover excl.`
+              : ''}
+            ) • Drag or tap chart to check any time
           </p>
         </div>
         <button

@@ -15,6 +15,7 @@ import {
   circularHourDistance,
   computeHourlyIntakeProfile,
   hourToSlotIndex,
+  isCarryOverContinuation,
 } from './hourlyIntake.js';
 import type { ChildProfile } from './schemas/index.js';
 
@@ -355,6 +356,7 @@ export function computeNextFeedRecommendation({
   for (const f of feeds) {
     if (!recentCycleDates.has(f.cycleDate)) continue;
     if (!(f.amountBottle > 0)) continue;
+    if (isCarryOverContinuation(f)) continue;
     const dt = new Date(f.startedAt);
     if (Number.isNaN(dt.getTime())) continue;
     const p = getLocalTimeParts(dt, tz);
@@ -363,7 +365,7 @@ export function computeNextFeedRecommendation({
       nearbyCount += 1;
       const finished =
         f.amountNotFinished <= FINISH_THRESHOLD_LEFTOVER_ML ||
-        (f.pctPO !== null && f.pctPO >= 0.95);
+        (f.amountBottle > 0 && f.amountPO / f.amountBottle >= 0.95);
       if (finished) finishCount += 1;
     }
   }

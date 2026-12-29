@@ -150,10 +150,134 @@ describe('@po/shared hourly usual-intake profile', () => {
     );
   });
 
+  it('excludes carryover continuation feeds from curve and sizing while keeping them in excludedSamples', () => {
+    const baseRaw: FeedRecord[] = [
+      // Parent feed at 9:30 AM CST (15:30 UTC) leaving 30 mL carryover
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000701', '2026-12-20T15:30:00.000Z', 120, 30),
+        leftoverAction: 'carry_over',
+      },
+      // Normal feeds at 11:00 AM CST (17:00 UTC) across 3 days (Dec 20 marked usedCarryover: false so it is not legacy-linked to 0701 when testing baseline)
+      makeFeed('00000000-0000-4000-8000-000000000702', '2026-12-18T17:00:00.000Z', 120, 0),
+      makeFeed('00000000-0000-4000-8000-000000000703', '2026-12-19T17:00:00.000Z', 120, 10),
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000704', '2026-12-20T17:00:00.000Z', 120, 5),
+        usedCarryover: false,
+      },
+      // Expired carryover parent (12:00 PM CST -> 3:00 PM CST is 3h later)
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000705', '2026-12-19T18:00:00.000Z', 120, 25),
+        leftoverAction: 'carry_over',
+      },
+      // Fresh bottle after expired carryover MUST stay included
+      makeFeed('00000000-0000-4000-8000-000000000706', '2026-12-19T21:00:00.000Z', 120, 0),
+    ];
+
+    const baselineMetrics = computeFeedAndDailyMetrics(baseRaw);
+    const baseline = computeHourlyIntakeProfile(
+      baselineMetrics.feeds,
+      baselineMetrics.daily,
+      TEST_CHILD.timezone,
+      { days: 7 }
+    );
+
+    const withCarryovers: FeedRecord[] = [
+      ...baseRaw,
+      // Explicit parentFeedId continuation at 11:00 AM CST (finishing 30 mL)
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000711', '2026-12-20T17:00:00.000Z', 30, 0),
+        parentFeedId: '00000000-0000-4000-8000-000000000701',
+        usedCarryover: true,
+        carryoverUsedMl: 30,
+      },
+      // Parent for legacy adjacency-linked carryover at 1:30 PM CST (19:30 UTC)
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000712', '2026-12-18T19:30:00.000Z', 110, 20),
+        leftoverAction: 'carry_over',
+      },
+      // Legacy unlinked continuation (no parentFeedId / usedCarryover) 45 min later -> carriedInAmount > 0
+      makeFeed('00000000-0000-4000-8000-000000000713', '2026-12-18T20:15:00.000Z', 20, 0),
+      // Flagged usedCarryover=true without parentFeedId at 11:00 AM CST
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000714', '2026-12-18T17:05:00.000Z', 25, 0),
+        usedCarryover: true,
+      },
+    ];
+
+    // Also compare against a version with ONLY the added parent (0712) to verify zero impact of 0711/0713/0714
+    const withoutContinuationsMetrics = computeFeedAndDailyMetrics([
+      ...baseRaw,
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000712', '2026-12-18T19:30:00.000Z', 110, 20),
+        leftoverAction: 'carry_over',
+      },
+    ]);
+    const expected = computeHourlyIntakeProfile(
+      withoutContinuationsMetrics.feeds,
+      withoutContinuationsMetrics.daily,
+      TEST_CHILD.timezone,
+      { days: 7 }
+    );
+
+    const { feeds, daily } = computeFeedAndDailyMetrics(withCarryovers);
+    const profile = computeHourlyIntakeProfile(feeds, daily, TEST_CHILD.timezone, { days: 7 });
+
+    assert.equal(profile.feedCount, expected.feedCount);
+    assert.equal(profile.excludedFeedCount, 3);
+    assert.equal(profile.excludedSamples.length, 3);
+    assert.ok(profile.excludedSamples.every((s) => s.isCarryOverContinuation));
+    assert.ok(profile.samples.every((s) => !s.isCarryOverContinuation));
+
+    // Parent feed (9:30 AM) and fresh bottle after expired carryover (3:00 PM) remain included
+    const sampleIds = new Set(profile.samples.map((s) => s.id));
+    assert.ok(sampleIds.has('00000000-0000-4000-8000-000000000701'));
+    assert.ok(sampleIds.has('00000000-0000-4000-8000-000000000706'));
+    assert.ok(sampleIds.has('00000000-0000-4000-8000-000000000712'));
+
+    const excludedIds = new Set(profile.excludedSamples.map((s) => s.id));
+    assert.ok(excludedIds.has('00000000-0000-4000-8000-000000000711'));
+    assert.ok(excludedIds.has('00000000-0000-4000-8000-000000000713'));
+    assert.ok(excludedIds.has('00000000-0000-4000-8000-000000000714'));
+
+    // 11 AM bucket is completely unaffected by the 30 mL / 25 mL carryover finishes
+    const idx11am = hourToSlotIndex(11, 7);
+    assert.equal(profile.buckets[idx11am].smoothMl, expected.buckets[idx11am].smoothMl);
+    assert.equal(profile.buckets[idx11am].nearbyCount, expected.buckets[idx11am].nearbyCount);
+    assert.equal(profile.buckets[idx11am].nearbyMinMl, expected.buckets[idx11am].nearbyMinMl);
+    assert.equal(profile.buckets[idx11am].nearbyMaxMl, expected.buckets[idx11am].nearbyMaxMl);
+    assert.equal(profile.buckets[idx11am].nearbyP80Ml, expected.buckets[idx11am].nearbyP80Ml);
+    assert.equal(profile.buckets[idx11am].suggestedPourMl, expected.buckets[idx11am].suggestedPourMl);
+    assert.equal(baseline.excludedFeedCount, 0);
+  });
+
+  it('returns empty buckets with excludedSamples when all feeds are carryover continuations', () => {
+    const raw: FeedRecord[] = [
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000801', '2026-12-20T17:00:00.000Z', 30, 0),
+        parentFeedId: '00000000-0000-4000-8000-000000000800',
+        usedCarryover: true,
+        carryoverUsedMl: 30,
+      },
+    ];
+    const { feeds, daily } = computeFeedAndDailyMetrics(raw);
+    const profile = computeHourlyIntakeProfile(feeds, daily, TEST_CHILD.timezone, { days: 7 });
+
+    assert.equal(profile.feedCount, 0);
+    assert.equal(profile.excludedFeedCount, 1);
+    assert.equal(profile.overallAvgMl, null);
+    assert.equal(profile.buckets.length, 0);
+    assert.equal(profile.samples.length, 0);
+    assert.equal(profile.excludedSamples.length, 1);
+    assert.equal(profile.excludedSamples[0].isCarryOverContinuation, true);
+  });
+
   it('returns clean empty profile when there are no feeds', () => {
     const empty = computeHourlyIntakeProfile([], [], TEST_CHILD.timezone);
     assert.equal(empty.feedCount, 0);
+    assert.equal(empty.excludedFeedCount, 0);
     assert.equal(empty.buckets.length, 0);
     assert.equal(empty.overallAvgMl, null);
+    assert.deepEqual(empty.samples, []);
+    assert.deepEqual(empty.excludedSamples, []);
   });
 });

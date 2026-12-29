@@ -306,6 +306,71 @@ describe('@po/shared next feed recommendation', () => {
     assert.equal(rec.earlyFeed.historyP75Ml, 97.5);
   });
 
+  it('ignores carryover finishes when computing usual intake, bottle size, and finish rate', () => {
+    const baseRaw: FeedRecord[] = [
+      // Two normal feeds near 11 AM that are NOT finished (100 mL PO of 125 mL, discarded)
+      // Marked usedCarryover: false so baseline doesn't legacy-link them to 0911/0912
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000901', '2026-12-26T11:00:00-06:00', '2026-12-26', 125, 25),
+        usedCarryover: false,
+      },
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000902', '2026-12-27T11:00:00-06:00', '2026-12-27', 125, 25),
+        usedCarryover: false,
+      },
+      // Carryover parent bottles at 9:15 AM (outside ±1.5h of 11 AM)
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000911', '2026-12-26T09:15:00-06:00', '2026-12-26', 125, 25),
+        leftoverAction: 'carry_over',
+      },
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000912', '2026-12-27T09:15:00-06:00', '2026-12-27', 125, 25),
+        leftoverAction: 'carry_over',
+      },
+      // Today's earlier feed at 8:00 AM (3h gap to 11:00 AM -> 0 gap nudge)
+      makeFeed('00000000-0000-4000-8000-000000000905', '2026-12-28T08:00:00-06:00', '2026-12-28', 125, 25),
+    ];
+
+    const rawWithContinuations: FeedRecord[] = [
+      ...baseRaw,
+      // Carryover finishes at 10:45 AM (inside ±1.5h of 11 AM) — MUST NOT affect volume or finish rate
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000903', '2026-12-26T10:45:00-06:00', '2026-12-26', 25, 0, '00000000-0000-4000-8000-000000000911'),
+        usedCarryover: true,
+        carryoverUsedMl: 25,
+      },
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000000904', '2026-12-27T10:45:00-06:00', '2026-12-27', 25, 0, '00000000-0000-4000-8000-000000000912'),
+        usedCarryover: true,
+        carryoverUsedMl: 25,
+      },
+    ];
+
+    const baselineMetrics = computeFeedAndDailyMetrics(baseRaw);
+    const baseline = computeNextFeedRecommendation({
+      child: CHILD,
+      feeds: baselineMetrics.feeds,
+      daily: baselineMetrics.daily,
+      now: new Date('2026-12-28T11:00:00-06:00'),
+    });
+
+    const withCarryoversMetrics = computeFeedAndDailyMetrics(rawWithContinuations);
+    const rec = computeNextFeedRecommendation({
+      child: CHILD,
+      feeds: withCarryoversMetrics.feeds,
+      daily: withCarryoversMetrics.daily,
+      now: new Date('2026-12-28T11:00:00-06:00'),
+    });
+
+    assert.equal(rec.baseUsualMl, baseline.baseUsualMl);
+    assert.equal(rec.recommendedMl, baseline.recommendedMl);
+    assert.equal(rec.nearbyCount, baseline.nearbyCount);
+    assert.equal(rec.finishCount, baseline.finishCount);
+    assert.equal(rec.finishCount, 0);
+    assert.equal(rec.usuallyFinishesBottle, false);
+    assert.equal(rec.offerExtraOzMl, null);
+  });
+
   it('returns earlyFeed: null when the next feed is already due', () => {
     const raw = [
       makeFeed('00000000-0000-4000-8000-000000000801', '2026-12-28T08:00:00-06:00', '2026-12-28', 120, 0),
