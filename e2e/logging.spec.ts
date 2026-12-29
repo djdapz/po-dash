@@ -135,7 +135,7 @@ test('shows resolved time preview, preserves entered scale weight, and wraps cha
   await page.goto('/#/log');
   await expect(page.locator('.log-time-preview')).toContainText(/auto · \d{1,2}:\d{2}\s[AP]M/);
   await page.getByRole('button', { name: '30m', exact: true }).click();
-  await expect(page.locator('.log-time-preview')).toContainText(/\d{1,2}:\d{2}\s[AP]M \(30m ago\)/);
+  await expect(page.locator('.log-time-preview')).toContainText(/\d{1,2}:\d{2}\s[AP]M \(30m ago(?: · [A-Z][a-z]{2}\s\d{1,2})?\)/);
 
   // First-class Glass/Plastic selector + 1-click bottle weight on BOTH fields
   const materialGroup = page.getByRole('group', { name: 'Bottle material' });

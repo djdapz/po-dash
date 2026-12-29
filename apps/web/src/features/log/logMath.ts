@@ -154,8 +154,18 @@ export function formatTimePreviewLabel(
   minutesAgo: number
 ): string {
   const clockStr = formatClockTime(resolvedDate, timezone);
-  const crossedDay = toLocalDateInputValue(resolvedDate) !== toLocalDateInputValue(new Date(nowMs));
+  const dateKey = (d: Date) =>
+    timezone
+      ? new Intl.DateTimeFormat('en-CA', {
+          timeZone: timezone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(d)
+      : toLocalDateInputValue(d);
+  const crossedDay = dateKey(resolvedDate) !== dateKey(new Date(nowMs));
   const dateStr = resolvedDate.toLocaleDateString('en-US', {
+    ...(timezone ? { timeZone: timezone } : {}),
     month: 'short',
     day: 'numeric',
   });

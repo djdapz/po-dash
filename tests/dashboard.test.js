@@ -2396,6 +2396,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     // Feed 1: 100 mL normal bottle, 27 mL left -> Carry Over (use current live clock so it is fresh, not expired)
     const now = new Date();
     const recentStart = new Date(now.getTime() - 90 * 60 * 1000);
+    const fmtDate = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
     const fmtTs = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}:00`;
     const fmtClock = (d) => {
       let h = d.getHours();
@@ -2405,7 +2406,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     };
     const rowsAfterFeed1 = [
       header,
-      [fmtTs(now), '100', '27', fmtClock(recentStart), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      [fmtTs(now), '100', '27', fmtClock(recentStart), fmtDate(recentStart), '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
     ];
     const res1 = logApp.extractLatestDefaults(rowsAfterFeed1, now);
     logApp.applySheetResult(res1);
@@ -2551,7 +2552,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     // When diff-to-normal equals a preset chip (40 carryover -> diff 60 to 100), duplicate plain +60 chip hides
     const rowsDiff60 = [
       header,
-      [fmtTs(now), '100', '40', fmtClock(recentStart), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      [fmtTs(now), '100', '40', fmtClock(recentStart), fmtDate(recentStart), '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
     ];
     logApp.applySheetResult(logApp.extractLatestDefaults(rowsDiff60, now));
     getEl('restore-carryover-btn').dispatch('click');
@@ -2560,12 +2561,16 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     assert.equal(plain60Chip.classList.contains('hidden'), true);
 
     // Sheet extraction after topped-up carry-over (27 + 60 = 87 mL) within 2h preserves normal 100 mL sticky bottle
-    const followUp = new Date(recentStart.getTime() + 60 * 60 * 1000);
-    const rowsAfterTopUp = [
-      ...rowsAfterFeed1,
-      [fmtTs(followUp), '87', '0', fmtClock(followUp), '', '0', '', '', '', '', '', ''],
+    const followUpBaseRows = [
+      header,
+      ['12/13/2026 10:00:00', '100', '27', '10:00 AM', '12/13/2026', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
     ];
-    const afterTopUp = logApp.extractLatestDefaults(rowsAfterTopUp, followUp);
+    const followUpNow = new Date(2026, 11, 13, 11, 0, 0);
+    const rowsAfterTopUp = [
+      ...followUpBaseRows,
+      ['12/13/2026 11:00:00', '87', '0', '11:00 AM', '12/13/2026', '0', '', '', '', '', '', ''],
+    ];
+    const afterTopUp = logApp.extractLatestDefaults(rowsAfterTopUp, followUpNow);
     assert.equal(afterTopUp.defaults.bottleAmount, 100);
     assert.equal(afterTopUp.defaults.sheetLastBottleAmount, 87);
     assert.equal(afterTopUp.defaults.pendingCarryOverMl, null);
@@ -2574,10 +2579,10 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
 
     // Chained carry-over after top-up (87 mL with 20 mL Carry Over) keeps normal 100 mL and sets pending 20 mL
     const rowsAfterChainedTopUp = [
-      ...rowsAfterFeed1,
-      [fmtTs(followUp), '87', '20', fmtClock(followUp), '', '0', '', '', '', '', 'Carry Over', ''],
+      ...followUpBaseRows,
+      ['12/13/2026 11:00:00', '87', '20', '11:00 AM', '12/13/2026', '0', '', '', '', '', 'Carry Over', ''],
     ];
-    const afterChainedTopUp = logApp.extractLatestDefaults(rowsAfterChainedTopUp, followUp);
+    const afterChainedTopUp = logApp.extractLatestDefaults(rowsAfterChainedTopUp, followUpNow);
     assert.equal(afterChainedTopUp.defaults.bottleAmount, 100);
     assert.equal(afterChainedTopUp.defaults.pendingCarryOverMl, 20);
     assert.equal(afterChainedTopUp.today.totalFedMl, 140); // 73 + (87 - 20) = 140
@@ -2778,6 +2783,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     // Carry-over chip + fresh top-up conversion across volumetric oz <-> mL (27 mL carryover + 1 oz fresh = 56.6 mL)
     const nowCarry = new Date();
     const recentCarryStart = new Date(nowCarry.getTime() - 90 * 60 * 1000);
+    const fmtDateC = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
     const fmtTsC = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}:00`;
     const fmtClockC = (d) => {
       let h = d.getHours();
@@ -2787,7 +2793,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     };
     const carryRows = [
       header,
-      [fmtTsC(nowCarry), '103.5', '27', fmtClockC(recentCarryStart), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      [fmtTsC(nowCarry), '103.5', '27', fmtClockC(recentCarryStart), fmtDateC(recentCarryStart), '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
     ];
     logApp.applySheetResult(logApp.extractLatestDefaults(carryRows, nowCarry));
     assert.equal(logApp.isCarryOverActive(), false);
@@ -2994,6 +3000,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     ];
     const now = new Date();
     const origin = new Date(now.getTime() - 90 * 60 * 1000);
+    const fmtDateL = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
     const fmtTsL = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}:00`;
     const fmtClockL = (d) => {
       let h = d.getHours();
@@ -3003,7 +3010,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     };
     const rows = [
       header,
-      [fmtTsL(now), '100', '27', fmtClockL(origin), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
+      [fmtTsL(now), '100', '27', fmtClockL(origin), fmtDateL(origin), '0', '', 'Narrow', 'T', '', 'Carry Over', 'None'],
     ];
     logApp.applySheetResult(logApp.extractLatestDefaults(rows, now));
 
@@ -3137,12 +3144,13 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
       return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${ampm}`;
     };
 
+    const fmtDate = (d) => `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
     const now = new Date();
     // 1. Expired carryover (started 3h ago) -> offer bar says expired and hides "+ Use carryover" button
     const threeHoursAgo = new Date(now.getTime() - 3 * 60 * 60 * 1000);
     logApp.applySheetResult(
       logApp.extractLatestDefaults(
-        [header, [fmtTs(threeHoursAgo), '100', '20', fmtClock(threeHoursAgo), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None', '']],
+        [header, [fmtTs(threeHoursAgo), '100', '20', fmtClock(threeHoursAgo), fmtDate(threeHoursAgo), '0', '', 'Narrow', 'T', '', 'Carry Over', 'None', '']],
         now
       )
     );
@@ -3155,7 +3163,7 @@ describe('Bookmarkable Log Feed form (log.html / log.js)', () => {
     const borderStart = new Date(now.getTime() - 105 * 60 * 1000);
     logApp.applySheetResult(
       logApp.extractLatestDefaults(
-        [header, [fmtTs(borderStart), '100', '20', fmtClock(borderStart), '', '0', '', 'Narrow', 'T', '', 'Carry Over', 'None', '']],
+        [header, [fmtTs(borderStart), '100', '20', fmtClock(borderStart), fmtDate(borderStart), '0', '', 'Narrow', 'T', '', 'Carry Over', 'None', '']],
         now
       )
     );
