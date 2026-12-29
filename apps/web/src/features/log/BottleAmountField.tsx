@@ -121,19 +121,24 @@ export function BottleAmountField({
       </div>
 
       {hasOfferableCarryOver && pendingCarryOver && !usingCarryOver && (
-        <div className="log-carryover-restore">
-          <div className="log-carryover-restore-row">
-            <span>
+        <div className={pendingCarryOver.isExpired ? 'log-carryover-restore is-expired' : 'log-carryover-restore'}>
+          <div className="log-carryover-restore-head">
+            <strong className="log-carryover-restore-title">
               {formatVol(pendingCarryOver.amountMl, volUnit)} leftover available
+            </strong>
+            <span className="log-carryover-restore-time">
               {pendingCarryOver.isExpired
-                ? ' (expired past 2h)'
-                : ` (${formatDurationMs(pendingCarryOver.remainingMs)} left)`}
+                ? 'Expired past 2h'
+                : `${formatDurationMs(pendingCarryOver.remainingMs)} left`}
             </span>
+          </div>
+
+          {!quickFinishOpen ? (
             <div className="log-carryover-restore-actions">
-              {!pendingCarryOver.isExpired && !quickFinishOpen && (
+              {!pendingCarryOver.isExpired && (
                 <button
                   type="button"
-                  className="log-carryover-finish-btn"
+                  className="carryover-action-btn is-primary"
                   onClick={() => {
                     setQuickFinishOffset(10);
                     setQuickFinishOpen(true);
@@ -144,7 +149,7 @@ export function BottleAmountField({
               )}
               <button
                 type="button"
-                className="log-carryover-reset"
+                className="carryover-action-btn"
                 onClick={() => {
                   setQuickFinishOpen(false);
                   onOptInCarryOver();
@@ -153,49 +158,53 @@ export function BottleAmountField({
                 + Use {Math.round(pendingCarryOver.amountMl)} mL carryover
               </button>
             </div>
-          </div>
-
-          {quickFinishOpen && !pendingCarryOver.isExpired && (
-            <div className="log-carryover-quick-confirm" role="region" aria-label="Confirm finished carryover">
-              <div className="log-carryover-quick-head">
-                <strong>Polished off all {formatVol(pendingCarryOver.amountMl, volUnit)}?</strong>
-              </div>
-              <div className="log-carryover-quick-chips" role="group" aria-label="When she started">
-                {([0, 10, 20] as const).map((m) => (
+          ) : (
+            !pendingCarryOver.isExpired && (
+              <div className="log-carryover-quick-confirm" role="region" aria-label="Confirm finished carryover">
+                <div className="carryover-confirm-head">
+                  <strong>Polished off all {formatVol(pendingCarryOver.amountMl, volUnit)}?</strong>
+                </div>
+                <div className="carryover-seg-row">
+                  <span className="carryover-seg-label">Started</span>
+                  <div className="carryover-seg-group" role="group" aria-label="When she started">
+                    {([0, 10, 20] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={quickFinishOffset === m ? 'carryover-seg-btn active' : 'carryover-seg-btn'}
+                        aria-pressed={quickFinishOffset === m}
+                        onClick={() => setQuickFinishOffset(m)}
+                      >
+                        {m === 0 ? 'Now' : `${m}m ago`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="carryover-confirm-buttons">
                   <button
-                    key={m}
                     type="button"
-                    className={quickFinishOffset === m ? 'log-chip active' : 'log-chip'}
-                    onClick={() => setQuickFinishOffset(m)}
+                    className="carryover-action-btn"
+                    disabled={quickFinishPending}
+                    onClick={() => setQuickFinishOpen(false)}
                   >
-                    {m === 0 ? 'Now' : `${m}m ago`}
+                    Cancel
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    className="carryover-action-btn is-primary is-flex-fill"
+                    disabled={quickFinishPending}
+                    onClick={() => {
+                      setQuickFinishOpen(false);
+                      onQuickFinishCarryOver(quickFinishOffset);
+                    }}
+                  >
+                    {quickFinishPending
+                      ? 'Saving…'
+                      : `Confirm · Log ${formatVol(pendingCarryOver.amountMl, volUnit)}`}
+                  </button>
+                </div>
               </div>
-              <div className="log-carryover-quick-buttons">
-                <button
-                  type="button"
-                  className="log-carryover-finish-btn"
-                  disabled={quickFinishPending}
-                  onClick={() => {
-                    setQuickFinishOpen(false);
-                    onQuickFinishCarryOver(quickFinishOffset);
-                  }}
-                >
-                  {quickFinishPending
-                    ? 'Saving…'
-                    : `Confirm · Log ${formatVol(pendingCarryOver.amountMl, volUnit)}`}
-                </button>
-                <button
-                  type="button"
-                  className="log-carryover-reset"
-                  disabled={quickFinishPending}
-                  onClick={() => setQuickFinishOpen(false)}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
+            )
           )}
         </div>
       )}

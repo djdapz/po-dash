@@ -219,40 +219,43 @@ export function CarryOverBanner({
               Started {formatClockTime(clampedStartDate, timeZone)}
             </span>
           </div>
-          <div className="carryover-confirm-chips" role="group" aria-label="When she started">
-            {validOffsets.map((m) => (
-              <button
-                key={m}
-                type="button"
-                className={offsetMin === m ? 'log-chip active' : 'log-chip'}
-                onClick={() => setOffsetMin(m)}
-              >
-                {m === 0 ? 'Now' : `${m}m ago`}
-              </button>
-            ))}
+          <div className="carryover-seg-row">
+            <span className="carryover-seg-label">Started</span>
+            <div className="carryover-seg-group" role="group" aria-label="When she started">
+              {validOffsets.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={offsetMin === m ? 'carryover-seg-btn active' : 'carryover-seg-btn'}
+                  aria-pressed={offsetMin === m}
+                  onClick={() => setOffsetMin(m)}
+                >
+                  {m === 0 ? 'Now' : `${m}m ago`}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="carryover-confirm-chips" role="group" aria-label="Spit-up amount">
-            {emesisOptions.map((opt) => (
-              <button
-                key={opt.label}
-                type="button"
-                className={Math.abs(emesisMl - opt.ml) < 0.1 ? 'log-chip active' : 'log-chip'}
-                onClick={() => setEmesisMl(opt.ml)}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div className="carryover-seg-row">
+            <span className="carryover-seg-label">Spit-up</span>
+            <div className="carryover-seg-group" role="group" aria-label="Spit-up amount">
+              {emesisOptions.map((opt) => {
+                const active = Math.abs(emesisMl - opt.ml) < 0.1;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    className={active ? 'carryover-seg-btn active' : 'carryover-seg-btn'}
+                    aria-pressed={active}
+                    onClick={() => setEmesisMl(opt.ml)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
           {actionError && <p className="carryover-confirm-error">{actionError}</p>}
           <div className="carryover-confirm-buttons">
-            <button
-              type="button"
-              className="carryover-action-btn is-primary"
-              disabled={createFeedMut.isPending}
-              onClick={() => void handleConfirmFinish()}
-            >
-              {createFeedMut.isPending ? 'Saving…' : `Confirm · Log ${volText}`}
-            </button>
             <button
               type="button"
               className="carryover-action-btn"
@@ -260,6 +263,14 @@ export function CarryOverBanner({
               onClick={() => setConfirmMode(null)}
             >
               Cancel
+            </button>
+            <button
+              type="button"
+              className="carryover-action-btn is-primary is-flex-fill"
+              disabled={createFeedMut.isPending}
+              onClick={() => void handleConfirmFinish()}
+            >
+              {createFeedMut.isPending ? 'Saving…' : `Confirm · Log ${volText}`}
             </button>
           </div>
         </div>
@@ -274,19 +285,19 @@ export function CarryOverBanner({
           <div className="carryover-confirm-buttons">
             <button
               type="button"
-              className="carryover-action-btn is-danger"
-              disabled={updateFeedMut.isPending}
-              onClick={() => void handleConfirmDump()}
-            >
-              {updateFeedMut.isPending ? 'Saving…' : 'Confirm dumped'}
-            </button>
-            <button
-              type="button"
               className="carryover-action-btn"
               disabled={updateFeedMut.isPending}
               onClick={() => setConfirmMode(null)}
             >
               Cancel
+            </button>
+            <button
+              type="button"
+              className="carryover-action-btn is-danger is-flex-fill"
+              disabled={updateFeedMut.isPending}
+              onClick={() => void handleConfirmDump()}
+            >
+              {updateFeedMut.isPending ? 'Saving…' : 'Confirm dumped'}
             </button>
           </div>
         </div>
