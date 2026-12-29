@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import '../styles/feeds.css';
 import '../styles/backlog.css';
-import type { IssueCategory, IssueStatus } from '@po/shared';
+import type { AppIssue, IssueCategory, IssueStatus } from '@po/shared';
 import { Topbar } from '../components/Topbar';
 import { useDeleteIssue, useIssues, useReorderIssues, useUpdateIssue } from '../features/backlog/queries';
 
@@ -12,14 +12,16 @@ interface BacklogPageProps {
   onReportIssue: () => void;
 }
 
-type FilterMode = 'active' | IssueStatus | 'all';
+type ActiveStatus = Exclude<IssueStatus, 'verified'>;
 
 interface DragState {
   id: string;
+  group: ActiveStatus;
   pointerId: number;
   startClientY: number;
-  initialOrder: string[];
-  currentOrder: string[];
+  initialFullOrder: string[];
+  groupSnapshots: Record<ActiveStatus, string[]>;
+  currentGroupOrder: string[];
 }
 
 const CATEGORY_META: Record<IssueCategory, { label: string; chipClass: string }> = {
@@ -30,23 +32,11 @@ const CATEGORY_META: Record<IssueCategory, { label: string; chipClass: string }>
 
 const CATEGORY_OPTIONS: IssueCategory[] = ['bug', 'ui', 'idea'];
 
-const STATUS_META: Record<IssueStatus, { label: string }> = {
-  new: { label: 'New' },
-  in_flight: { label: 'In-Flight' },
-  pushed: { label: 'Pushed' },
-  verified: { label: 'Verified' },
-};
-
-const STATUS_ORDER: IssueStatus[] = ['new', 'in_flight', 'pushed', 'verified'];
-
-const EMPTY_STATE_COPY: Record<FilterMode, string> = {
-  active: 'No active issues right now.',
-  new: 'No new issues.',
-  in_flight: 'No in-flight issues.',
-  pushed: 'No pushed issues waiting for verification.',
-  verified: 'No verified issues yet.',
-  all: 'Your backlog is empty.',
-};
+const ACTIVE_GROUPS: Array<{ status: ActiveStatus; label: string }> = [
+  { status: 'pushed', label: 'Pushed · Ready to verify' },
+  { status: 'in_flight', label: 'In-Flight' },
+  { status: 'new', label: 'Unstarted' },
+];
 
 function formatCreatedAt(iso: string): string {
   const date = new Date(iso);
@@ -67,13 +57,26 @@ function ordersEqual(a: string[], b: string[]): boolean {
   return true;
 }
 
+function buildFullOrder(
+  snapshots: Record<ActiveStatus, string[]>,
+  targetGroup: ActiveStatus,
+  nextGroupOrder: string[],
+): string[] {
+  return [
+    ...(targetGroup === 'pushed' ? nextGroupOrder : snapshots.pushed),
+    ...(targetGroup === 'in_flight' ? nextGroupOrder : snapshots.in_flight),
+    ...(targetGroup === 'new' ? nextGroupOrder : snapshots.new),
+  ];
+}
+
 export function BacklogPage({
   theme,
   onToggleTheme,
   onNavigate,
   onReportIssue,
 }: BacklogPageProps) {
-  const [filter, setFilter] = useState<FilterMode>('active');
+  const [showVerified, setShowVerified] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [draftActiveOrder, setDraftActiveOrder] = useState<string[] | null>(null);
@@ -93,63 +96,143 @@ export function BacklogPage({
 
   const issues = issuesQuery.data?.issues ?? [];
 
-  const activeIssues = useMemo(() => {
-    const baseActive = issues.filter((i) => i.status !== 'verified');
-    if (!draftActiveOrder) return baseActive;
-    const byId = new Map(baseActive.map((i) => [i.id, i]));
-    const ordered = draftActiveOrder
-      .map((id) => byId.get(id))
-      .filter((item): item is (typeof baseActive)[number] => Boolean(item));
-    for (const item of baseActive) {
-      if (!draftActiveOrder.includes(item.id)) ordered.push(item);
-    }
-    return ordered;
-  }, [issues, draftActiveOrder]);
+  const { pushedIssues, inFlightIssues, newIssues, verifiedIssues, orderedActiveIssues, rankById } =
+    useMemo(() => {
+      const baseActive = issues.filter((i) => i.status !== 'verified');
+      let sortedActive = baseActive;
+      if (draftActiveOrder) {
+        const byId = new Map(baseActive.map((i) => [i.id, i]));
+        const ordered = draftActiveOrder
+          .map((id) => byId.get(id))
+          .filter((item): item is AppIssue => Boolean(item));
+        for (const item of baseActive) {
+          if (!draftActiveOrder.includes(item.id)) ordered.push(item);
+        }
+        sortedActive = ordered;
+      }
 
-  const verifiedIssues = useMemo(() => issues.filter((i) => i.status === 'verified'), [issues]);
+      const pushed: AppIssue[] = [];
+      const inFlight: AppIssue[] = [];
+      const unstarted: AppIssue[] = [];
+      const verified: AppIssue[] = [];
 
-  const counts = useMemo(() => {
-    const map: Record<IssueStatus, number> = {
-      new: 0,
-      in_flight: 0,
-      pushed: 0,
-      verified: 0,
-    };
-    for (const issue of issues) {
-      if (issue.status in map) map[issue.status] += 1;
-    }
-    return map;
-  }, [issues]);
+      for (const issue of sortedActive) {
+        if (issue.status === 'pushed') pushed.push(issue);
+        else if (issue.status === 'in_flight') inFlight.push(issue);
+        else unstarted.push(issue);
+      }
+      for (const issue of issues) {
+        if (issue.status === 'verified') verified.push(issue);
+      }
 
-  const filteredIssues = useMemo(() => {
-    if (filter === 'active') return activeIssues;
-    if (filter === 'verified') return verifiedIssues;
-    if (filter === 'all') return [...activeIssues, ...verifiedIssues];
-    return activeIssues.filter((i) => i.status === filter);
-  }, [filter, activeIssues, verifiedIssues]);
+      const combinedActive = [...pushed, ...inFlight, ...unstarted];
+      const ranks = new Map<string, number>();
+      combinedActive.forEach((item, idx) => {
+        ranks.set(item.id, idx);
+      });
 
-  const activeCount = activeIssues.length;
+      return {
+        pushedIssues: pushed,
+        inFlightIssues: inFlight,
+        newIssues: unstarted,
+        verifiedIssues: verified,
+        orderedActiveIssues: combinedActive,
+        rankById: ranks,
+      };
+    }, [issues, draftActiveOrder]);
+
+  const groupMap: Record<ActiveStatus, AppIssue[]> = {
+    pushed: pushedIssues,
+    in_flight: inFlightIssues,
+    new: newIssues,
+  };
+
+  const activeCount = orderedActiveIssues.length;
   const verifiedCount = verifiedIssues.length;
+  const isVerifiedExpanded = showVerified && verifiedCount > 0;
+  const hasReorderableGroup =
+    pushedIssues.length > 1 || inFlightIssues.length > 1 || newIssues.length > 1;
+  const isTransitionPending = updateIssueMut.isPending || reorderIssueMut.isPending;
   const syncStatus = issuesQuery.error ? 'error' : issuesQuery.isFetching ? 'syncing' : 'live';
 
   const commitOrderIfChanged = (nextOrder: string[], prevOrder: string[]) => {
     if (!ordersEqual(nextOrder, prevOrder)) {
-      reorderIssueMut.mutate(nextOrder);
+      setActionError(null);
+      reorderIssueMut.mutate(nextOrder, {
+        onError: (err) => {
+          setActionError(err instanceof Error ? err.message : 'Failed to reorder issues.');
+        },
+      });
     }
   };
 
-  const nudgeIssue = (issueId: string, delta: -1 | 1) => {
-    const currentOrder = activeIssues.map((i) => i.id);
-    const idx = currentOrder.indexOf(issueId);
+  const getGroupSnapshots = (): Record<ActiveStatus, string[]> => ({
+    pushed: pushedIssues.map((i) => i.id),
+    in_flight: inFlightIssues.map((i) => i.id),
+    new: newIssues.map((i) => i.id),
+  });
+
+  const nudgeIssue = (issueId: string, group: ActiveStatus, delta: -1 | 1) => {
+    const snapshots = getGroupSnapshots();
+    const prevFullOrder = [...snapshots.pushed, ...snapshots.in_flight, ...snapshots.new];
+    const groupOrder = [...snapshots[group]];
+    const idx = groupOrder.indexOf(issueId);
     const targetIdx = idx + delta;
-    if (idx < 0 || targetIdx < 0 || targetIdx >= currentOrder.length) return;
-    const nextOrder = [...currentOrder];
-    const [moved] = nextOrder.splice(idx, 1);
-    nextOrder.splice(targetIdx, 0, moved);
-    commitOrderIfChanged(nextOrder, currentOrder);
+    if (idx < 0 || targetIdx < 0 || targetIdx >= groupOrder.length) return;
+    const [moved] = groupOrder.splice(idx, 1);
+    groupOrder.splice(targetIdx, 0, moved);
+    const nextFullOrder = buildFullOrder(snapshots, group, groupOrder);
+    commitOrderIfChanged(nextFullOrder, prevFullOrder);
   };
 
-  const openEdit = (issue: (typeof issues)[number]) => {
+  const handleStatusChange = async (issue: AppIssue, nextStatus: IssueStatus) => {
+    setActionError(null);
+    try {
+      await updateIssueMut.mutateAsync({ id: issue.id, patch: { status: nextStatus } });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update issue status.');
+    }
+  };
+
+  const handleReject = async (issue: AppIssue) => {
+    setActionError(null);
+    let movedToUnstarted = false;
+    try {
+      await updateIssueMut.mutateAsync({ id: issue.id, patch: { status: 'new' } });
+      movedToUnstarted = true;
+      if (issue.status === 'verified' && verifiedCount === 1) {
+        setShowVerified(false);
+      }
+      const pushedIds = pushedIssues.filter((i) => i.id !== issue.id).map((i) => i.id);
+      const inFlightIds = inFlightIssues.filter((i) => i.id !== issue.id).map((i) => i.id);
+      const newIds = newIssues.filter((i) => i.id !== issue.id).map((i) => i.id);
+      const nextActiveOrder = [...pushedIds, ...inFlightIds, issue.id, ...newIds];
+      await reorderIssueMut.mutateAsync(nextActiveOrder);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Network error';
+      setActionError(
+        movedToUnstarted
+          ? `Moved to Unstarted, but couldn't move to the top: ${detail}`
+          : `Failed to reject issue: ${detail}`,
+      );
+    }
+  };
+
+  const handleDelete = (issue: AppIssue) => {
+    setActionError(null);
+    deleteIssueMut.mutate(issue.id, {
+      onSuccess: () => {
+        if (issue.status === 'verified' && verifiedCount === 1) {
+          setShowVerified(false);
+        }
+      },
+      onError: (err) => {
+        setActionError(err instanceof Error ? err.message : 'Failed to delete issue.');
+      },
+    });
+  };
+
+  const openEdit = (issue: AppIssue) => {
     setEditingId(issue.id);
     setEditTitle(issue.title);
     setEditDetails(issue.details ?? '');
@@ -184,26 +267,34 @@ export function BacklogPage({
     }
   };
 
-  const handleDragStart = (e: React.PointerEvent<HTMLButtonElement>, issueId: string) => {
+  const handleDragStart = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    issueId: string,
+    group: ActiveStatus,
+  ) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (activeIssues.length < 2) return;
+    const snapshots = getGroupSnapshots();
+    const initialGroupOrder = snapshots[group];
+    if (initialGroupOrder.length < 2) return;
     e.preventDefault();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // Pointer capture may be unsupported in synthetic environments
     }
-    const initialOrder = activeIssues.map((i) => i.id);
+    const initialFullOrder = [...snapshots.pushed, ...snapshots.in_flight, ...snapshots.new];
     dragStateRef.current = {
       id: issueId,
+      group,
       pointerId: e.pointerId,
       startClientY: e.clientY,
-      initialOrder,
-      currentOrder: [...initialOrder],
+      initialFullOrder,
+      groupSnapshots: snapshots,
+      currentGroupOrder: [...initialGroupOrder],
     };
     setDraggingId(issueId);
     setDragOffsetY(0);
-    setDraftActiveOrder([...initialOrder]);
+    setDraftActiveOrder([...initialFullOrder]);
   };
 
   const handleDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -215,7 +306,7 @@ export function BacklogPage({
     const getEl = (id: string) =>
       listEl.querySelector<HTMLElement>(`[data-open-issue-id="${id}"]`);
 
-    const curIdx = st.currentOrder.indexOf(st.id);
+    const curIdx = st.currentGroupOrder.indexOf(st.id);
     const curEl = getEl(st.id);
     if (curIdx >= 0 && curEl) {
       const curRect = curEl.getBoundingClientRect();
@@ -224,7 +315,7 @@ export function BacklogPage({
       const curLayoutBottom = curRect.bottom - currentOffset;
 
       if (curIdx > 0) {
-        const aboveId = st.currentOrder[curIdx - 1];
+        const aboveId = st.currentGroupOrder[curIdx - 1];
         const aboveEl = getEl(aboveId);
         if (
           aboveEl &&
@@ -232,17 +323,20 @@ export function BacklogPage({
         ) {
           const aboveRect = aboveEl.getBoundingClientRect();
           if (e.clientY < aboveRect.top + aboveRect.height / 2) {
-            const nextOrder = [...st.currentOrder];
-            [nextOrder[curIdx - 1], nextOrder[curIdx]] = [nextOrder[curIdx], nextOrder[curIdx - 1]];
-            st.currentOrder = nextOrder;
+            const nextGroupOrder = [...st.currentGroupOrder];
+            [nextGroupOrder[curIdx - 1], nextGroupOrder[curIdx]] = [
+              nextGroupOrder[curIdx],
+              nextGroupOrder[curIdx - 1],
+            ];
+            st.currentGroupOrder = nextGroupOrder;
             st.startClientY -= curLayoutTop - aboveRect.top;
-            setDraftActiveOrder(nextOrder);
+            setDraftActiveOrder(buildFullOrder(st.groupSnapshots, st.group, nextGroupOrder));
           }
         }
       }
 
-      if (curIdx < st.currentOrder.length - 1) {
-        const belowId = st.currentOrder[curIdx + 1];
+      if (curIdx < st.currentGroupOrder.length - 1) {
+        const belowId = st.currentGroupOrder[curIdx + 1];
         const belowEl = getEl(belowId);
         if (
           belowEl &&
@@ -250,11 +344,14 @@ export function BacklogPage({
         ) {
           const belowRect = belowEl.getBoundingClientRect();
           if (e.clientY > belowRect.top + belowRect.height / 2) {
-            const nextOrder = [...st.currentOrder];
-            [nextOrder[curIdx], nextOrder[curIdx + 1]] = [nextOrder[curIdx + 1], nextOrder[curIdx]];
-            st.currentOrder = nextOrder;
+            const nextGroupOrder = [...st.currentGroupOrder];
+            [nextGroupOrder[curIdx], nextGroupOrder[curIdx + 1]] = [
+              nextGroupOrder[curIdx + 1],
+              nextGroupOrder[curIdx],
+            ];
+            st.currentGroupOrder = nextGroupOrder;
             st.startClientY += belowRect.bottom - curLayoutBottom;
-            setDraftActiveOrder(nextOrder);
+            setDraftActiveOrder(buildFullOrder(st.groupSnapshots, st.group, nextGroupOrder));
           }
         }
       }
@@ -271,22 +368,259 @@ export function BacklogPage({
     } catch {
       // Ignore release errors
     }
-    const { currentOrder, initialOrder } = st;
+    const finalFullOrder = buildFullOrder(st.groupSnapshots, st.group, st.currentGroupOrder);
+    const { initialFullOrder } = st;
     dragStateRef.current = null;
     setDraggingId(null);
     setDragOffsetY(0);
     setDraftActiveOrder(null);
-    commitOrderIfChanged(currentOrder, initialOrder);
+    commitOrderIfChanged(finalFullOrder, initialFullOrder);
   };
 
-  const filterTabs: Array<{ value: FilterMode; label: string }> = [
-    { value: 'active', label: `Active (${activeCount})` },
-    { value: 'new', label: `New (${counts.new})` },
-    { value: 'in_flight', label: `In-Flight (${counts.in_flight})` },
-    { value: 'pushed', label: `Pushed (${counts.pushed})` },
-    { value: 'verified', label: `Verified (${verifiedCount})` },
-    { value: 'all', label: `All (${issues.length})` },
-  ];
+  const renderIssueRow = (issue: AppIssue, groupIdx: number, groupLength: number) => {
+    const cat = CATEGORY_META[issue.category] ?? CATEGORY_META.bug;
+    const isVerified = issue.status === 'verified';
+    const activeGroup = isVerified ? null : (issue.status as ActiveStatus);
+    const globalRank = rankById.get(issue.id) ?? -1;
+    const isDragging = draggingId === issue.id;
+    const isEditing = editingId === issue.id;
+
+    return (
+      <article
+        key={issue.id}
+        data-open-issue-id={isVerified ? undefined : issue.id}
+        className={[
+          'backlog-item',
+          isVerified ? 'is-done is-verified-row' : '',
+          isDragging ? 'is-dragging' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        style={isDragging ? { transform: `translateY(${dragOffsetY}px)` } : undefined}
+      >
+        {!isVerified && activeGroup && (
+          <div className="backlog-rail">
+            <button
+              type="button"
+              className="backlog-drag-handle"
+              aria-label={`Drag to reorder ${issue.title}`}
+              title={groupLength > 1 ? 'Drag to reorder' : undefined}
+              disabled={groupLength < 2 || reorderIssueMut.isPending}
+              onPointerDown={(e) => handleDragStart(e, issue.id, activeGroup)}
+              onPointerMove={handleDragMove}
+              onPointerUp={handleDragEnd}
+              onPointerCancel={handleDragEnd}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <circle cx="5.5" cy="3.5" r="1.25" />
+                <circle cx="10.5" cy="3.5" r="1.25" />
+                <circle cx="5.5" cy="8" r="1.25" />
+                <circle cx="10.5" cy="8" r="1.25" />
+                <circle cx="5.5" cy="12.5" r="1.25" />
+                <circle cx="10.5" cy="12.5" r="1.25" />
+              </svg>
+            </button>
+            {globalRank >= 0 && (
+              <span className="backlog-rank-badge" aria-label={`Priority ${globalRank + 1}`}>
+                #{globalRank + 1}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="backlog-body">
+          {isEditing ? (
+            <form
+              className="backlog-edit-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void saveEdit(issue.id);
+              }}
+            >
+              {editError && (
+                <div className="web-error-text" role="alert">
+                  {editError}
+                </div>
+              )}
+              <div className="log-chips" role="group" aria-label="Edit issue category">
+                {CATEGORY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    className={editCategory === opt ? 'log-chip active' : 'log-chip'}
+                    aria-pressed={editCategory === opt}
+                    onClick={() => setEditCategory(opt)}
+                  >
+                    {CATEGORY_META[opt].label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                className="modal-input"
+                maxLength={240}
+                aria-label="Edit issue title"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+              />
+              <textarea
+                rows={2}
+                className="modal-input"
+                maxLength={4000}
+                aria-label="Edit issue details"
+                placeholder="Details (optional)"
+                value={editDetails}
+                onChange={(e) => setEditDetails(e.target.value)}
+              />
+              <div className="backlog-edit-actions">
+                <button type="button" className="btn-secondary" onClick={cancelEdit}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary backlog-edit-save"
+                  disabled={updateIssueMut.isPending}
+                >
+                  {updateIssueMut.isPending ? 'Saving…' : 'Save'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <h3 className="backlog-item-title">{issue.title}</h3>
+              {issue.details && <p className="backlog-item-details">{issue.details}</p>}
+
+              <div className="backlog-meta-row">
+                <div className="web-feed-tags">
+                  <span className={cat.chipClass}>{cat.label}</span>
+                </div>
+                <span className="backlog-time-text">{formatCreatedAt(issue.createdAt)}</span>
+                {issue.pagePath && <span className="backlog-path-text">{issue.pagePath}</span>}
+              </div>
+
+              <div className="backlog-item-actions">
+                {!isVerified && activeGroup && groupLength > 1 && (
+                  <div
+                    className="backlog-nudge-group"
+                    role="group"
+                    aria-label={`Reorder ${issue.title}`}
+                  >
+                    <button
+                      type="button"
+                      className="backlog-nudge-btn"
+                      aria-label={`Move up ${issue.title}`}
+                      title="Move up"
+                      disabled={groupIdx <= 0 || reorderIssueMut.isPending}
+                      onClick={() => nudgeIssue(issue.id, activeGroup, -1)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="backlog-nudge-btn"
+                      aria-label={`Move down ${issue.title}`}
+                      title="Move down"
+                      disabled={groupIdx >= groupLength - 1 || reorderIssueMut.isPending}
+                      onClick={() => nudgeIssue(issue.id, activeGroup, 1)}
+                    >
+                      ↓
+                    </button>
+                  </div>
+                )}
+
+                {issue.status === 'new' && (
+                  <button
+                    type="button"
+                    className="feed-action-btn backlog-accent-btn"
+                    disabled={isTransitionPending}
+                    onClick={() => void handleStatusChange(issue, 'in_flight')}
+                  >
+                    Start
+                  </button>
+                )}
+
+                {issue.status === 'in_flight' && (
+                  <>
+                    <button
+                      type="button"
+                      className="feed-action-btn backlog-accent-btn"
+                      disabled={isTransitionPending}
+                      onClick={() => void handleStatusChange(issue, 'pushed')}
+                    >
+                      Mark Pushed
+                    </button>
+                    <button
+                      type="button"
+                      className="feed-action-btn"
+                      disabled={isTransitionPending}
+                      onClick={() => void handleStatusChange(issue, 'new')}
+                    >
+                      Unstart
+                    </button>
+                  </>
+                )}
+
+                {issue.status === 'pushed' && (
+                  <>
+                    <button
+                      type="button"
+                      className="feed-action-btn backlog-accept-btn"
+                      disabled={isTransitionPending}
+                      onClick={() => void handleStatusChange(issue, 'verified')}
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      className="feed-action-btn backlog-reject-btn"
+                      disabled={isTransitionPending}
+                      onClick={() => void handleReject(issue)}
+                    >
+                      Reject
+                    </button>
+                  </>
+                )}
+
+                {issue.status === 'verified' && (
+                  <button
+                    type="button"
+                    className="feed-action-btn backlog-reject-btn"
+                    disabled={isTransitionPending}
+                    onClick={() => void handleReject(issue)}
+                  >
+                    Reject
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="feed-action-btn"
+                  aria-label={`Edit ${issue.title}`}
+                  onClick={() => openEdit(issue)}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  className="feed-action-btn feed-action-danger"
+                  disabled={deleteIssueMut.isPending}
+                  onClick={() => handleDelete(issue)}
+                >
+                  Delete
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </article>
+    );
+  };
 
   return (
     <div className="app-shell">
@@ -316,250 +650,88 @@ export function BacklogPage({
       )}
 
       <main className="card backlog-card">
-        <div className="backlog-toolbar">
-          <div className="backlog-filter-bar" role="group" aria-label="Filter backlog issues">
-            {filterTabs.map((tab) => (
-              <button
-                key={tab.value}
-                type="button"
-                className={filter === tab.value ? 'backlog-filter-btn active' : 'backlog-filter-btn'}
-                aria-pressed={filter === tab.value}
-                onClick={() => setFilter(tab.value)}
-              >
-                {tab.label}
-              </button>
-            ))}
+        {actionError && (
+          <div className="backlog-action-error" role="alert">
+            <span>{actionError}</span>
+            <button
+              type="button"
+              className="feed-action-btn"
+              onClick={() => setActionError(null)}
+            >
+              Dismiss
+            </button>
           </div>
-          {filter !== 'verified' && activeCount > 1 && (
-            <span className="backlog-hint">Drag ⋮⋮ or use ↑↓ to prioritize</span>
-          )}
-        </div>
+        )}
+
+        {hasReorderableGroup && (
+          <div className="backlog-toolbar">
+            <span className="backlog-hint">Drag ⋮⋮ or use ↑↓ to prioritize within each group</span>
+          </div>
+        )}
 
         {issuesQuery.isLoading ? (
           <div className="web-loading-card">Loading backlog…</div>
-        ) : filteredIssues.length === 0 ? (
-          <div className="web-empty-state">
-            <p>{EMPTY_STATE_COPY[filter]}</p>
-            <button type="button" className="btn-primary" onClick={onReportIssue}>
-              Report an issue
-            </button>
-          </div>
         ) : (
-          <div ref={listRef} className="backlog-list">
-            {filteredIssues.map((issue) => {
-              const cat = CATEGORY_META[issue.category] ?? CATEGORY_META.bug;
-              const statusMeta = STATUS_META[issue.status] ?? STATUS_META.new;
-              const isVerified = issue.status === 'verified';
-              const activeIdx = isVerified ? -1 : activeIssues.findIndex((i) => i.id === issue.id);
-              const isDragging = draggingId === issue.id;
-              const isEditing = editingId === issue.id;
-
-              return (
-                <article
-                  key={issue.id}
-                  data-open-issue-id={isVerified ? undefined : issue.id}
-                  className={[
-                    'backlog-item',
-                    isVerified ? 'is-done is-verified-row' : '',
-                    isDragging ? 'is-dragging' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  style={isDragging ? { transform: `translateY(${dragOffsetY}px)` } : undefined}
-                >
-                  {!isVerified && (
-                    <div className="backlog-rail">
-                      <button
-                        type="button"
-                        className="backlog-drag-handle"
-                        aria-label={`Drag to reorder ${issue.title}`}
-                        title="Drag to reorder"
-                        onPointerDown={(e) => handleDragStart(e, issue.id)}
-                        onPointerMove={handleDragMove}
-                        onPointerUp={handleDragEnd}
-                        onPointerCancel={handleDragEnd}
-                      >
-                        <svg
-                          viewBox="0 0 16 16"
-                          width="15"
-                          height="15"
-                          fill="currentColor"
-                          aria-hidden="true"
-                        >
-                          <circle cx="5.5" cy="3.5" r="1.25" />
-                          <circle cx="10.5" cy="3.5" r="1.25" />
-                          <circle cx="5.5" cy="8" r="1.25" />
-                          <circle cx="10.5" cy="8" r="1.25" />
-                          <circle cx="5.5" cy="12.5" r="1.25" />
-                          <circle cx="10.5" cy="12.5" r="1.25" />
-                        </svg>
-                      </button>
-                      {activeIdx >= 0 && (
-                        <span className="backlog-rank-badge" aria-label={`Priority ${activeIdx + 1}`}>
-                          #{activeIdx + 1}
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="backlog-body">
-                    {isEditing ? (
-                      <form
-                        className="backlog-edit-form"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void saveEdit(issue.id);
-                        }}
-                      >
-                        {editError && (
-                          <div className="web-error-text" role="alert">
-                            {editError}
-                          </div>
+          <>
+            {activeCount === 0 ? (
+              <div className="web-empty-state">
+                <p>No active issues right now.</p>
+                <button type="button" className="btn-primary" onClick={onReportIssue}>
+                  Report an issue
+                </button>
+              </div>
+            ) : (
+              <div ref={listRef} className="backlog-groups">
+                {ACTIVE_GROUPS.map(({ status, label }) => {
+                  const groupItems = groupMap[status];
+                  if (groupItems.length === 0) return null;
+                  return (
+                    <section
+                      key={status}
+                      className="backlog-group"
+                      aria-label={label}
+                    >
+                      <header className="backlog-group-header">
+                        <span className={`backlog-group-dot is-${status}`} aria-hidden="true" />
+                        <h2 className="backlog-group-title">{label}</h2>
+                        <span className="backlog-group-count">{groupItems.length}</span>
+                      </header>
+                      <div className="backlog-list">
+                        {groupItems.map((issue, idx) =>
+                          renderIssueRow(issue, idx, groupItems.length),
                         )}
-                        <div className="log-chips" role="group" aria-label="Edit issue category">
-                          {CATEGORY_OPTIONS.map((opt) => (
-                            <button
-                              key={opt}
-                              type="button"
-                              className={editCategory === opt ? 'log-chip active' : 'log-chip'}
-                              aria-pressed={editCategory === opt}
-                              onClick={() => setEditCategory(opt)}
-                            >
-                              {CATEGORY_META[opt].label}
-                            </button>
-                          ))}
-                        </div>
-                        <input
-                          type="text"
-                          className="modal-input"
-                          maxLength={240}
-                          aria-label="Edit issue title"
-                          value={editTitle}
-                          onChange={(e) => setEditTitle(e.target.value)}
-                        />
-                        <textarea
-                          rows={2}
-                          className="modal-input"
-                          maxLength={4000}
-                          aria-label="Edit issue details"
-                          placeholder="Details (optional)"
-                          value={editDetails}
-                          onChange={(e) => setEditDetails(e.target.value)}
-                        />
-                        <div className="backlog-edit-actions">
-                          <button type="button" className="btn-secondary" onClick={cancelEdit}>
-                            Cancel
-                          </button>
-                          <button
-                            type="submit"
-                            className="btn-primary"
-                            disabled={updateIssueMut.isPending}
-                          >
-                            {updateIssueMut.isPending ? 'Saving…' : 'Save'}
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <>
-                        <h3 className="backlog-item-title">{issue.title}</h3>
-                        {issue.details && <p className="backlog-item-details">{issue.details}</p>}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            )}
 
-                        <div className="backlog-meta-row">
-                          <div className="web-feed-tags">
-                            <span className={cat.chipClass}>{cat.label}</span>
-                            <span className={`backlog-status-inline is-${issue.status}`}>
-                              <span className="backlog-status-dot" aria-hidden="true" />
-                              {statusMeta.label}
-                            </span>
-                          </div>
-                          <span className="backlog-time-text">{formatCreatedAt(issue.createdAt)}</span>
-                          {issue.pagePath && (
-                            <span className="backlog-path-text">{issue.pagePath}</span>
-                          )}
-                        </div>
-
-                        <div className="backlog-item-actions">
-                          {!isVerified && activeCount > 1 && (
-                            <div className="backlog-nudge-group" role="group" aria-label={`Reorder ${issue.title}`}>
-                              <button
-                                type="button"
-                                className="backlog-nudge-btn"
-                                aria-label={`Move up ${issue.title}`}
-                                title="Move up"
-                                disabled={activeIdx <= 0 || reorderIssueMut.isPending}
-                                onClick={() => nudgeIssue(issue.id, -1)}
-                              >
-                                ↑
-                              </button>
-                              <button
-                                type="button"
-                                className="backlog-nudge-btn"
-                                aria-label={`Move down ${issue.title}`}
-                                title="Move down"
-                                disabled={activeIdx >= activeCount - 1 || reorderIssueMut.isPending}
-                                onClick={() => nudgeIssue(issue.id, 1)}
-                              >
-                                ↓
-                              </button>
-                            </div>
-                          )}
-                          <select
-                            className="backlog-status-select"
-                            aria-label={`Status for ${issue.title}`}
-                            value={issue.status}
-                            disabled={updateIssueMut.isPending}
-                            onChange={(e) =>
-                              updateIssueMut.mutate({
-                                id: issue.id,
-                                patch: { status: e.target.value as IssueStatus },
-                              })
-                            }
-                          >
-                            {STATUS_ORDER.map((st) => (
-                              <option key={st} value={st}>
-                                {STATUS_META[st].label}
-                              </option>
-                            ))}
-                          </select>
-                          {issue.status === 'pushed' && (
-                            <button
-                              type="button"
-                              className="feed-action-btn backlog-verify-btn"
-                              disabled={updateIssueMut.isPending}
-                              onClick={() =>
-                                updateIssueMut.mutate({
-                                  id: issue.id,
-                                  patch: { status: 'verified' },
-                                })
-                              }
-                            >
-                              Verify ✓
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="feed-action-btn"
-                            aria-label={`Edit ${issue.title}`}
-                            onClick={() => openEdit(issue)}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="feed-action-btn feed-action-danger backlog-delete-btn"
-                            disabled={deleteIssueMut.isPending}
-                            onClick={() => deleteIssueMut.mutate(issue.id)}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </>
+            {verifiedCount > 0 && (
+              <section className="backlog-verified-section" aria-label="Verified">
+                <button
+                  type="button"
+                  className="backlog-verified-toggle"
+                  aria-expanded={isVerifiedExpanded}
+                  onClick={() => setShowVerified((prev) => !prev)}
+                >
+                  <span className="backlog-group-dot is-verified" aria-hidden="true" />
+                  <span>
+                    {isVerifiedExpanded
+                      ? `Hide verified (${verifiedCount})`
+                      : `Show verified (${verifiedCount})`}
+                  </span>
+                </button>
+                {isVerifiedExpanded && (
+                  <div className="backlog-list backlog-verified-list">
+                    {verifiedIssues.map((issue, idx) =>
+                      renderIssueRow(issue, idx, verifiedIssues.length),
                     )}
                   </div>
-                </article>
-              );
-            })}
-          </div>
+                )}
+              </section>
+            )}
+          </>
         )}
       </main>
 

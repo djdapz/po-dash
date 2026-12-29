@@ -213,6 +213,7 @@ export function UsualIntakeByHourCard({
   }, [activeBucket, volUnit, isDark]);
 
   const isNow = selectedSlotIdx === currentSlotIdx;
+  const hideNowBtn = !activeBucket || isNow;
 
   return (
     <article
@@ -228,15 +229,16 @@ export function UsualIntakeByHourCard({
             chart to check any time
           </p>
         </div>
-        {activeBucket && !isNow && (
-          <button
-            type="button"
-            className="hourly-now-btn"
-            onClick={() => setSelectedSlotIdx(currentSlotIdx)}
-          >
-            Back to now ({formatHourLabel(currentHour)})
-          </button>
-        )}
+        <button
+          type="button"
+          className={hideNowBtn ? 'hourly-now-btn is-hidden' : 'hourly-now-btn'}
+          aria-hidden={hideNowBtn}
+          tabIndex={hideNowBtn ? -1 : 0}
+          disabled={hideNowBtn}
+          onClick={() => setSelectedSlotIdx(currentSlotIdx)}
+        >
+          Back to now ({formatHourLabel(currentHour)})
+        </button>
       </div>
 
       {!activeBucket ? (

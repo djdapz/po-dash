@@ -1,4 +1,5 @@
 import '../styles/hero-charts.css';
+import '../styles/hero-intake.css';
 import { type ChildProfile, type DailySummary } from '@po/shared';
 import { computeTodayPace } from '../lib/dashboardMath';
 import {
@@ -46,6 +47,13 @@ export function HeroIntakeCard({
             <div className="kpi-hero-stat">
               <span className="kpi-hero-stat-label">Fluid Digested</span>
               <span className="kpi-value kpi-hero-value">{formatVol(pace.digestedMl, volUnit)}</span>
+              {pace.fortBonusMl > 0.1 && (
+                <span className="kpi-hero-adjusted">
+                  <span className="kpi-hero-adjusted-swatch" aria-hidden="true" />
+                  <strong className="kpi-hero-adjusted-val">{formatVol(pace.effectiveMl, volUnit)}</strong>{' '}
+                  <span className="kpi-hero-adjusted-label">adj (20 cal eq)</span>
+                </span>
+              )}
             </div>
             <div className="kpi-hero-divider" aria-hidden="true" />
             <div className="kpi-hero-stat">

@@ -1,3 +1,4 @@
+import { useCallback, useRef, useState, type ChangeEvent } from 'react';
 import {
   formatClockTime,
   formatDurationMs,
@@ -143,6 +144,79 @@ export function resolveFeedStart(
   return {
     date: new Date(nowMs - minutesAgo * 60 * 1000),
     inferred: false,
+  };
+}
+
+export interface ClearOnTypeInputResult {
+  value: string;
+  placeholder: string | undefined;
+  onFocus: () => void;
+  onBlur: () => void;
+  onChange: (e: ChangeEvent<HTMLInputElement>) => void;
+  resetDraft: () => void;
+}
+
+/**
+ * Clears a prefilled numeric input on focus (showing the previous value as
+ * placeholder) so the first keystroke replaces rather than appends on iOS
+ * Safari and desktop browsers. Blurring without typing preserves the value.
+ */
+export function useClearOnTypeInput(
+  externalValue: string,
+  onValueChange: (raw: string) => void,
+  onEmptyCommit?: () => void,
+  fallbackPlaceholder?: string
+): ClearOnTypeInputResult {
+  const [isFocused, setIsFocused] = useState(false);
+  const [draftText, setDraftText] = useState<string | null>(null);
+  const didEditRef = useRef(false);
+  const draftTextRef = useRef<string | null>(null);
+
+  const onFocus = useCallback(() => {
+    didEditRef.current = false;
+    draftTextRef.current = '';
+    setIsFocused(true);
+    setDraftText('');
+  }, []);
+
+  const onChange = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      const next = e.target.value;
+      didEditRef.current = true;
+      draftTextRef.current = next;
+      setIsFocused(true);
+      setDraftText(next);
+      onValueChange(next);
+    },
+    [onValueChange]
+  );
+
+  const onBlur = useCallback(() => {
+    const didEdit = didEditRef.current;
+    const draft = draftTextRef.current;
+    didEditRef.current = false;
+    draftTextRef.current = null;
+    setIsFocused(false);
+    setDraftText(null);
+    if (didEdit && (draft ?? '').trim() === '') {
+      onEmptyCommit?.();
+    }
+  }, [onEmptyCommit]);
+
+  const resetDraft = useCallback(() => {
+    didEditRef.current = false;
+    draftTextRef.current = null;
+    setIsFocused(false);
+    setDraftText(null);
+  }, []);
+
+  return {
+    value: isFocused && draftText !== null ? draftText : externalValue,
+    placeholder: isFocused ? (externalValue || fallbackPlaceholder) : fallbackPlaceholder,
+    onFocus,
+    onBlur,
+    onChange,
+    resetDraft,
   };
 }
 

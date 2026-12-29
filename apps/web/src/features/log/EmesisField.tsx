@@ -1,5 +1,5 @@
 import { formatVolUnitLabel, logOzToMl, type VolUnit } from '../../lib/format';
-import { EMESIS_PRESETS, formatLogInputVal } from './logMath';
+import { EMESIS_PRESETS, formatLogInputVal, useClearOnTypeInput } from './logMath';
 
 interface EmesisFieldProps {
   volUnit: VolUnit;
@@ -8,6 +8,19 @@ interface EmesisFieldProps {
 }
 
 export function EmesisField({ volUnit, emesisMl, onChangeEmesisMl }: EmesisFieldProps) {
+  const externalValue = emesisMl === 0 ? '' : formatLogInputVal(emesisMl, volUnit);
+  const emesisInput = useClearOnTypeInput(
+    externalValue,
+    (raw) => {
+      if (raw.trim() === '') return;
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return;
+      onChangeEmesisMl(Math.max(0, volUnit === 'oz' ? logOzToMl(num) : num));
+    },
+    () => onChangeEmesisMl(0),
+    '0'
+  );
+
   return (
     <div className="log-field">
       <div className="log-field-head">
@@ -21,7 +34,10 @@ export function EmesisField({ volUnit, emesisMl, onChangeEmesisMl }: EmesisField
           <button
             type="button"
             className={emesisMl === 0 ? 'log-chip active' : 'log-chip'}
-            onClick={() => onChangeEmesisMl(0)}
+            onClick={() => {
+              emesisInput.resetDraft();
+              onChangeEmesisMl(0);
+            }}
           >
             None
           </button>
@@ -33,7 +49,10 @@ export function EmesisField({ volUnit, emesisMl, onChangeEmesisMl }: EmesisField
                 key={preset}
                 type="button"
                 className={active ? 'log-chip active' : 'log-chip'}
-                onClick={() => onChangeEmesisMl(ml)}
+                onClick={() => {
+                  emesisInput.resetDraft();
+                  onChangeEmesisMl(ml);
+                }}
               >
                 {preset}
               </button>
@@ -47,14 +66,11 @@ export function EmesisField({ volUnit, emesisMl, onChangeEmesisMl }: EmesisField
           inputMode="decimal"
           min={0}
           step="any"
-          value={emesisMl === 0 ? '' : formatLogInputVal(emesisMl, volUnit)}
-          placeholder="0"
-          onChange={(e) => {
-            const num = Number(e.target.value);
-            onChangeEmesisMl(
-              Number.isFinite(num) ? Math.max(0, volUnit === 'oz' ? logOzToMl(num) : num) : 0
-            );
-          }}
+          placeholder={emesisInput.placeholder}
+          value={emesisInput.value}
+          onFocus={emesisInput.onFocus}
+          onBlur={emesisInput.onBlur}
+          onChange={emesisInput.onChange}
         />
       </div>
     </div>

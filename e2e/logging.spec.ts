@@ -133,7 +133,8 @@ test('edits, soft-deletes, and restores a feed via Undo toast', async ({ page })
 
 test('shows resolved time preview, preserves entered scale weight, and wraps charts in horizontal scroller', async ({ page }) => {
   await page.goto('/#/log');
-  await expect(page.locator('.log-time-preview')).toContainText(/auto · \d{1,2}:\d{2}\s[AP]M/);
+  await expect(page.getByRole('button', { name: '15m', exact: true })).toHaveClass(/active/);
+  await expect(page.locator('.log-time-preview')).toContainText(/\d{1,2}:\d{2}\s[AP]M \(15m ago(?: · [A-Z][a-z]{2}\s\d{1,2})?\)/);
   await page.getByRole('button', { name: '30m', exact: true }).click();
   await expect(page.locator('.log-time-preview')).toContainText(/\d{1,2}:\d{2}\s[AP]M \(30m ago(?: · [A-Z][a-z]{2}\s\d{1,2})?\)/);
 
@@ -191,6 +192,8 @@ test('resets log form to defaults after submit and guards against double submiss
   // Per-feed fields and panels reset back to defaults; submit is locked
   await expect(page.locator('#input-not-finished')).toHaveValue('0');
   await expect(page.locator('#input-emesis')).toHaveValue('');
+  await expect(page.getByRole('button', { name: '15m', exact: true })).toHaveClass(/active/);
+  await expect(page.locator('.log-time-preview')).toContainText(/\d{1,2}:\d{2}\s[AP]M \(15m ago(?: · [A-Z][a-z]{2}\s\d{1,2})?\)/);
   await expect(page.getByRole('button', { name: /Additions & note/ })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('button', { name: 'Feed Logged ✓' })).toBeDisabled();
   await expect(page.getByText(/Form cleared to defaults\./)).toBeVisible();
@@ -205,4 +208,70 @@ test('resets log form to defaults after submit and guards against double submiss
   await expect(page.getByRole('button', { name: 'Feed Logged ✓' })).toBeDisabled();
   await page.locator('#input-not-finished').fill('5');
   await expect(page.getByRole('button', { name: 'Log Feed' })).toBeEnabled();
+});
+
+test('clears prefilled volume on first keystroke and preserves on blur without typing', async ({ page }) => {
+  await page.goto('/#/log');
+  const bottleInput = page.locator('#input-bottle-ml');
+  await expect(bottleInput).toHaveValue('100');
+
+  await bottleInput.click();
+  await expect(bottleInput).toHaveValue('');
+  await page.keyboard.type('85');
+  await expect(bottleInput).toHaveValue('85');
+
+  // Focusing and blurring without typing preserves 85
+  await bottleInput.blur();
+  await expect(bottleInput).toHaveValue('85');
+  await bottleInput.click();
+  await expect(bottleInput).toHaveValue('');
+  await bottleInput.blur();
+  await expect(bottleInput).toHaveValue('85');
+});
+
+test('uses >= 16px input font-size on 390px mobile and supports scale tare in Edit Feed modal', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/log');
+
+  for (const selector of ['#input-bottle-ml', '#input-not-finished', '#input-emesis']) {
+    const px = await page.locator(selector).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(px, `${selector} font-size`).toBeGreaterThanOrEqual(16);
+  }
+
+  // Log a baseline feed so we can edit it via the modal
+  await page.locator('#input-bottle-ml').fill('90');
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /^Edit feed at/ }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Edit Feed' });
+  await expect(dialog).toBeVisible();
+
+  for (const selector of ['#edit-bottle-ml', '#edit-leftover-ml', '#edit-emesis-ml', '#edit-note']) {
+    const px = await dialog.locator(selector).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(px, `${selector} font-size`).toBeGreaterThanOrEqual(16);
+  }
+
+  const materialGroup = dialog.getByRole('group', { name: 'Bottle material' });
+  await expect(materialGroup.getByRole('button', { name: /Glass · 160g/ })).toBeVisible();
+  await materialGroup.getByRole('button', { name: /Glass/ }).click();
+
+  // Type gross weights and toggle bottle weight on both Bottle and Not Finished
+  const editBottle = dialog.locator('#edit-bottle-ml');
+  await editBottle.fill('280');
+  await dialog.getByRole('button', { name: 'Include bottle weight in Bottle' }).click();
+  await expect(editBottle).toHaveValue('280');
+  await expect(dialog.getByText('280g − 160g = 120 mL milk')).toBeVisible();
+
+  const editLeftover = dialog.locator('#edit-leftover-ml');
+  await editLeftover.fill('178');
+  await dialog.getByRole('button', { name: 'Include bottle weight in Not Finished' }).click();
+  await expect(editLeftover).toHaveValue('178');
+  await expect(dialog.getByText('178g − 160g = 18 mL left')).toBeVisible();
+
+  // Save and verify Dashboard shows 120 - 18 = 102 mL digested
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('102 mL digested', { exact: true })).toBeVisible();
 });

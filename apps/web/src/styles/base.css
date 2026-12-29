@@ -160,10 +160,13 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  touch-action: manipulation;
 }
 
 body {
   margin: 0;
+  overflow-x: clip;
+  touch-action: manipulation;
   font-family: var(--font-sans);
   font-size: var(--text-base);
   background: var(--bg-canvas);
@@ -4608,5 +4611,14 @@ h2 {
 
   .fort-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Prevent iOS Safari auto-zoom on inputs/selects/textareas (< 16px) while preserving .log-num-input (20px) */
+@media (pointer: coarse), (max-width: 768px) {
+  body input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.log-num-input),
+  body select:not([hidden]),
+  body textarea:not([hidden]) {
+    font-size: max(16px, 1rem);
   }
 }

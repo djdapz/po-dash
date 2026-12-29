@@ -1,0 +1,32 @@
+/* Hero Intake Card — fortification-adjusted volume readout */
+
+.kpi-hero-adjusted {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.kpi-hero-adjusted-swatch {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--gold);
+  flex-shrink: 0;
+}
+
+.kpi-hero-adjusted-val {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.kpi-hero-adjusted-label {
+  font-family: var(--font-sans);
+  font-weight: 400;
+  color: var(--text-secondary);
+}

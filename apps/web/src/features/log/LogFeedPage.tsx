@@ -111,8 +111,8 @@ export function LogFeedPage({
   const [note, setNote] = useState('');
 
   // Time Started
-  const [timeMode, setTimeMode] = useState<TimeMode>('auto45');
-  const [minutesAgo, setMinutesAgo] = useState<number>(45);
+  const [timeMode, setTimeMode] = useState<TimeMode>('slider');
+  const [minutesAgo, setMinutesAgo] = useState<number>(15);
   const [customTime, setCustomTime] = useState<string>(() => toLocalTimeInputValue(new Date()));
   const [customDate, setCustomDate] = useState<string>(() => toLocalDateInputValue(new Date()));
 
@@ -450,8 +450,8 @@ export function LogFeedPage({
       setScaleWeightG('');
       lastNfRawRef.current = '';
       nfEditedWhileOffRef.current = false;
-      setTimeMode('auto45');
-      setMinutesAgo(45);
+      setTimeMode('slider');
+      setMinutesAgo(15);
       setCustomTime(toLocalTimeInputValue(now));
       setCustomDate(toLocalDateInputValue(now));
       setNowMs(now.getTime());

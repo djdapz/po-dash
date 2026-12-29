@@ -13,6 +13,7 @@ import {
   computeDynamicBottlePresets,
   formatLogInputVal,
   TOPUP_PRESETS,
+  useClearOnTypeInput,
   type TareDiffResult,
 } from './logMath';
 
@@ -83,6 +84,45 @@ export function BottleAmountField({
 }: BottleAmountFieldProps) {
   const [quickFinishOpen, setQuickFinishOpen] = useState(false);
   const [quickFinishOffset, setQuickFinishOffset] = useState<number>(10);
+
+  const externalValue = usingCarryOver
+    ? formatLogInputVal(addedFreshMl, volUnit)
+    : bottleScaleMode
+      ? bottleScaleWeightG
+      : formatLogInputVal(bottleMl, volUnit);
+
+  const fallbackPlaceholder =
+    bottleScaleMode && !usingCarryOver
+      ? String(Math.round((selectedTare?.tareGrams ?? 160) + bottleMl))
+      : undefined;
+
+  const bottleInput = useClearOnTypeInput(
+    externalValue,
+    (raw) => {
+      if (bottleScaleMode && !usingCarryOver) {
+        onChangeBottleScaleWeightG(raw);
+        return;
+      }
+      if (raw.trim() === '') return;
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return;
+      const ml = volUnit === 'oz' ? logOzToMl(num) : num;
+      if (usingCarryOver) {
+        onChangeAddedFreshMl(Math.max(0, ml));
+      } else {
+        onChangeBottleMlFromInput(Math.max(0, ml), raw);
+      }
+    },
+    () => {
+      if (bottleScaleMode && !usingCarryOver) {
+        onChangeBottleScaleWeightG('');
+      } else if (usingCarryOver) {
+        onChangeAddedFreshMl(0);
+      }
+    },
+    fallbackPlaceholder
+  );
+
   return (
     <div className="log-field">
       <div className="log-field-head">
@@ -112,7 +152,10 @@ export function BottleAmountField({
               className={bottleScaleMode ? 'log-scale-toggle active' : 'log-scale-toggle'}
               aria-pressed={bottleScaleMode}
               aria-label="Include bottle weight in Amount in Bottle"
-              onClick={onToggleBottleScaleMode}
+              onClick={() => {
+                bottleInput.resetDraft();
+                onToggleBottleScaleMode();
+              }}
             >
               {bottleScaleMode ? `Incl. ${selectedTare.label} (g) ×` : '+ Bottle (g)'}
             </button>
@@ -151,6 +194,7 @@ export function BottleAmountField({
                 type="button"
                 className="carryover-action-btn"
                 onClick={() => {
+                  bottleInput.resetDraft();
                   setQuickFinishOpen(false);
                   onOptInCarryOver();
                 }}
@@ -217,7 +261,10 @@ export function BottleAmountField({
               type="button"
               className="log-carryover-dismiss"
               aria-label="Remove carried-over milk and use a fresh bottle"
-              onClick={onDismissCarryOver}
+              onClick={() => {
+                bottleInput.resetDraft();
+                onDismissCarryOver();
+              }}
             >
               ×
             </button>
@@ -233,7 +280,10 @@ export function BottleAmountField({
             <button
               type="button"
               className="log-carryover-warn-btn"
-              onClick={onDismissCarryOver}
+              onClick={() => {
+                bottleInput.resetDraft();
+                onDismissCarryOver();
+              }}
             >
               Use fresh bottle
             </button>
@@ -253,6 +303,7 @@ export function BottleAmountField({
           type="button"
           className="log-step-btn"
           onClick={() => {
+            bottleInput.resetDraft();
             if (bottleScaleMode && !usingCarryOver) {
               onStepBottleScaleG(-1);
             } else if (usingCarryOver) {
@@ -271,37 +322,17 @@ export function BottleAmountField({
           inputMode="decimal"
           min={usingCarryOver ? 0 : 1}
           step="any"
-          placeholder={
-            bottleScaleMode && !usingCarryOver
-              ? String(Math.round((selectedTare?.tareGrams ?? 160) + bottleMl))
-              : undefined
-          }
-          value={
-            usingCarryOver
-              ? formatLogInputVal(addedFreshMl, volUnit)
-              : bottleScaleMode
-                ? bottleScaleWeightG
-                : formatLogInputVal(bottleMl, volUnit)
-          }
-          onChange={(e) => {
-            if (bottleScaleMode && !usingCarryOver) {
-              onChangeBottleScaleWeightG(e.target.value);
-              return;
-            }
-            const num = Number(e.target.value);
-            if (!Number.isFinite(num)) return;
-            const ml = volUnit === 'oz' ? logOzToMl(num) : num;
-            if (usingCarryOver) {
-              onChangeAddedFreshMl(Math.max(0, ml));
-            } else {
-              onChangeBottleMlFromInput(Math.max(0, ml), e.target.value);
-            }
-          }}
+          placeholder={bottleInput.placeholder}
+          value={bottleInput.value}
+          onFocus={bottleInput.onFocus}
+          onBlur={bottleInput.onBlur}
+          onChange={bottleInput.onChange}
         />
         <button
           type="button"
           className="log-step-btn"
           onClick={() => {
+            bottleInput.resetDraft();
             if (bottleScaleMode && !usingCarryOver) {
               onStepBottleScaleG(1);
             } else if (usingCarryOver) {
@@ -347,6 +378,7 @@ export function BottleAmountField({
                 type="button"
                 className={active ? 'log-chip active' : 'log-chip'}
                 onClick={() => {
+                  bottleInput.resetDraft();
                   if (usingCarryOver) {
                     onChangeAddedFreshMl(ml);
                   } else {
@@ -364,9 +396,10 @@ export function BottleAmountField({
               <button
                 type="button"
                 className="log-chip log-chip-accent"
-                onClick={() =>
-                  onChangeAddedFreshMl(roundClean(defaultBottleMl - pendingCarryOver.amountMl, 1))
-                }
+                onClick={() => {
+                  bottleInput.resetDraft();
+                  onChangeAddedFreshMl(roundClean(defaultBottleMl - pendingCarryOver.amountMl, 1));
+                }}
               >
                 Top to {formatLogInputVal(defaultBottleMl, volUnit)}
               </button>

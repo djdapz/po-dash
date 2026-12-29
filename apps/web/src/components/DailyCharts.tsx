@@ -36,14 +36,11 @@ export function DailyCharts({
 }: DailyChartsProps) {
   const palette = getChartPalette(isDark);
 
-  const visibleDays = useMemo(() => {
-    if (range === 'all') return daily;
-    return daily.slice(-Number(range));
-  }, [daily, range]);
+  const visibleWindowCount = range === 'all' ? undefined : Number(range);
 
-  const labels = useMemo(() => visibleDays.map((d) => formatShortDate(d.cycleDate)), [visibleDays]);
-  const hasTubed = useMemo(() => visibleDays.some((d) => d.totalDigestedTubed > 0.1), [visibleDays]);
-  const hasFortBonus = useMemo(() => visibleDays.some((d) => d.totalFortBonusMl > 0.1), [visibleDays]);
+  const labels = useMemo(() => daily.map((d) => formatShortDate(d.cycleDate)), [daily]);
+  const hasTubed = useMemo(() => daily.some((d) => d.totalDigestedTubed > 0.1), [daily]);
+  const hasFortBonus = useMemo(() => daily.some((d) => d.totalFortBonusMl > 0.1), [daily]);
   const volUnitLabel = formatVolUnitLabel(volUnit);
 
   const intakeConfig = useMemo<ChartConfiguration>(() => {
@@ -51,20 +48,20 @@ export function DailyCharts({
     const bandMax = toDashboardVol(guideline.mlMax, volUnit);
     const bandLabel = `Goal: ${formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)} (${guideline.kcalMin}–${guideline.kcalMax} kcal)`;
 
-    const digestedData = visibleDays.map((d) =>
+    const digestedData = daily.map((d) =>
       Number(toDashboardVol(d.totalDigestedPO, volUnit).toFixed(1))
     );
-    const tubedData = visibleDays.map((d) =>
+    const tubedData = daily.map((d) =>
       Number(toDashboardVol(d.totalDigestedTubed, volUnit).toFixed(1))
     );
-    const fortBonusData = visibleDays.map((d) =>
+    const fortBonusData = daily.map((d) =>
       Number(toDashboardVol(d.totalFortBonusMl, volUnit).toFixed(1))
     );
-    const emesisData = visibleDays.map((d) =>
+    const emesisData = daily.map((d) =>
       Number(toDashboardVol(d.emesis, volUnit).toFixed(1))
     );
 
-    const maxStack = visibleDays.reduce((m, _d, i) => {
+    const maxStack = daily.reduce((m, _d, i) => {
       const total = digestedData[i] + tubedData[i] + fortBonusData[i] + emesisData[i];
       return Math.max(m, total);
     }, bandMax);
@@ -148,7 +145,7 @@ export function DailyCharts({
               },
               afterBody: (items: Array<{ dataIndex: number }>) => {
                 if (!items.length) return [];
-                const day = visibleDays[items[0].dataIndex];
+                const day = daily[items[0].dataIndex];
                 if (!day) return [];
                 const levels = Array.from(
                   new Set(
@@ -209,11 +206,11 @@ export function DailyCharts({
         },
       },
     };
-  }, [visibleDays, labels, hasTubed, hasFortBonus, volUnit, volUnitLabel, guideline, palette, isDark]);
+  }, [daily, labels, hasTubed, hasFortBonus, volUnit, volUnitLabel, guideline, palette, isDark]);
 
   const emesisHeldConfig = useMemo<ChartConfiguration>(() => {
-    const emesisData = visibleDays.map((d) => Number(formatVolNum(d.emesis, volUnit)));
-    const heldData = visibleDays.map((d) =>
+    const emesisData = daily.map((d) => Number(formatVolNum(d.emesis, volUnit)));
+    const heldData = daily.map((d) =>
       d.pctHeldDown !== null ? Number((d.pctHeldDown * 100).toFixed(1)) : null
     );
 
@@ -279,7 +276,7 @@ export function DailyCharts({
         },
       },
     };
-  }, [visibleDays, labels, volUnit, volUnitLabel, palette]);
+  }, [daily, labels, volUnit, volUnitLabel, palette]);
 
   return (
     <>
@@ -313,13 +310,14 @@ export function DailyCharts({
             </div>
           </div>
           <div className="chart-wrap chart-wrap-tall">
-            {visibleDays.length === 0 ? (
+            {daily.length === 0 ? (
               <div className="web-empty-state">Log a feed to see daily intake trends.</div>
             ) : (
               <ChartCanvas
                 config={intakeConfig}
                 ariaLabel="Daily Intake vs Goal chart"
-                minWidth={Math.max(visibleDays.length * 52, 0)}
+                visibleWindowCount={visibleWindowCount}
+                totalPoints={daily.length}
                 scrollToEnd
               />
             )}
@@ -336,13 +334,14 @@ export function DailyCharts({
             </div>
           </div>
           <div className="chart-wrap chart-wrap-tall">
-            {visibleDays.length === 0 ? (
+            {daily.length === 0 ? (
               <div className="web-empty-state">No emesis history yet.</div>
             ) : (
               <ChartCanvas
                 config={emesisHeldConfig}
                 ariaLabel="Emesis and % Held Down chart"
-                minWidth={Math.max(visibleDays.length * 52, 0)}
+                visibleWindowCount={visibleWindowCount}
+                totalPoints={daily.length}
                 scrollToEnd
               />
             )}

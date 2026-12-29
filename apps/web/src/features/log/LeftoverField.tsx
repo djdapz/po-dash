@@ -1,6 +1,6 @@
 import { CARRYOVER_WINDOW_MS, type BottleTare, type LeftoverAction, type StickyLeftoverAction } from '@po/shared';
 import { formatClockTime, formatVol, formatVolUnitLabel, logOzToMl, type VolUnit } from '../../lib/format';
-import { formatLogInputVal, NF_PRESETS, type TareDiffResult } from './logMath';
+import { formatLogInputVal, NF_PRESETS, useClearOnTypeInput, type TareDiffResult } from './logMath';
 
 interface LeftoverFieldProps {
   volUnit: VolUnit;
@@ -67,6 +67,31 @@ export function LeftoverField({
     { value: 'discarded', label: 'Dumped' },
     ...(showTubedOption ? [{ value: 'tubed' as const, label: 'Tubed' }] : []),
   ];
+
+  const externalValue = scaleMode ? scaleWeightG : formatLogInputVal(notFinishedMl, volUnit);
+  const nfInput = useClearOnTypeInput(
+    externalValue,
+    (raw) => {
+      if (scaleMode) {
+        onChangeScaleWeightG(raw);
+        return;
+      }
+      if (raw.trim() === '') return;
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return;
+      const ml = Math.max(0, volUnit === 'oz' ? logOzToMl(num) : num);
+      onChangeNotFinishedFromInput(ml, raw);
+    },
+    () => {
+      if (scaleMode) {
+        onChangeScaleWeightG('');
+      } else {
+        onChangeNotFinishedFromInput(0, '0');
+      }
+    },
+    '0'
+  );
+
   return (
     <div className="log-field">
       <div className="log-field-head">
@@ -86,7 +111,10 @@ export function LeftoverField({
               className={scaleMode ? 'log-scale-toggle active' : 'log-scale-toggle'}
               aria-pressed={scaleMode}
               aria-label="Include bottle weight in Amount Not Finished"
-              onClick={onToggleScaleMode}
+              onClick={() => {
+                nfInput.resetDraft();
+                onToggleScaleMode();
+              }}
             >
               {scaleMode ? `Incl. ${selectedTare.label} (g) ×` : '+ Bottle (g)'}
             </button>
@@ -99,6 +127,7 @@ export function LeftoverField({
           type="button"
           className="log-step-btn"
           onClick={() => {
+            nfInput.resetDraft();
             if (scaleMode) {
               onStepScaleG(-1);
             } else {
@@ -115,24 +144,17 @@ export function LeftoverField({
           inputMode="decimal"
           min={0}
           step="any"
-          placeholder="0"
-          value={scaleMode ? scaleWeightG : formatLogInputVal(notFinishedMl, volUnit)}
-          onChange={(e) => {
-            if (scaleMode) {
-              onChangeScaleWeightG(e.target.value);
-            } else {
-              const num = Number(e.target.value);
-              const ml = Number.isFinite(num)
-                ? Math.max(0, volUnit === 'oz' ? logOzToMl(num) : num)
-                : 0;
-              onChangeNotFinishedFromInput(ml, e.target.value);
-            }
-          }}
+          placeholder={nfInput.placeholder}
+          value={nfInput.value}
+          onFocus={nfInput.onFocus}
+          onBlur={nfInput.onBlur}
+          onChange={nfInput.onChange}
         />
         <button
           type="button"
           className="log-step-btn"
           onClick={() => {
+            nfInput.resetDraft();
             if (scaleMode) {
               onStepScaleG(1);
             } else {
@@ -160,7 +182,10 @@ export function LeftoverField({
                 ]
                   .filter(Boolean)
                   .join(' ')}
-                onClick={() => onSelectNotFinishedPreset(ml, preset)}
+                onClick={() => {
+                  nfInput.resetDraft();
+                  onSelectNotFinishedPreset(ml, preset);
+                }}
               >
                 {preset === 0 ? '0 · All Finished' : preset}
               </button>

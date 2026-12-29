@@ -5,7 +5,13 @@ test.beforeEach(async () => {
   await resetDb();
 });
 
-test('reports an issue from the footer and manages it on /backlog', async ({ page }) => {
+test('reports an issue and moves it through Pivotal-style grouped transitions', async ({ page }) => {
+  // Seed an existing unstarted item so rejecting from Verified proves top-of-Unstarted placement
+  const seedRes = await page.request.post('/api/issues', {
+    data: { title: 'Existing unstarted item' },
+  });
+  expect(seedRes.ok()).toBe(true);
+
   await page.goto('/');
   await page.getByRole('button', { name: 'Report an issue' }).click();
 
@@ -23,38 +29,91 @@ test('reports an issue from the footer and manages it on /backlog', async ({ pag
 
   await page.goto('/backlog');
   await expect(page.getByRole('heading', { name: 'Issue Backlog' })).toBeVisible();
-  await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
-  await expect(page.getByText('Feels cramped on iPhone Safari')).toBeVisible();
-  const tags = page.locator('.web-feed-tags');
-  await expect(tags.getByText('UI / Polish', { exact: true })).toBeVisible();
-  await expect(tags.getByText('New', { exact: true })).toBeVisible();
+  await expect(page.locator('select')).toHaveCount(0);
 
-  // Regression check (#7): All tab shows active issues
-  await page.getByRole('button', { name: /All \(1\)/ }).click();
-  await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
-  await page.getByRole('button', { name: /Active \(1\)/ }).click();
+  const unstartedGroup = page.getByRole('region', { name: 'Unstarted' });
+  const inFlightGroup = page.getByRole('region', { name: 'In-Flight' });
+  const pushedGroup = page.getByRole('region', { name: 'Pushed · Ready to verify' });
+  const verifiedSection = page.getByRole('region', { name: 'Verified' });
 
-  const statusSelect = page.getByLabel('Status for Make chart legend easier to tap');
-  await statusSelect.selectOption('in_flight');
-  await expect(tags.getByText('In-Flight', { exact: true })).toBeVisible();
+  await expect(unstartedGroup.locator('.backlog-item-title')).toHaveText([
+    'Existing unstarted item',
+    'Make chart legend easier to tap',
+  ]);
+  const reportedCard = unstartedGroup.locator('.backlog-item', {
+    hasText: 'Make chart legend easier to tap',
+  });
+  await expect(reportedCard.getByText('Feels cramped on iPhone Safari')).toBeVisible();
+  await expect(reportedCard.locator('.web-feed-tags').getByText('UI / Polish', { exact: true })).toBeVisible();
+  await expect(reportedCard.locator('.web-feed-tags').getByText('New', { exact: true })).toHaveCount(0);
 
-  await statusSelect.selectOption('pushed');
-  await expect(tags.getByText('Pushed', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Verify ✓' }).click();
+  // Start -> In-Flight group
+  await reportedCard.getByRole('button', { name: 'Start' }).click();
+  await expect(inFlightGroup.getByText('Make chart legend easier to tap')).toBeVisible();
+  await expect(unstartedGroup.getByText('Make chart legend easier to tap')).toHaveCount(0);
 
-  // Regression check (#7): All tab also shows verified issues
-  await page.getByRole('button', { name: /All \(1\)/ }).click();
-  await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
+  // Mark Pushed -> Pushed group (top of active column)
+  await inFlightGroup
+    .locator('.backlog-item', { hasText: 'Make chart legend easier to tap' })
+    .getByRole('button', { name: 'Mark Pushed' })
+    .click();
+  await expect(pushedGroup.getByText('Make chart legend easier to tap')).toBeVisible();
+  await expect(inFlightGroup).toHaveCount(0);
+  await expect(page.locator('.backlog-item-title')).toHaveText([
+    'Make chart legend easier to tap',
+    'Existing unstarted item',
+  ]);
+  await expect(page.locator('.backlog-rank-badge')).toHaveText(['#1', '#2']);
 
-  await page.getByRole('button', { name: /Verified \(1\)/ }).click();
-  await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
+  // Accept -> hidden behind collapsed Verified toggle
+  await pushedGroup
+    .locator('.backlog-item', { hasText: 'Make chart legend easier to tap' })
+    .getByRole('button', { name: 'Accept' })
+    .click();
+  await expect(pushedGroup).toHaveCount(0);
+  const showVerifiedBtn = verifiedSection.getByRole('button', { name: 'Show verified (1)' });
+  await expect(showVerifiedBtn).toHaveAttribute('aria-expanded', 'false');
+  await expect(verifiedSection.getByText('Make chart legend easier to tap')).toHaveCount(0);
+
+  await showVerifiedBtn.click();
+  await expect(verifiedSection.getByRole('button', { name: 'Hide verified (1)' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await expect(verifiedSection.getByText('Make chart legend easier to tap')).toBeVisible();
 
   await page.reload();
-  await page.getByRole('button', { name: /Verified \(1\)/ }).click();
-  await expect(page.getByText('Make chart legend easier to tap')).toBeVisible();
+  await verifiedSection.getByRole('button', { name: 'Show verified (1)' }).click();
+  await expect(verifiedSection.getByText('Make chart legend easier to tap')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Delete' }).click();
-  await expect(page.getByText('No verified issues yet.')).toBeVisible();
+  // Reject from Verified -> moves back to TOP of Unstarted
+  await verifiedSection
+    .locator('.backlog-item', { hasText: 'Make chart legend easier to tap' })
+    .getByRole('button', { name: 'Reject' })
+    .click();
+  await expect(verifiedSection).toHaveCount(0);
+  await expect(unstartedGroup.locator('.backlog-item-title')).toHaveText([
+    'Make chart legend easier to tap',
+    'Existing unstarted item',
+  ]);
+
+  await page.reload();
+  await expect(unstartedGroup.locator('.backlog-item-title')).toHaveText([
+    'Make chart legend easier to tap',
+    'Existing unstarted item',
+  ]);
+
+  // Clean up both items
+  await unstartedGroup
+    .locator('.backlog-item', { hasText: 'Make chart legend easier to tap' })
+    .getByRole('button', { name: 'Delete' })
+    .click();
+  await expect(unstartedGroup.getByText('Make chart legend easier to tap')).toHaveCount(0);
+  await unstartedGroup
+    .locator('.backlog-item', { hasText: 'Existing unstarted item' })
+    .getByRole('button', { name: 'Delete' })
+    .click();
+  await expect(page.getByText('No active issues right now.')).toBeVisible();
 });
 
 test('reorders backlog issues top-down via drag-and-drop and nudge controls', async ({ page }) => {
@@ -64,13 +123,14 @@ test('reorders backlog issues top-down via drag-and-drop and nudge controls', as
   }
 
   await page.goto('/#/backlog');
-  const titles = page.locator('.backlog-item-title');
+  const unstartedGroup = page.getByRole('region', { name: 'Unstarted' });
+  const titles = unstartedGroup.locator('.backlog-item-title');
   await expect(titles).toHaveText(['First story', 'Second story', 'Third story']);
-  await expect(page.locator('.backlog-rank-badge')).toHaveText(['#1', '#2', '#3']);
+  await expect(unstartedGroup.locator('.backlog-rank-badge')).toHaveText(['#1', '#2', '#3']);
 
   // Drag Third story's grip handle above First story
   const handle = page.getByRole('button', { name: 'Drag to reorder Third story' });
-  const firstCard = page.locator('.backlog-item', { hasText: 'First story' });
+  const firstCard = unstartedGroup.locator('.backlog-item', { hasText: 'First story' });
   const handleBox = await handle.boundingBox();
   const firstBox = await firstCard.boundingBox();
   expect(handleBox).not.toBeNull();

@@ -71,6 +71,10 @@ test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggle
   await expect(page.getByRole('group', { name: 'Daily intake chart unit' })).toHaveCount(0);
   await expect(page.getByText(/Lurie/)).toHaveCount(0);
 
+  await expect(page.locator('.kpi-hero-value')).toHaveText('200 mL');
+  await expect(page.locator('.kpi-hero-adjusted')).toBeVisible();
+  await expect(page.locator('.kpi-hero-adjusted')).toContainText('210 mL');
+  await expect(page.locator('.kpi-hero-adjusted')).toContainText('adj (20 cal eq)');
   await expect(page.getByText(/2–2\.5 oz\/lb, max 24–30 oz/)).toBeVisible();
   await expect(page.locator('.kpi-cal-marker.is-clock')).toHaveCount(0);
   await expect(page.getByText(/612–765 mL/).first()).toBeVisible();
@@ -81,6 +85,74 @@ test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggle
   await expect(page.getByText(/21\.0 kcal\/oz avg \(20 & 22\)/)).toBeVisible();
   await expect(page.locator('.kpi-need-val')).toContainText(/@ 21 cal/);
   await expect(page.locator('#next-feed-card .next-feed-meta')).toContainText(/@ 21 cal left to daily min/);
+
+  // Toggle to oz and confirm both primary Fluid Digested and adjusted volume convert cleanly
+  await page.getByRole('button', { name: 'oz', exact: true }).click();
+  await expect(page.locator('.kpi-hero-value')).toHaveText('6.7 oz');
+  await expect(page.locator('.kpi-hero-adjusted')).toContainText('7.0 oz');
+  await expect(page.locator('.kpi-hero-adjusted')).toContainText('adj (20 cal eq)');
+});
+
+test('hides discarded and past carry-over chips on feed rows while keeping active pending chip', async ({ page }) => {
+  const now = Date.now();
+  // 1. Feed with discarded leftovers
+  const rDiscarded = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(now - 20 * 60 * 1000).toISOString(),
+      bottleMl: 100,
+      notFinishedMl: 15,
+      leftoverAction: 'discarded',
+    },
+  });
+  expect(rDiscarded.ok()).toBe(true);
+
+  // 2. Completed historical carry-over chain (20 mL carried over -> consumed by child)
+  const rParent = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(now - 15 * 60 * 1000).toISOString(),
+      bottleMl: 100,
+      notFinishedMl: 20,
+      leftoverAction: 'carry_over',
+    },
+  });
+  expect(rParent.ok()).toBe(true);
+  const { feed: parent } = (await rParent.json()) as { feed: { id: string } };
+
+  const rChild = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(now - 10 * 60 * 1000).toISOString(),
+      bottleMl: 60,
+      notFinishedMl: 0,
+      usedCarryover: true,
+      carryoverUsedMl: 20,
+      parentFeedId: parent.id,
+    },
+  });
+  expect(rChild.ok()).toBe(true);
+
+  // 3. New pending carry-over bottle (latest feed)
+  const rPending = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(now - 5 * 60 * 1000).toISOString(),
+      bottleMl: 100,
+      notFinishedMl: 25,
+      leftoverAction: 'carry_over',
+    },
+  });
+  expect(rPending.ok()).toBe(true);
+
+  await page.goto('/');
+  const todayCard = page.locator('.today-feeds-card');
+  await expect(todayCard).toBeVisible();
+
+  // Hidden chips: past discarded, unused (discarded), and consumed carry-over
+  await expect(todayCard.getByText(/discarded/i)).toHaveCount(0);
+  await expect(todayCard.getByText('20 mL carry over')).toHaveCount(0);
+
+  // Active pending carry-over chip and chain metadata remain visible
+  await expect(todayCard.getByText('25 mL carry over · pending')).toBeVisible();
+  await expect(todayCard.getByText(/incl\. 20 mL carryover/)).toBeVisible();
+  await expect(todayCard.getByText('140 mL combined')).toBeVisible();
 });
 
 test('tracks daily weights on the WHO growth chart and updates intake goals', async ({ page }) => {

@@ -65,6 +65,7 @@ test('shows smooth hourly usual-intake chart for last 7 days with scrubbable tim
   await canvas.scrollIntoViewIfNeeded();
   const box = await canvas.boundingBox();
   expect(box).not.toBeNull();
+  const yBefore = box!.y;
   // Approximate Chart.js plot area left/right bounds inside the canvas on mobile
   const plotLeft = box!.x + 56;
   const plotRight = box!.x + box!.width - 10;
@@ -76,31 +77,44 @@ test('shows smooth hourly usual-intake chart for last 7 days with scrubbable tim
   await page.mouse.down();
   await expect(card.locator('.hourly-readout-kicker')).toHaveText(/Around (1|2|3) PM/);
   await expect(card.locator('.hourly-readout-val')).toContainText(/~1(1[5-9]|2[0-5]) mL/);
+  const boxAfterPm = await canvas.boundingBox();
+  expect(Math.abs(boxAfterPm!.y - yBefore)).toBeLessThan(1);
 
   // Drag straight across the graph to ~2 AM (slot 19): expect ~80 mL without remounting chart
   await page.mouse.move(xForSlot(19), yMid, { steps: 12 });
   await page.mouse.up();
   await expect(card.locator('.hourly-readout-kicker')).toHaveText(/Around (1|2|3) AM/);
   await expect(card.locator('.hourly-readout-val')).toContainText(/~(7[5-9]|8[0-5]) mL/);
+  const boxAfterAm = await canvas.boundingBox();
+  expect(Math.abs(boxAfterAm!.y - yBefore)).toBeLessThan(1);
 
   // Crucial regression (#9): scrubbing NEVER destroys/re-mounts the Chart.js canvas
   await expect(canvas).toHaveAttribute('data-chart-mounts', mountsBeforeScrub!);
 
-  // Reset button jumps back to current local hour
+  // Check an hour with sparse/smoothed copy too (5 PM / slot 10)
+  await page.mouse.move(xForSlot(10), yMid);
+  await page.mouse.down();
+  await page.mouse.up();
+  const boxAfterSparse = await canvas.boundingBox();
+  expect(Math.abs(boxAfterSparse!.y - yBefore)).toBeLessThan(1);
+
+  // Reset button jumps back to current local hour without shifting canvas Y
   await card.getByRole('button', { name: /Back to now/ }).click();
   await expect(card.getByText('Now', { exact: true })).toBeVisible();
+  const boxAfterReset = await canvas.boundingBox();
+  expect(Math.abs(boxAfterReset!.y - yBefore)).toBeLessThan(1);
   expect(errors).toEqual([]);
 });
 
-test('keeps chart Y-axes and legend fixed while horizontally scrolling across 10+ days', async ({ page }) => {
+test('keeps chart Y-axes and legend fixed while horizontally scrolling across 16+ days', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));
   page.on('console', (msg) => {
     if (msg.type() === 'error') errors.push(msg.text());
   });
 
-  // Seed 10 days of feeds so 14D view overflows 390px mobile width
-  for (let d = 0; d < 10; d++) {
+  // Seed 16 days of feeds so 7D and 14D both overflow 390px mobile width across all history
+  for (let d = 0; d < 16; d++) {
     const dayStr = dayKeyChicago(d);
     const res = await page.request.post('/api/feeds', {
       data: {
@@ -114,30 +128,64 @@ test('keeps chart Y-axes and legend fixed while horizontally scrolling across 10
   }
 
   await page.goto('/');
-  await page.getByRole('button', { name: '14D' }).click();
 
   const frame = page.locator('.chart-scroll-frame').first();
   const scrollWrap = frame.locator('.chart-scroll');
-  const leftAxis = frame.locator('.chart-axis-overlay.is-left');
-  const rightAxis = frame.locator('.chart-axis-overlay.is-right');
+  const leftAxis = frame.locator('.chart-axis-fixed.is-left');
+  const rightAxis = frame.locator('.chart-axis-fixed.is-right');
   const fixedLegend = page.locator('.chart-fixed-legend').first();
 
   await expect(leftAxis).toBeVisible();
   await expect(rightAxis).toBeVisible();
   await expect(fixedLegend).toBeVisible();
 
+  // Default 7D mode: still scrolls horizontally across all 16 historical days
+  const overflow7d = await scrollWrap.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(overflow7d.scrollWidth).toBeGreaterThan(overflow7d.clientWidth + 40);
+
   const frameBoxBefore = await frame.boundingBox();
   const leftBoxBefore = await leftAxis.boundingBox();
+  const rightBoxBefore = await rightAxis.boundingBox();
   expect(frameBoxBefore).not.toBeNull();
   expect(leftBoxBefore).not.toBeNull();
+  expect(rightBoxBefore).not.toBeNull();
 
-  // Scroll all the way left and verify left Y-axis stays pinned to the frame edge
+  // Scroll all the way left to day 1 and verify both fixed Y-axes stay pinned at exact x
   await scrollWrap.evaluate((el) => {
     el.scrollLeft = 0;
   });
+  const scrollLeftAtStart = await scrollWrap.evaluate((el) => el.scrollLeft);
+  expect(scrollLeftAtStart).toBe(0);
+
   const leftBoxAfter = await leftAxis.boundingBox();
+  const rightBoxAfter = await rightAxis.boundingBox();
   expect(leftBoxAfter).not.toBeNull();
+  expect(rightBoxAfter).not.toBeNull();
   expect(Math.abs(leftBoxAfter!.x - frameBoxBefore!.x)).toBeLessThan(2);
-  expect(Math.abs(leftBoxAfter!.x - leftBoxBefore!.x)).toBeLessThan(2);
+  expect(Math.abs(leftBoxAfter!.x - leftBoxBefore!.x)).toBeLessThan(1);
+  expect(Math.abs(rightBoxAfter!.x - rightBoxBefore!.x)).toBeLessThan(1);
+
+  // Switch to 14D: still overflows horizontally on 390px mobile with 16 days
+  await page.getByRole('button', { name: '14D' }).click();
+  await expect
+    .poll(() =>
+      scrollWrap.evaluate((el) => el.scrollWidth - el.clientWidth)
+    )
+    .toBeGreaterThan(20);
+  const leftBox14d = await leftAxis.boundingBox();
+  const rightBox14d = await rightAxis.boundingBox();
+  expect(Math.abs(leftBox14d!.x - leftBoxBefore!.x)).toBeLessThan(2);
+  expect(Math.abs(rightBox14d!.x - rightBoxBefore!.x)).toBeLessThan(2);
+
+  // Switch to All: fits all 16 days in viewport without horizontal overflow
+  await page.getByRole('button', { name: 'All' }).click();
+  await expect
+    .poll(() =>
+      scrollWrap.evaluate((el) => el.scrollWidth - el.clientWidth)
+    )
+    .toBeLessThanOrEqual(2);
   expect(errors).toEqual([]);
 });

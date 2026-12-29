@@ -83,19 +83,11 @@ export function FeedRowList({
               {meta.isChainEnd && (
                 <span className="web-chip web-chip-good">{formatVol(meta.chainDigested, volUnit)} combined</span>
               )}
-              {feed.amountCarriedOver > 0 && (
-                <span className={`web-chip ${pendingCarry?.status === 'expired' ? 'web-chip-danger' : 'web-chip-warn'}`}>
+              {pendingCarry && feed.amountCarriedOver > 0 && (
+                <span className={`web-chip ${pendingCarry.status === 'expired' ? 'web-chip-danger' : 'web-chip-warn'}`}>
                   {formatVol(feed.amountCarriedOver, volUnit)} carry over
-                  {pendingCarry ? (pendingCarry.isExpired ? ' · expired' : ' · pending') : ''}
+                  {pendingCarry.isExpired ? ' · expired' : ' · pending'}
                 </span>
-              )}
-              {feed.carryOverUnused && (
-                <span className="web-chip web-chip-danger">
-                  {formatVol(feed.amountCarryOverUnused, volUnit)} unused (discarded)
-                </span>
-              )}
-              {feed.amountDiscarded > 0 && !feed.carryOverUnused && (
-                <span className="web-chip web-chip-warn">{formatVol(feed.amountDiscarded, volUnit)} discarded</span>
               )}
               {feed.amountTubed > 0 && (
                 <span className="web-chip web-chip-accent">{formatVol(feed.amountTubed, volUnit)} tubed</span>

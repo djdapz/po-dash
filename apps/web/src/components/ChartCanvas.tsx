@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../styles/hero-charts.css';
 import {
   BarController,
@@ -14,6 +14,7 @@ import {
   Tooltip,
   type ChartConfiguration,
   type Plugin,
+  type Scale,
 } from 'chart.js';
 
 export interface TargetBandOptions {
@@ -107,9 +108,12 @@ const targetRangeBandPlugin: Plugin = {
     ctx.restore();
   },
   afterDatasetsDraw(chart) {
+    const suppressPill = Boolean(
+      (chart as Chart & { _suppressBandPill?: boolean })._suppressBandPill
+    );
     const opts = (chart.options.plugins as Record<string, unknown> | undefined)
       ?.targetRangeBand as TargetBandOptions | undefined;
-    if (!opts?.enabled || !opts.label) return;
+    if (!opts?.enabled || !opts.label || suppressPill) return;
     const yScale = chart.scales.y;
     const { chartArea, ctx } = chart;
     if (!yScale || !chartArea) return;
@@ -432,15 +436,262 @@ interface ChartCanvasProps {
   config: ChartConfiguration;
   ariaLabel: string;
   minWidth?: number;
+  visibleWindowCount?: number;
+  totalPoints?: number;
   scrollToEnd?: boolean;
   activeMarker?: ActiveHourMarkerOptions;
   onScrubX?: (xValue: number) => void;
+}
+
+interface PinnedBandPill {
+  label: string;
+  top: number;
+  right: number;
+  maxWidth: number;
+  color: string;
+  bg: string;
+}
+
+interface ScaleFontLike {
+  size?: number;
+  weight?: string | number;
+  family?: string;
+}
+
+interface ScaleConfigLike {
+  position?: string;
+  axis?: string;
+  ticks?: {
+    display?: boolean;
+    color?: unknown;
+    font?: ScaleFontLike;
+    callback?: (
+      this: Scale,
+      val: number | string,
+      idx: number,
+      ticks: Array<{ value: number; label?: string | string[] }>
+    ) => string | string[] | number | null | undefined;
+    [key: string]: unknown;
+  };
+  title?: {
+    display?: boolean;
+    text?: unknown;
+    color?: unknown;
+    font?: ScaleFontLike;
+    [key: string]: unknown;
+  };
+  border?: {
+    display?: boolean;
+    color?: unknown;
+    [key: string]: unknown;
+  };
+  grid?: {
+    drawTicks?: boolean;
+    [key: string]: unknown;
+  };
+  afterFit?: (scale: { width: number }) => void;
+  [key: string]: unknown;
+}
+
+function resolveTickLabel(
+  scale: Scale,
+  origScaleCfg: ScaleConfigLike,
+  tick: { value: number; label?: string | string[] },
+  index: number,
+  ticks: Array<{ value: number; label?: string | string[] }>
+): string {
+  const cb = origScaleCfg.ticks?.callback;
+  if (typeof cb === 'function') {
+    const res = cb.call(scale, tick.value, index, ticks);
+    if (res === null || res === undefined) return '';
+    return Array.isArray(res) ? res.join(' ') : String(res);
+  }
+  if (tick.label !== undefined && tick.label !== null) {
+    return Array.isArray(tick.label) ? tick.label.join(' ') : String(tick.label);
+  }
+  return String(tick.value);
+}
+
+function hideScaleForSplit(scaleCfg: ScaleConfigLike): ScaleConfigLike {
+  const origAfterFit = typeof scaleCfg.afterFit === 'function' ? scaleCfg.afterFit : undefined;
+  return {
+    ...scaleCfg,
+    border: { ...(scaleCfg.border ?? {}), display: false },
+    ticks: {
+      ...(scaleCfg.ticks ?? {}),
+      display: false,
+      padding: 0,
+    },
+    title: {
+      ...(scaleCfg.title ?? {}),
+      display: false,
+      padding: 0,
+    },
+    grid: {
+      ...(scaleCfg.grid ?? {}),
+      drawTicks: false,
+    },
+    afterFit(scale: { width: number }) {
+      if (origAfterFit) origAfterFit(scale);
+      scale.width = 0;
+    },
+  };
+}
+
+function drawSplitAxis(
+  axisCanvas: HTMLCanvasElement,
+  chart: Chart,
+  scale: Scale | undefined,
+  origScaleCfg: ScaleConfigLike | undefined,
+  side: 'left' | 'right',
+  bgColor: string,
+  defaultTextColor: string,
+  defaultBorderColor: string
+): number {
+  const chartArea = chart.chartArea;
+  const cssH = chart.height;
+  if (!scale || !origScaleCfg || !chartArea || !(cssH > 0)) {
+    axisCanvas.style.display = 'none';
+    axisCanvas.dataset.axisWidth = '0';
+    return 0;
+  }
+
+  const ticks = (scale.ticks ?? []) as Array<{ value: number; label?: string | string[] }>;
+  const tickFontSize = Math.max(12, Number(origScaleCfg.ticks?.font?.size) || 12);
+  const tickFontWeight = String(origScaleCfg.ticks?.font?.weight ?? '400');
+  const tickFontFamily = origScaleCfg.ticks?.font?.family ?? CHART_FONT;
+  const tickFont = `${tickFontWeight} ${tickFontSize}px ${tickFontFamily}`;
+  const tickColor =
+    typeof origScaleCfg.ticks?.color === 'string' ? origScaleCfg.ticks.color : defaultTextColor;
+
+  const titleText =
+    origScaleCfg.title?.display && typeof origScaleCfg.title.text === 'string'
+      ? origScaleCfg.title.text
+      : '';
+  const titleFontSize = Math.max(12, Number(origScaleCfg.title?.font?.size) || 12);
+  const titleFontWeight = String(origScaleCfg.title?.font?.weight ?? '500');
+  const titleFontFamily = origScaleCfg.title?.font?.family ?? CHART_FONT;
+  const titleFont = `${titleFontWeight} ${titleFontSize}px ${titleFontFamily}`;
+  const titleColor =
+    typeof origScaleCfg.title?.color === 'string' ? origScaleCfg.title.color : tickColor;
+
+  const borderColor =
+    typeof origScaleCfg.border?.color === 'string' ? origScaleCfg.border.color : defaultBorderColor;
+
+  const ctx = axisCanvas.getContext('2d');
+  if (!ctx) {
+    axisCanvas.style.display = 'none';
+    axisCanvas.dataset.axisWidth = '0';
+    return 0;
+  }
+
+  ctx.font = tickFont;
+  const labels: string[] = [];
+  let maxLabelW = 0;
+  for (let i = 0; i < ticks.length; i++) {
+    const lbl = resolveTickLabel(scale, origScaleCfg, ticks[i], i, ticks);
+    labels.push(lbl);
+    if (lbl) {
+      maxLabelW = Math.max(maxLabelW, ctx.measureText(lbl).width);
+    }
+  }
+
+  const outerPad = 4;
+  const tickMarkLen = 4;
+  const tickPad = 6;
+  const titleSpace = titleText ? titleFontSize + 6 : 0;
+  const neededW = Math.ceil(outerPad + titleSpace + maxLabelW + tickPad + tickMarkLen + 1);
+
+  const dpr = chart.currentDevicePixelRatio || window.devicePixelRatio || 1;
+  const targetW = Math.max(1, Math.round(neededW * dpr));
+  const targetH = Math.max(1, Math.round(cssH * dpr));
+
+  const prevCssW = Number(axisCanvas.dataset.axisWidth || 0);
+  if (Math.abs(neededW - prevCssW) >= 1) {
+    axisCanvas.style.width = `${neededW}px`;
+    axisCanvas.dataset.axisWidth = String(neededW);
+  }
+  const prevCssH = Number(axisCanvas.dataset.axisHeight || 0);
+  if (Math.abs(cssH - prevCssH) >= 0.5) {
+    axisCanvas.style.height = `${cssH}px`;
+    axisCanvas.dataset.axisHeight = String(cssH);
+  }
+  if (axisCanvas.width !== targetW || axisCanvas.height !== targetH) {
+    axisCanvas.width = targetW;
+    axisCanvas.height = targetH;
+  }
+  axisCanvas.style.display = 'block';
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(0, 0, neededW, cssH);
+
+  // Vertical axis hairline aligned with chartArea top..bottom
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 1;
+  const axisX = side === 'left' ? neededW - 0.5 : 0.5;
+  ctx.beginPath();
+  ctx.moveTo(axisX, Math.floor(chartArea.top));
+  ctx.lineTo(axisX, Math.ceil(chartArea.bottom));
+  ctx.stroke();
+
+  // Ticks + labels at exact scale pixel Y coordinates
+  ctx.font = tickFont;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = side === 'left' ? 'right' : 'left';
+  for (let i = 0; i < ticks.length; i++) {
+    const lbl = labels[i];
+    if (!lbl) continue;
+    const rawY = scale.getPixelForValue(ticks[i].value);
+    if (!Number.isFinite(rawY)) continue;
+    if (rawY < chartArea.top - 10 || rawY > chartArea.bottom + 10) continue;
+
+    const crispY = Math.round(rawY) + 0.5;
+    ctx.strokeStyle = borderColor;
+    ctx.beginPath();
+    if (side === 'left') {
+      ctx.moveTo(neededW - tickMarkLen, crispY);
+      ctx.lineTo(neededW, crispY);
+    } else {
+      ctx.moveTo(0, crispY);
+      ctx.lineTo(tickMarkLen, crispY);
+    }
+    ctx.stroke();
+
+    const textY = Math.max(tickFontSize * 0.55, Math.min(cssH - tickFontSize * 0.55, rawY));
+    ctx.fillStyle = tickColor;
+    const textX = side === 'left' ? neededW - tickMarkLen - tickPad : tickMarkLen + tickPad;
+    ctx.fillText(lbl, textX, textY);
+  }
+
+  // Optional rotated axis title
+  if (titleText) {
+    const centerY = (chartArea.top + chartArea.bottom) / 2;
+    ctx.save();
+    ctx.font = titleFont;
+    ctx.fillStyle = titleColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (side === 'left') {
+      ctx.translate(outerPad + titleFontSize / 2, centerY);
+      ctx.rotate(-Math.PI / 2);
+    } else {
+      ctx.translate(neededW - outerPad - titleFontSize / 2, centerY);
+      ctx.rotate(Math.PI / 2);
+    }
+    ctx.fillText(titleText, 0, 0);
+    ctx.restore();
+  }
+
+  return neededW;
 }
 
 export function ChartCanvas({
   config,
   ariaLabel,
   minWidth,
+  visibleWindowCount,
+  totalPoints,
   scrollToEnd = false,
   activeMarker,
   onScrubX,
@@ -451,12 +702,44 @@ export function ChartCanvas({
   const rightAxisRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
+  const splitScalesRef = useRef<{
+    leftKey: string | null;
+    leftCfg: ScaleConfigLike | undefined;
+    rightKey: string | null;
+    rightCfg: ScaleConfigLike | undefined;
+    bandOpts: TargetBandOptions | undefined;
+  }>({
+    leftKey: null,
+    leftCfg: undefined,
+    rightKey: null,
+    rightCfg: undefined,
+    bandOpts: undefined,
+  });
   const activeMarkerRef = useRef<ActiveHourMarkerOptions | undefined>(activeMarker);
   activeMarkerRef.current = activeMarker;
   const onScrubXRef = useRef<((xValue: number) => void) | undefined>(onScrubX);
   onScrubXRef.current = onScrubX;
   const scrubPointerIdRef = useRef<number | null>(null);
-  const isScrollable = Boolean(minWidth && minWidth > 0);
+  const [scrollViewportW, setScrollViewportW] = useState(0);
+  const [pinnedBandPill, setPinnedBandPill] = useState<PinnedBandPill | null>(null);
+
+  const isScrollable = totalPoints !== undefined || Boolean(minWidth && minWidth > 0);
+
+  const computedInnerWidth = useMemo<string | undefined>(() => {
+    if (!isScrollable) return undefined;
+    if (visibleWindowCount && totalPoints !== undefined && totalPoints > visibleWindowCount) {
+      const baseViewport = scrollViewportW > 0 ? scrollViewportW : 260;
+      const pxPerDay = Math.max(26, baseViewport / visibleWindowCount);
+      return `${Math.round(pxPerDay * totalPoints)}px`;
+    }
+    if (totalPoints !== undefined) {
+      return '100%';
+    }
+    if (minWidth && minWidth > 0) {
+      return `${minWidth}px`;
+    }
+    return '100%';
+  }, [isScrollable, visibleWindowCount, totalPoints, scrollViewportW, minWidth]);
 
   const fixedLegendItems = useMemo(() => {
     if (!isScrollable) return [];
@@ -483,89 +766,77 @@ export function ChartCanvas({
       });
   }, [config, isScrollable]);
 
-  const syncFrozenAxes = useCallback((chart: Chart | null) => {
+  const syncSplitAxes = useCallback((chart: Chart | null) => {
     const leftCanvas = leftAxisRef.current;
     const rightCanvas = rightAxisRef.current;
-    const scrollEl = scrollRef.current;
     const frameEl = frameRef.current;
-    const srcCanvas = chart?.canvas;
     if (!leftCanvas || !rightCanvas) return;
 
-    if (!chart || !scrollEl || !frameEl || !srcCanvas || !chart.chartArea) {
+    if (!chart || !frameEl || !chart.chartArea) {
       leftCanvas.style.display = 'none';
       rightCanvas.style.display = 'none';
+      setPinnedBandPill((prev) => (prev === null ? prev : null));
       return;
     }
 
-    const overflows = scrollEl.scrollWidth > scrollEl.clientWidth + 2;
-    if (!overflows) {
-      leftCanvas.style.display = 'none';
-      rightCanvas.style.display = 'none';
-      return;
-    }
+    const styles = getComputedStyle(frameEl);
+    const bgColor = styles.getPropertyValue('--bg-surface').trim() || '#ffffff';
+    const defaultTextColor = styles.getPropertyValue('--text-muted').trim() || '#625C66';
+    const defaultBorderColor = styles.getPropertyValue('--border-subtle').trim() || '#DBD9D5';
 
-    const dpr = chart.currentDevicePixelRatio || window.devicePixelRatio || 1;
-    const cssW = chart.width;
-    const cssH = chart.height;
-    if (!(cssW > 0 && cssH > 0 && srcCanvas.width > 0 && srcCanvas.height > 0)) {
-      leftCanvas.style.display = 'none';
-      rightCanvas.style.display = 'none';
-      return;
-    }
+    const { leftKey, leftCfg, rightKey, rightCfg, bandOpts } = splitScalesRef.current;
+    const leftW = drawSplitAxis(
+      leftCanvas,
+      chart,
+      leftKey ? chart.scales[leftKey] : undefined,
+      leftCfg,
+      'left',
+      bgColor,
+      defaultTextColor,
+      defaultBorderColor
+    );
+    const rightW = drawSplitAxis(
+      rightCanvas,
+      chart,
+      rightKey ? chart.scales[rightKey] : undefined,
+      rightCfg,
+      'right',
+      bgColor,
+      defaultTextColor,
+      defaultBorderColor
+    );
 
-    const bgColor =
-      getComputedStyle(frameEl).getPropertyValue('--bg-surface').trim() || '#ffffff';
-
-    const leftW = Math.max(0, Math.min(cssW, Math.ceil(chart.chartArea.left)));
-    if (leftW > 8) {
-      const targetW = Math.round(leftW * dpr);
-      const targetH = Math.round(cssH * dpr);
-      if (leftCanvas.width !== targetW || leftCanvas.height !== targetH) {
-        leftCanvas.width = targetW;
-        leftCanvas.height = targetH;
-      }
-      leftCanvas.style.width = `${leftW}px`;
-      leftCanvas.style.height = `${cssH}px`;
-      leftCanvas.style.display = 'block';
-      const lCtx = leftCanvas.getContext('2d');
-      if (lCtx) {
-        lCtx.setTransform(1, 0, 0, 1, 0, 0);
-        lCtx.fillStyle = bgColor;
-        lCtx.fillRect(0, 0, targetW, targetH);
-        const srcW = Math.min(srcCanvas.width, targetW);
-        const srcH = Math.min(srcCanvas.height, targetH);
-        lCtx.drawImage(srcCanvas, 0, 0, srcW, srcH, 0, 0, srcW, srcH);
-      }
-    } else {
-      leftCanvas.style.display = 'none';
-    }
-
-    const rightStart = Math.max(0, Math.floor(chart.chartArea.right));
-    const rightW = Math.max(0, Math.ceil(cssW - rightStart));
-    if (rightW > 14) {
-      const targetW = Math.round(rightW * dpr);
-      const targetH = Math.round(cssH * dpr);
-      if (rightCanvas.width !== targetW || rightCanvas.height !== targetH) {
-        rightCanvas.width = targetW;
-        rightCanvas.height = targetH;
-      }
-      rightCanvas.style.width = `${rightW}px`;
-      rightCanvas.style.height = `${cssH}px`;
-      rightCanvas.style.display = 'block';
-      const rCtx = rightCanvas.getContext('2d');
-      if (rCtx) {
-        rCtx.setTransform(1, 0, 0, 1, 0, 0);
-        rCtx.fillStyle = bgColor;
-        rCtx.fillRect(0, 0, targetW, targetH);
-        const srcX = Math.max(0, Math.round(rightStart * dpr));
-        const srcW = Math.min(srcCanvas.width - srcX, targetW);
-        const srcH = Math.min(srcCanvas.height, targetH);
-        if (srcW > 0 && srcH > 0) {
-          rCtx.drawImage(srcCanvas, srcX, 0, srcW, srcH, 0, 0, srcW, srcH);
+    if (bandOpts?.enabled && bandOpts.label && leftKey && chart.scales[leftKey]) {
+      const yScale = chart.scales[leftKey];
+      const yTop = Math.max(chart.chartArea.top, yScale.getPixelForValue(bandOpts.max));
+      const pillTop = Math.max(chart.chartArea.top + 2, yTop - 22);
+      const pillRight = rightW + 6;
+      const frameW = frameEl.clientWidth || 320;
+      const maxWidth = Math.max(80, frameW - leftW - rightW - 12);
+      const next: PinnedBandPill = {
+        label: bandOpts.label,
+        top: Math.round(pillTop),
+        right: Math.round(pillRight),
+        maxWidth: Math.round(maxWidth),
+        color: bandOpts.textColor,
+        bg: bandOpts.pillBgColor ?? bgColor,
+      };
+      setPinnedBandPill((prev) => {
+        if (
+          prev &&
+          prev.label === next.label &&
+          Math.abs(prev.top - next.top) < 1 &&
+          Math.abs(prev.right - next.right) < 1 &&
+          Math.abs(prev.maxWidth - next.maxWidth) < 2 &&
+          prev.color === next.color &&
+          prev.bg === next.bg
+        ) {
+          return prev;
         }
-      }
+        return next;
+      });
     } else {
-      rightCanvas.style.display = 'none';
+      setPinnedBandPill((prev) => (prev === null ? prev : null));
     }
   }, []);
 
@@ -624,16 +895,54 @@ export function ChartCanvas({
       const origPlugins = (config.options?.plugins ?? {}) as Record<string, unknown>;
       const origLegend = origPlugins.legend as Record<string, unknown> | undefined;
       const shouldHideLegend = fixedLegendItems.length > 0;
+
+      const origScales = (config.options?.scales ?? {}) as Record<string, ScaleConfigLike>;
+      const clonedScales: Record<string, ScaleConfigLike> = {};
+      let leftKey: string | null = null;
+      let leftCfg: ScaleConfigLike | undefined;
+      let rightKey: string | null = null;
+      let rightCfg: ScaleConfigLike | undefined;
+
+      for (const [key, rawScale] of Object.entries(origScales)) {
+        if (!rawScale || typeof rawScale !== 'object') continue;
+        const isX = key === 'x' || rawScale.axis === 'x' || rawScale.position === 'bottom' || rawScale.position === 'top';
+        if (isX) {
+          clonedScales[key] = rawScale;
+        } else if (rawScale.position === 'right') {
+          if (!rightKey) {
+            rightKey = key;
+            rightCfg = rawScale;
+          }
+          clonedScales[key] = hideScaleForSplit(rawScale);
+        } else {
+          if (!leftKey || key === 'y') {
+            leftKey = key;
+            leftCfg = rawScale;
+          }
+          clonedScales[key] = hideScaleForSplit(rawScale);
+        }
+      }
+
+      const bandOpts = origPlugins.targetRangeBand as TargetBandOptions | undefined;
+      splitScalesRef.current = {
+        leftKey,
+        leftCfg,
+        rightKey,
+        rightCfg,
+        bandOpts,
+      };
+
       const axisSyncPlugin: Plugin = {
-        id: 'frozenAxisSync',
+        id: 'splitAxisSync',
         afterRender(instance) {
-          syncFrozenAxes(instance);
+          syncSplitAxes(instance);
         },
       };
       effectiveConfig = {
         ...config,
         options: {
           ...config.options,
+          scales: clonedScales as ChartConfiguration['options'] extends { scales?: infer S } ? S : never,
           plugins: {
             ...origPlugins,
             ...(shouldHideLegend ? { legend: { ...(origLegend ?? {}), display: false } } : {}),
@@ -645,7 +954,11 @@ export function ChartCanvas({
 
     const chart = new Chart(canvas, effectiveConfig) as Chart & {
       _activeHourMarker?: ActiveHourMarkerOptions;
+      _suppressBandPill?: boolean;
     };
+    if (isScrollable) {
+      chart._suppressBandPill = true;
+    }
     canvas.dataset.chartMounts = String((Number(canvas.dataset.chartMounts) || 0) + 1);
     if (activeMarkerRef.current) {
       chart._activeHourMarker = activeMarkerRef.current;
@@ -653,24 +966,31 @@ export function ChartCanvas({
     }
     chartRef.current = chart;
     if (isScrollable) {
-      window.requestAnimationFrame(() => syncFrozenAxes(chart));
+      window.requestAnimationFrame(() => syncSplitAxes(chart));
     }
     return () => {
       chartRef.current?.destroy();
       chartRef.current = null;
     };
-  }, [config, isScrollable, fixedLegendItems.length, syncFrozenAxes]);
+  }, [config, isScrollable, fixedLegendItems.length, syncSplitAxes]);
 
   useEffect(() => {
     if (!isScrollable) return;
-    const frameEl = frameRef.current;
-    if (!frameEl || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
-      syncFrozenAxes(chartRef.current);
-    });
-    ro.observe(frameEl);
+    const scrollEl = scrollRef.current;
+    if (!scrollEl) return;
+    const measure = () => {
+      const w = Math.floor(scrollEl.clientWidth);
+      if (w > 0) {
+        setScrollViewportW((prev) => (Math.abs(prev - w) >= 2 ? w : prev));
+      }
+      syncSplitAxes(chartRef.current);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(scrollEl);
     return () => ro.disconnect();
-  }, [isScrollable, syncFrozenAxes]);
+  }, [isScrollable, syncSplitAxes]);
 
   useEffect(() => {
     const chart = chartRef.current as (Chart & {
@@ -682,31 +1002,63 @@ export function ChartCanvas({
   }, [activeMarker]);
 
   useEffect(() => {
-    if (!scrollToEnd || !minWidth) return;
+    if (!scrollToEnd || !isScrollable) return;
     const el = scrollRef.current;
     if (!el) return;
-    const frame = window.requestAnimationFrame(() => {
-      if (el.scrollWidth > el.clientWidth) {
-        el.scrollLeft = el.scrollWidth - el.clientWidth;
-      }
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        if (el.scrollWidth > el.clientWidth) {
+          el.scrollLeft = el.scrollWidth - el.clientWidth;
+        }
+      });
     });
-    return () => window.cancelAnimationFrame(frame);
-  }, [scrollToEnd, minWidth, config]);
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [scrollToEnd, isScrollable, visibleWindowCount, totalPoints, computedInnerWidth]);
 
   if (isScrollable) {
+    const innerWidth = computedInnerWidth ?? '100%';
     return (
       <div className="chart-scroll-shell">
         <div ref={frameRef} className="chart-scroll-frame">
+          <canvas
+            ref={leftAxisRef}
+            className="chart-axis-fixed is-left"
+            data-axis="left"
+            aria-hidden="true"
+          />
           <div ref={scrollRef} className="chart-scroll">
             <div
               className="chart-scroll-inner"
-              style={{ width: '100%', minWidth: `${minWidth}px`, height: '100%', position: 'relative' }}
+              style={{ width: innerWidth, height: '100%', position: 'relative' }}
             >
               <canvas ref={canvasRef} aria-label={ariaLabel} role="img" />
             </div>
           </div>
-          <canvas ref={leftAxisRef} className="chart-axis-overlay is-left" aria-hidden="true" />
-          <canvas ref={rightAxisRef} className="chart-axis-overlay is-right" aria-hidden="true" />
+          <canvas
+            ref={rightAxisRef}
+            className="chart-axis-fixed is-right"
+            data-axis="right"
+            aria-hidden="true"
+          />
+          {pinnedBandPill && (
+            <div
+              className="chart-band-pill"
+              aria-hidden="true"
+              style={{
+                top: `${pinnedBandPill.top}px`,
+                right: `${pinnedBandPill.right}px`,
+                maxWidth: `${pinnedBandPill.maxWidth}px`,
+                color: pinnedBandPill.color,
+                backgroundColor: pinnedBandPill.bg,
+              }}
+            >
+              {pinnedBandPill.label}
+            </div>
+          )}
         </div>
         {fixedLegendItems.length > 0 && (
           <div className="chart-fixed-legend" aria-hidden="true">
