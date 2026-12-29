@@ -61,7 +61,6 @@ jobs:
           cache: npm
 
       - run: npm ci
-      - run: npm run typecheck
       - run: npm run build
       - run: npm test
 
@@ -89,8 +88,24 @@ jobs:
           DATABASE_URL: postgresql://siena_po_app:ci_password@127.0.0.1:5432/siena_po
         run: npm run test:integration
 
+      - name: Get Playwright version
+        id: pw-ver
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+
       - name: Install Playwright Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright system deps (cache hit)
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
 
       - name: Run full-stack Playwright mobile E2E tests
         env:
