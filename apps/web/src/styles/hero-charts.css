@@ -509,6 +509,7 @@
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
+  white-space: nowrap;
 }
 
 .hourly-readout-unit {
@@ -524,16 +525,6 @@
   text-align: right;
 }
 
-@media (max-width: 520px) {
-  .hourly-readout-meta {
-    text-align: left;
-    width: 100%;
-  }
-  .hourly-readout-sub {
-    min-height: 2.9em;
-  }
-}
-
 .hourly-readout-suggest {
   font-size: var(--text-sm);
   color: var(--text-primary);
@@ -544,6 +535,16 @@
   line-height: 1.45;
   min-height: 1.45em;
   color: var(--text-secondary);
+}
+
+@media (max-width: 520px) {
+  .hourly-readout-meta {
+    text-align: left;
+    width: 100%;
+  }
+  .hourly-readout-sub {
+    min-height: 2.9em;
+  }
 }
 
 /* Dashboard Cockpit Top Grid (single-column mobile, side-by-side desktop) */

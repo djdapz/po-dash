@@ -62,10 +62,21 @@ test('shows smooth hourly usual-intake chart for last 7 days with scrubbable tim
   const mountsBeforeScrub = await canvas.getAttribute('data-chart-mounts');
   expect(Number(mountsBeforeScrub)).toBeGreaterThanOrEqual(1);
 
+  await page.evaluate(() => document.fonts.ready);
   await canvas.scrollIntoViewIfNeeded();
+  const getCanvasOffsetInCard = async () => {
+    const [cardBox, canvasBox] = await Promise.all([card.boundingBox(), canvas.boundingBox()]);
+    expect(cardBox).not.toBeNull();
+    expect(canvasBox).not.toBeNull();
+    return {
+      canvasY: canvasBox!.y,
+      offset: canvasBox!.y - cardBox!.y,
+    };
+  };
   const box = await canvas.boundingBox();
   expect(box).not.toBeNull();
-  const yBefore = box!.y;
+  const before = await getCanvasOffsetInCard();
+  const yBefore = before.canvasY;
   // Approximate Chart.js plot area left/right bounds inside the canvas on mobile
   const plotLeft = box!.x + 56;
   const plotRight = box!.x + box!.width - 10;
@@ -77,16 +88,18 @@ test('shows smooth hourly usual-intake chart for last 7 days with scrubbable tim
   await page.mouse.down();
   await expect(card.locator('.hourly-readout-kicker')).toHaveText(/Around (1|2|3) PM/);
   await expect(card.locator('.hourly-readout-val')).toContainText(/~1(1[5-9]|2[0-5]) mL/);
-  const boxAfterPm = await canvas.boundingBox();
-  expect(Math.abs(boxAfterPm!.y - yBefore)).toBeLessThan(1);
+  const afterPm = await getCanvasOffsetInCard();
+  expect(Math.abs(afterPm.canvasY - yBefore)).toBeLessThan(1);
+  expect(Math.abs(afterPm.offset - before.offset)).toBeLessThan(1);
 
   // Drag straight across the graph to ~2 AM (slot 19): expect ~80 mL without remounting chart
   await page.mouse.move(xForSlot(19), yMid, { steps: 12 });
   await page.mouse.up();
   await expect(card.locator('.hourly-readout-kicker')).toHaveText(/Around (1|2|3) AM/);
   await expect(card.locator('.hourly-readout-val')).toContainText(/~(7[5-9]|8[0-5]) mL/);
-  const boxAfterAm = await canvas.boundingBox();
-  expect(Math.abs(boxAfterAm!.y - yBefore)).toBeLessThan(1);
+  const afterAm = await getCanvasOffsetInCard();
+  expect(Math.abs(afterAm.canvasY - yBefore)).toBeLessThan(1);
+  expect(Math.abs(afterAm.offset - before.offset)).toBeLessThan(1);
 
   // Crucial regression (#9): scrubbing NEVER destroys/re-mounts the Chart.js canvas
   await expect(canvas).toHaveAttribute('data-chart-mounts', mountsBeforeScrub!);
@@ -95,14 +108,16 @@ test('shows smooth hourly usual-intake chart for last 7 days with scrubbable tim
   await page.mouse.move(xForSlot(10), yMid);
   await page.mouse.down();
   await page.mouse.up();
-  const boxAfterSparse = await canvas.boundingBox();
-  expect(Math.abs(boxAfterSparse!.y - yBefore)).toBeLessThan(1);
+  const afterSparse = await getCanvasOffsetInCard();
+  expect(Math.abs(afterSparse.canvasY - yBefore)).toBeLessThan(1);
+  expect(Math.abs(afterSparse.offset - before.offset)).toBeLessThan(1);
 
   // Reset button jumps back to current local hour without shifting canvas Y
   await card.getByRole('button', { name: /Back to now/ }).click();
   await expect(card.getByText('Now', { exact: true })).toBeVisible();
-  const boxAfterReset = await canvas.boundingBox();
-  expect(Math.abs(boxAfterReset!.y - yBefore)).toBeLessThan(1);
+  const afterReset = await getCanvasOffsetInCard();
+  expect(Math.abs(afterReset.canvasY - yBefore)).toBeLessThan(1);
+  expect(Math.abs(afterReset.offset - before.offset)).toBeLessThan(1);
   expect(errors).toEqual([]);
 });
 
