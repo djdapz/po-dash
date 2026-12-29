@@ -36,7 +36,7 @@ concurrency:
 
 jobs:
   verify:
-    name: 1. Test & Verify
+    name: 1a. Test & Verify
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -98,8 +98,7 @@ jobs:
         run: npm run test:e2e
 
   build:
-    name: 2. Build Artifacts
-    needs: [verify]
+    name: 1b. Build Artifacts
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
@@ -113,18 +112,43 @@ jobs:
       - name: Set up gcloud CLI
         uses: google-github-actions/setup-gcloud@v2
 
-      - name: Build and push API container image
+      - name: Build and push API container image (commit-pinned)
         env:
           IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ secrets.GCP_AR_REPO }}/${{ secrets.CLOUD_RUN_SERVICE }}
         run: |
           gcloud auth configure-docker "${{ secrets.GCP_REGION }}-docker.pkg.dev" --quiet
-          docker build -f apps/api/Dockerfile -t "${IMAGE}:${{ github.sha }}" -t "${IMAGE}:latest" .
+          docker build -f apps/api/Dockerfile -t "${IMAGE}:${{ github.sha }}" .
           docker push "${IMAGE}:${{ github.sha }}"
-          docker push "${IMAGE}:latest"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm --workspace @po/shared run build
+
+      - name: Resolve Cloud Run URL and build @po/web SPA
+        run: |
+          SERVICE_URL="$(gcloud run services describe "${{ secrets.CLOUD_RUN_SERVICE }}" --region="${{ secrets.GCP_REGION }}" --format='value(status.url)')"
+          if [ -z "${SERVICE_URL}" ] || [[ "${SERVICE_URL}" != https://* ]]; then
+            echo "::error::Failed to resolve Cloud Run service URL"
+            exit 1
+          fi
+          VITE_API_BASE_URL="${SERVICE_URL}" npm --workspace @po/web run build
+          grep -qF "${SERVICE_URL}" apps/web/dist/assets/*.js
+
+      - name: Verify bookmark & /backlog redirects exist
+        run: test -f apps/web/dist/log.html && test -f apps/web/dist/backlog/index.html
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/web/dist
 
   deploy:
-    name: 3. Migrate Prod DB & Deploy API
-    needs: [build]
+    name: 2. Migrate Prod DB & Deploy API
+    needs: [verify, build]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
@@ -190,6 +214,11 @@ jobs:
             --add-cloudsql-instances="${{ secrets.CLOUD_SQL_INSTANCE }}" \
             --set-env-vars="^@^CLOUD_SQL_INSTANCE=${{ secrets.CLOUD_SQL_INSTANCE }}@DB_NAME=${{ secrets.DB_NAME }}@DB_USER=${{ secrets.DB_USER }}@DB_PASSWORD=${{ secrets.DB_PASSWORD }}@CORS_ORIGINS=https://djdapz.github.io,http://localhost:5173,http://127.0.0.1:5173@DEFAULT_CHILD_SLUG=siena"
 
+      - name: Tag verified API image as latest
+        env:
+          IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ secrets.GCP_AR_REPO }}/${{ secrets.CLOUD_RUN_SERVICE }}
+        run: gcloud artifacts docker tags add "${IMAGE}:${{ github.sha }}" "${IMAGE}:latest" --quiet
+
       - name: Smoke-test deployed health endpoint
         run: |
           SERVICE_URL="$(gcloud run services describe "${{ secrets.CLOUD_RUN_SERVICE }}" --region="${{ secrets.GCP_REGION }}" --format='value(status.url)')"
@@ -197,8 +226,8 @@ jobs:
           curl -fsS --retry 5 --retry-delay 2 "${SERVICE_URL}/api/health"
 
   deploy_web:
-    name: 4. Build & Deploy Web (GitHub Pages)
-    needs: [deploy]
+    name: 3. Deploy Web (GitHub Pages)
+    needs: [verify, build, deploy]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
@@ -209,42 +238,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
-
-      - name: Set up gcloud CLI
-        uses: google-github-actions/setup-gcloud@v2
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - run: npm ci
-      - run: npm --workspace @po/shared run build
-
-      - name: Resolve Cloud Run URL and build @po/web SPA
-        run: |
-          SERVICE_URL="$(gcloud run services describe "${{ secrets.CLOUD_RUN_SERVICE }}" --region="${{ secrets.GCP_REGION }}" --format='value(status.url)')"
-          if [ -z "${SERVICE_URL}" ] || [[ "${SERVICE_URL}" != https://* ]]; then
-            echo "::error::Failed to resolve Cloud Run service URL"
-            exit 1
-          fi
-          VITE_API_BASE_URL="${SERVICE_URL}" npm --workspace @po/web run build
-          grep -qF "${SERVICE_URL}" apps/web/dist/assets/*.js
-
-      - name: Verify bookmark & /backlog redirects exist
-        run: test -f apps/web/dist/log.html && test -f apps/web/dist/backlog/index.html
-
-      - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: apps/web/dist
-
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
