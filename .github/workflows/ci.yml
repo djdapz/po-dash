@@ -229,11 +229,6 @@ jobs:
             --add-cloudsql-instances="${{ secrets.CLOUD_SQL_INSTANCE }}" \
             --set-env-vars="^@^CLOUD_SQL_INSTANCE=${{ secrets.CLOUD_SQL_INSTANCE }}@DB_NAME=${{ secrets.DB_NAME }}@DB_USER=${{ secrets.DB_USER }}@DB_PASSWORD=${{ secrets.DB_PASSWORD }}@CORS_ORIGINS=https://djdapz.github.io,http://localhost:5173,http://127.0.0.1:5173@DEFAULT_CHILD_SLUG=siena"
 
-      - name: Tag verified API image as latest
-        env:
-          IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ secrets.GCP_AR_REPO }}/${{ secrets.CLOUD_RUN_SERVICE }}
-        run: gcloud artifacts docker tags add "${IMAGE}:${{ github.sha }}" "${IMAGE}:latest" --quiet
-
       - name: Smoke-test deployed health endpoint
         run: |
           SERVICE_URL="$(gcloud run services describe "${{ secrets.CLOUD_RUN_SERVICE }}" --region="${{ secrets.GCP_REGION }}" --format='value(status.url)')"
