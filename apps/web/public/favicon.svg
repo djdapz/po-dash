@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="plumBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4F3B57" />
+      <stop offset="100%" stop-color="#392840" />
+    </linearGradient>
+    <clipPath id="bottleClip">
+      <rect x="17" y="25" width="22" height="28" rx="6" />
+    </clipPath>
+  </defs>
+
+  <!-- Soft Braun Nordic Plum tile -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#plumBg)" />
+
+  <!-- Subtle warm crescent moon (sleep rhythm) in upper-right -->
+  <path
+    d="M49.2 12.2a7.2 7.2 0 1 0 5.6 11.4 5.8 5.8 0 0 1-5.6-11.4Z"
+    fill="#E8BE74"
+  />
+
+  <!-- Minimalist geometric baby bottle -->
+  <!-- Nipple -->
+  <path
+    d="M25.5 17.5V14.2a2.5 2.5 0 0 1 5 0v3.3Z"
+    fill="#FAF9F7"
+  />
+  <!-- Collar (sage clinical accent) -->
+  <rect x="20" y="18" width="16" height="5.5" rx="2.75" fill="#6BB89D" />
+
+  <!-- Bottle body (translucent glass tint + milk fill) -->
+  <rect x="17" y="25" width="22" height="28" rx="6" fill="rgba(250, 249, 247, 0.22)" />
+  <g clip-path="url(#bottleClip)">
+    <!-- Milk fill (~62%) -->
+    <rect x="17" y="34" width="22" height="19" fill="#FAF9F7" />
+  </g>
+  <!-- Crisp bottle outline -->
+  <rect
+    x="17"
+    y="25"
+    width="22"
+    height="28"
+    rx="6"
+    fill="none"
+    stroke="#FAF9F7"
+    stroke-width="2.5"
+  />
+
+  <!-- Braun-inspired volume ticks on right inner edge -->
+  <line x1="31.5" y1="31" x2="36" y2="31" stroke="#FAF9F7" stroke-width="2" stroke-linecap="round" />
+  <line x1="30" y1="38.5" x2="36" y2="38.5" stroke="#43314A" stroke-width="2" stroke-linecap="round" />
+  <line x1="32" y1="45.5" x2="36" y2="45.5" stroke="#43314A" stroke-width="2" stroke-linecap="round" />
+</svg>
