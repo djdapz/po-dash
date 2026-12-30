@@ -213,7 +213,7 @@ export function DashboardPage({
       if (s.deletedAt || s.kind !== 'nap' || !s.endedAt) return false;
       const durMin = (Date.parse(s.endedAt) - Date.parse(s.startedAt)) / 60_000;
       const agoMin = (nowMs - Date.parse(s.endedAt)) / 60_000;
-      return durMin > 0 && durMin < 45 && agoMin >= 0 && agoMin <= 30;
+      return durMin > 0 && durMin < 55 && agoMin >= 0 && agoMin <= 30;
     });
     return recentShortNap;
   }, [schedule, sleepLogs]);

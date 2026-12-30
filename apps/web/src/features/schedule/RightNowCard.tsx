@@ -61,6 +61,14 @@ interface RightNowCardProps {
 const OFFSETS = [0, 10, 20, 30, 45] as const;
 const CATCHUP_DURATIONS = [30, 45, 60, 90] as const;
 
+function isWayEarlyWake(startMs: number, endMs: number, wakeByIso: string | null): boolean {
+  const durMin = (endMs - startMs) / 60_000;
+  if (durMin <= 0) return false;
+  const minsBeforeCap = wakeByIso ? (Date.parse(wakeByIso) - endMs) / 60_000 : null;
+  if (minsBeforeCap !== null && minsBeforeCap < 20) return false;
+  return durMin < 45 || (minsBeforeCap !== null && minsBeforeCap >= 35 && durMin < 55);
+}
+
 export function RightNowCard({
   schedule,
   timeZone,
@@ -87,7 +95,6 @@ export function RightNowCard({
   const [catchUpMode, setCatchUpMode] = useState<'napping' | 'woke_nap' | 'day_start'>('napping');
   const [catchUpOffsetMin, setCatchUpOffsetMin] = useState<number>(0);
   const [catchUpNapDurMin, setCatchUpNapDurMin] = useState<number>(60);
-  const [earlyWakeOffsetMin, setEarlyWakeOffsetMin] = useState<number>(0);
 
   const rn = schedule.rightNow;
   const activeSleep = schedule.activeSleepLog;
@@ -147,13 +154,9 @@ export function RightNowCard({
         const rawStartMs = Date.parse(baseStartIso) + wakeStartShiftMin * 60_000;
         const clampedStartMs = Math.min(endMs - 5 * 60_000, rawStartMs);
         const finalStartIso = new Date(clampedStartMs).toISOString();
-        const durMin = (endMs - clampedStartMs) / 60_000;
-        // Only auto-open Early Wake Check when genuinely short AND recent (not 20m+ retroactive catch-up!)
+        // Automatically suggest what to do when she woke way early (unless logged >20m retroactively)
         const shouldOfferEarly =
-          durMin > 0 &&
-          durMin < 45 &&
-          offsetMin <= 15 &&
-          (schedule.earlyWake?.minutesSinceLastFeed ?? 999) < 135;
+          offsetMin <= 20 && isWayEarlyWake(clampedStartMs, endMs, rn.wakeByIso);
         if (activeSleep) {
           onEndSleep(
             activeSleep.id,
@@ -186,34 +189,9 @@ export function RightNowCard({
     }
   };
 
-  const logWakeFromEarlyCheck = () => {
-    const nowMs = getNowMs();
-    const atIso = new Date(nowMs - earlyWakeOffsetMin * 60_000).toISOString();
-    const startRefIso = activeSleep?.startedAt ?? rn.assumedSleepStartIso;
-    if (!startRefIso) return;
-    const durMin = (Date.parse(atIso) - Date.parse(startRefIso)) / 60_000;
-    const keepPanelOpen = durMin < 45 && earlyWakeOffsetMin <= 15;
-    if (activeSleep) {
-      onEndSleep(activeSleep.id, atIso, keepPanelOpen);
-    } else {
-      onCompleteAssumedNap(startRefIso, atIso, keepPanelOpen);
-    }
-    if (!keepPanelOpen) {
-      onChangeEarlyWakeOpen(false);
-    }
-    setEarlyWakeOffsetMin(0);
-  };
-
-  // Early-wake panel
+  // Early-wake suggestion card (auto-opened after logging a way-early wake)
   if (earlyWakeOpen && schedule.earlyWake) {
     const ew = schedule.earlyWake;
-    const isStillSleeping = rn.phase === 'napping';
-    const startRefIso = activeSleep?.startedAt ?? rn.assumedSleepStartIso;
-    const ewWakeMs = getNowMs() - earlyWakeOffsetMin * 60_000;
-    const ewWakeIso = new Date(ewWakeMs).toISOString();
-    const ewNapDurMin = startRefIso
-      ? Math.max(5, Math.round((ewWakeMs - Date.parse(startRefIso)) / 60_000))
-      : null;
     const accentCls =
       ew.tier === 'too_soon' ? 'is-danger' : ew.tier === 'borderline' ? 'is-warn' : 'is-good';
     const tagCls =
@@ -233,16 +211,13 @@ export function RightNowCard({
     return (
       <section className={`card rn-card ${accentCls}`} aria-label="Early wake guidance">
         <div className="rn-head">
-          <h2 className="rn-phase-label">Early wake check</h2>
+          <h2 className="rn-phase-label">Woke up early · What next</h2>
           <div className="rn-head-actions">
             <span className={`sched-tag ${tagCls}`}>{tagText}</span>
             <button
               type="button"
               className="sched-btn sched-btn-secondary sched-btn-compact"
-              onClick={() => {
-                setEarlyWakeOffsetMin(0);
-                onChangeEarlyWakeOpen(false);
-              }}
+              onClick={() => onChangeEarlyWakeOpen(false)}
             >
               Done
             </button>
@@ -256,81 +231,6 @@ export function RightNowCard({
             <span className="sched-num">{formatVol(ew.lastFeedDigestedMl, volUnit)}</span>
           </div>
         </div>
-
-        {isStillSleeping && (
-          <div className="sched-tray">
-            {startRefIso && ewNapDurMin !== null && (
-              <div className="sched-tray-head">
-                <span className="sched-tray-label">Nap span</span>
-                <span className="sched-num" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-                  {formatClockTime(startRefIso, timeZone)}–{formatClockTime(ewWakeIso, timeZone)} ·{' '}
-                  {formatScheduleDuration(ewNapDurMin)}
-                </span>
-              </div>
-            )}
-            <div className="sched-editor-row">
-              <span className="sched-tray-label">Woke at</span>
-              <div className="sched-stepper">
-                <button
-                  type="button"
-                  className="sched-stepper-btn"
-                  aria-label="15 minutes earlier"
-                  onClick={() => setEarlyWakeOffsetMin((m) => Math.min(240, m + 15))}
-                >
-                  −15
-                </button>
-                <button
-                  type="button"
-                  className="sched-stepper-btn"
-                  aria-label="5 minutes earlier"
-                  onClick={() => setEarlyWakeOffsetMin((m) => Math.min(240, m + 5))}
-                >
-                  −5
-                </button>
-                <span className="sched-stepper-val">{formatClockTime(ewWakeIso, timeZone)}</span>
-                <button
-                  type="button"
-                  className="sched-stepper-btn"
-                  aria-label="5 minutes later"
-                  disabled={earlyWakeOffsetMin <= 0}
-                  onClick={() => setEarlyWakeOffsetMin((m) => Math.max(0, m - 5))}
-                >
-                  +5
-                </button>
-                <button
-                  type="button"
-                  className="sched-stepper-btn"
-                  aria-label="15 minutes later"
-                  disabled={earlyWakeOffsetMin <= 0}
-                  onClick={() => setEarlyWakeOffsetMin((m) => Math.max(0, m - 15))}
-                >
-                  +15
-                </button>
-              </div>
-            </div>
-            <div className="sched-seg is-subtle" role="group" aria-label="Wake time quick presets">
-              {OFFSETS.map((o) => (
-                <button
-                  key={o}
-                  type="button"
-                  className={`sched-seg-btn${earlyWakeOffsetMin === o ? ' is-active' : ''}`}
-                  aria-pressed={earlyWakeOffsetMin === o}
-                  onClick={() => setEarlyWakeOffsetMin(o)}
-                >
-                  {o === 0 ? 'Now' : `${o}m`}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="sched-btn sched-btn-primary"
-              disabled={isBusy}
-              onClick={logWakeFromEarlyCheck}
-            >
-              Save wake ({formatClockTime(ewWakeIso, timeZone)})
-            </button>
-          </div>
-        )}
 
         {activeCarry && (
           <div className={`ew-carry-alert ${isCarryExpiringVerySoon ? 'is-urgent' : ''}`}>
@@ -798,12 +698,18 @@ export function RightNowCard({
             const startMs = Math.min(endMs - 5 * 60_000, Date.parse(baseStartIso) + wakeStartShiftMin * 60_000);
             const startIso = new Date(startMs).toISOString();
             const durMin = Math.max(5, Math.round((endMs - startMs) / 60_000));
+            const wayEarly = isWayEarlyWake(startMs, endMs, rn.wakeByIso);
             return (
               <>
                 <div className="sched-tray-head">
                   <span className="sched-num" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
                     {formatClockTime(startIso, timeZone)}–{formatClockTime(resolvedOffsetIso, timeZone)} ·{' '}
                     {formatScheduleDuration(durMin)}
+                    {wayEarly && offsetMin <= 20 && (
+                      <span style={{ color: 'var(--status-warn)', fontFamily: 'var(--font-sans)', marginLeft: 6 }}>
+                        · Early wake
+                      </span>
+                    )}
                   </span>
                   <button
                     type="button"
@@ -961,7 +867,7 @@ export function RightNowCard({
               >
                 She Woke Up
               </button>
-              {rn.isAssumed && rn.assumedSleepStartIso ? (
+              {rn.isAssumed && rn.assumedSleepStartIso && (
                 <button
                   type="button"
                   className="sched-btn sched-btn-secondary"
@@ -969,14 +875,6 @@ export function RightNowCard({
                   onClick={() => onDismissAssumed(rn.assumedSleepStartIso!)}
                 >
                   Not napping
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="sched-btn sched-btn-secondary"
-                  onClick={() => onChangeEarlyWakeOpen(true)}
-                >
-                  Woke early?
                 </button>
               )}
             </>
