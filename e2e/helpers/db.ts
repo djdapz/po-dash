@@ -15,6 +15,7 @@ export async function resetDb() {
     const childId = String(res.rows[0].id);
 
     await client.query('DELETE FROM feeds WHERE child_id = $1', [childId]);
+    await client.query('DELETE FROM sleep_logs WHERE child_id = $1', [childId]);
     await client.query('DELETE FROM app_issues');
     await client.query('DELETE FROM dismissed_warnings WHERE child_id = $1', [childId]);
     await client.query('DELETE FROM weight_logs WHERE child_id = $1', [childId]);
@@ -37,7 +38,17 @@ export async function resetDb() {
            default_leftover_action = 'discarded',
            default_fortification_kcal = 20,
            default_bottle_type = 'Wide',
-           default_nipple_type = 'P'
+           default_nipple_type = 'P',
+           schedule_wake_min = 480,
+           schedule_last_feed_min = 1170,
+           schedule_asleep_min = 1200,
+           schedule_night_feed_1_min = 0,
+           schedule_night_feed_2_min = 240,
+           schedule_base_wake_window_min = 90,
+           schedule_wake_curve = 'progressive',
+           schedule_max_nap_min = 120,
+           schedule_max_feed_gap_min = 180,
+           schedule_bedtime_flex_min = 30
        WHERE id = $1`,
       [childId]
     );

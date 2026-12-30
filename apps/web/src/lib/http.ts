@@ -5,6 +5,7 @@ export const QUERY_KEYS = {
   feedsAll: ['feeds'] as const,
   feeds: (range: '7' | '14' | 'all') => ['feeds', range] as const,
   issues: ['issues'] as const,
+  sleepLogs: ['sleep'] as const,
 };
 
 export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {

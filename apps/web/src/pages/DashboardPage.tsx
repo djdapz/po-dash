@@ -1,9 +1,26 @@
 import { useMemo, useState } from 'react';
 import '../styles/backlog.css';
-import { computeCycleDate, computeIntakeGuideline, type ComputedFeed, type FeedRecord } from '@po/shared';
+import {
+  computeCycleDate,
+  computeDailySchedule,
+  computeIntakeGuideline,
+  type ComputedFeed,
+  type EarlyWakePlan,
+  type FeedRecord,
+  type SleepLog,
+} from '@po/shared';
 import { getExportCsvUrl } from '../features/feeds/api';
 import { useDeleteFeed, useFeeds, useRestoreFeed } from '../features/feeds/queries';
 import { useBootstrap, useClearDismissedWarnings } from '../features/profile/queries';
+import {
+  useCreateSleep,
+  useDeleteSleep,
+  useRestoreSleep,
+  useSleepLogs,
+  useUpdateSleep,
+} from '../features/schedule/queries';
+import { RightNowCard } from '../features/schedule/RightNowCard';
+import { TodayScheduleCard } from '../features/schedule/TodayScheduleCard';
 import { computeQuietWarnings, computeRollingStats } from '../lib/dashboardMath';
 import { formatVol, formatVolRange, type VolUnit } from '../lib/format';
 import { ArchivalDrawer } from '../components/ArchivalDrawer';
@@ -16,7 +33,6 @@ import { GrowthChartCard } from '../components/GrowthChartCard';
 import { HeroIntakeCard } from '../components/HeroIntakeCard';
 import { LogCheckWarnings } from '../components/LogCheckWarnings';
 import { NextFeedCard } from '../components/NextFeedCard';
-import { TodayFeedsCard } from '../components/TodayFeedsCard';
 import { Topbar } from '../components/Topbar';
 import { UndoToast } from '../components/UndoToast';
 import { UsualIntakeByHourCard } from '../components/UsualIntakeByHourCard';
@@ -29,8 +45,10 @@ interface LogPrefill {
 
 type ToastState =
   | { kind: 'deleted'; feed: ComputedFeed }
+  | { kind: 'deleted_sleep'; sleep: SleepLog }
   | { kind: 'logged'; feed: FeedRecord }
   | { kind: 'dumped'; amountMl: number }
+  | { kind: 'notice'; message: string }
   | null;
 
 interface DashboardPageProps {
@@ -38,7 +56,7 @@ interface DashboardPageProps {
   onChangeVolUnit: (u: VolUnit) => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  onNavigate: (route: 'dashboard' | 'log' | 'backlog') => void;
+  onNavigate: (route: 'dashboard' | 'log' | 'backlog' | 'settings') => void;
   onReportIssue: () => void;
   onStartNextFeed: (prefill: LogPrefill) => void;
 }
@@ -55,11 +73,19 @@ export function DashboardPage({
   const [range, setRange] = useState<'7' | '14' | 'all'>('7');
   const [editingFeed, setEditingFeed] = useState<ComputedFeed | null>(null);
   const [toast, setToast] = useState<ToastState>(null);
+  const [earlyWakeOpen, setEarlyWakeOpen] = useState(false);
+  const [previewEarlyPlan, setPreviewEarlyPlan] = useState<EarlyWakePlan>('A');
+  const [catchUpOpen, setCatchUpOpen] = useState(false);
 
   const bootQuery = useBootstrap();
   const feedsQuery = useFeeds('all');
+  const sleepQuery = useSleepLogs(14);
   const deleteMut = useDeleteFeed();
   const restoreMut = useRestoreFeed();
+  const createSleepMut = useCreateSleep();
+  const updateSleepMut = useUpdateSleep();
+  const deleteSleepMut = useDeleteSleep();
+  const restoreSleepMut = useRestoreSleep();
   const clearWarningsMut = useClearDismissedWarnings();
 
   const isLoading = bootQuery.isPending || feedsQuery.isPending;
@@ -71,6 +97,7 @@ export function DashboardPage({
   const dismissedWarnings = bootQuery.data?.dismissedWarnings ?? [];
   const allFeeds = feedsQuery.data?.feeds ?? [];
   const daily = feedsQuery.data?.daily ?? [];
+  const sleepLogs = sleepQuery.data?.sleepLogs ?? [];
 
   const latestWeightGrams = weights[0]?.weightGrams ?? 4624;
   const currentCycleDate = child ? computeCycleDate(new Date(), child.timezone, child.dayStartHour) : '';
@@ -82,6 +109,22 @@ export function DashboardPage({
   const guideline = useMemo(
     () => (child ? computeIntakeGuideline(latestWeightGrams, child.dob, currentCycleDate) : null),
     [child, latestWeightGrams, currentCycleDate]
+  );
+
+  const schedule = useMemo(
+    () =>
+      child
+        ? computeDailySchedule({
+            child,
+            feeds: allFeeds,
+            sleepLogs,
+            daily,
+            guideline,
+            now: new Date(),
+            previewEarlyPlan,
+          })
+        : null,
+    [child, allFeeds, sleepLogs, daily, guideline, previewEarlyPlan]
   );
 
   const rolling3 = useMemo(() => computeRollingStats(daily, 3), [daily]);
@@ -101,6 +144,7 @@ export function DashboardPage({
   const handleRefresh = () => {
     void bootQuery.refetch();
     void feedsQuery.refetch();
+    void sleepQuery.refetch();
   };
 
   const handleDelete = (feed: ComputedFeed) => {
@@ -109,10 +153,62 @@ export function DashboardPage({
     });
   };
 
+  const handleCreateSleep = (
+    kind: 'nap' | 'night' | 'day_wake',
+    startedAt: string,
+    endedAt?: string | null
+  ) => {
+    createSleepMut.mutate(
+      { kind, startedAt, endedAt: endedAt ?? null },
+      {
+        onSuccess: () => {
+          if (kind === 'nap') setToast({ kind: 'notice', message: 'Nap started' });
+          if (kind === 'night') setToast({ kind: 'notice', message: 'Night sleep started' });
+          if (kind === 'day_wake') setToast({ kind: 'notice', message: 'Morning started — schedule rerouted' });
+        },
+      }
+    );
+  };
+
+  const handleEndSleep = (sleepId: string, endedAt: string, openEarlyIfShort: boolean) => {
+    updateSleepMut.mutate(
+      { id: sleepId, patch: { endedAt } },
+      {
+        onSuccess: () => {
+          if (openEarlyIfShort) {
+            setPreviewEarlyPlan('A');
+            setEarlyWakeOpen(true);
+          } else {
+            setToast({ kind: 'notice', message: 'Woke up logged — schedule updated' });
+          }
+        },
+      }
+    );
+  };
+
+  const handleUpdateSleep = (id: string, patch: { startedAt?: string; endedAt?: string | null }) => {
+    updateSleepMut.mutate(
+      { id, patch },
+      {
+        onSuccess: () => setToast({ kind: 'notice', message: 'Sleep updated — schedule rerouted' }),
+      }
+    );
+  };
+
+  const handleDeleteSleep = (sleep: SleepLog) => {
+    deleteSleepMut.mutate(sleep.id, {
+      onSuccess: () => setToast({ kind: 'deleted_sleep', sleep }),
+    });
+  };
+
   const handleToastAction = () => {
     if (!toast) return;
     if (toast.kind === 'deleted') {
       restoreMut.mutate(toast.feed.id, {
+        onSuccess: () => setToast(null),
+      });
+    } else if (toast.kind === 'deleted_sleep') {
+      restoreSleepMut.mutate(toast.sleep.id, {
         onSuccess: () => setToast(null),
       });
     } else if (toast.kind === 'logged') {
@@ -123,6 +219,9 @@ export function DashboardPage({
       setToast(null);
     }
   };
+
+  const isSleepBusy =
+    createSleepMut.isPending || updateSleepMut.isPending || deleteSleepMut.isPending;
 
   const subtitle = isLoading
     ? 'Syncing live feeding log…'
@@ -156,7 +255,7 @@ export function DashboardPage({
         </div>
       )}
 
-      {isLoading || !child || !guideline ? (
+      {isLoading || !child || !guideline || !schedule ? (
         <div className="card web-loading-card">Loading Siena&apos;s feeding dashboard…</div>
       ) : (
         <main id="dashboard" className="dashboard">
@@ -179,6 +278,21 @@ export function DashboardPage({
               />
             </section>
 
+            <RightNowCard
+              schedule={schedule}
+              timeZone={child.timezone}
+              volUnit={volUnit}
+              earlyWakeOpen={earlyWakeOpen}
+              previewEarlyPlan={previewEarlyPlan}
+              isBusy={isSleepBusy}
+              onChangeEarlyWakeOpen={setEarlyWakeOpen}
+              onChangePreviewPlan={setPreviewEarlyPlan}
+              onCreateSleep={handleCreateSleep}
+              onEndSleep={handleEndSleep}
+              onOpenCatchUp={() => setCatchUpOpen(true)}
+              onStartFeed={(bottleMl) => onStartNextFeed({ bottleMl })}
+            />
+
             <NextFeedCard
               child={child}
               latestWeightGrams={latestWeightGrams}
@@ -190,14 +304,24 @@ export function DashboardPage({
             />
           </div>
 
-          <TodayFeedsCard
+          <TodayScheduleCard
+            schedule={schedule}
             feeds={todayFeeds}
             allFeeds={allFeeds}
             cycleDate={currentCycleDate}
             volUnit={volUnit}
             timeZone={child.timezone}
-            onEdit={setEditingFeed}
-            onDelete={handleDelete}
+            guidelineMinMl={guideline.mlMin}
+            catchUpOpen={catchUpOpen}
+            isBusy={isSleepBusy}
+            onToggleCatchUp={setCatchUpOpen}
+            onOpenSettings={() => onNavigate('settings')}
+            onEditFeed={setEditingFeed}
+            onDeleteFeed={handleDelete}
+            onStartFeed={onStartNextFeed}
+            onCreateSleep={handleCreateSleep}
+            onUpdateSleep={handleUpdateSleep}
+            onDeleteSleep={handleDeleteSleep}
           />
 
           <UsualIntakeByHourCard
@@ -320,11 +444,15 @@ export function DashboardPage({
             ? null
             : toast.kind === 'deleted'
               ? `Deleted ${formatVol(toast.feed.bottleMl, volUnit)} feed`
-              : toast.kind === 'logged'
-                ? `Logged ${formatVol(toast.feed.bottleMl, volUnit)} finished`
-                : `Marked ${formatVol(toast.amountMl, volUnit)} carryover dumped`
+              : toast.kind === 'deleted_sleep'
+                ? `Deleted ${toast.sleep.kind === 'nap' ? 'nap' : 'sleep entry'}`
+                : toast.kind === 'logged'
+                  ? `Logged ${formatVol(toast.feed.bottleMl, volUnit)} finished`
+                  : toast.kind === 'dumped'
+                    ? `Marked ${formatVol(toast.amountMl, volUnit)} carryover dumped`
+                    : toast.message
         }
-        actionLabel={toast?.kind === 'dumped' ? 'OK' : 'Undo'}
+        actionLabel={toast?.kind === 'dumped' || toast?.kind === 'notice' ? 'OK' : 'Undo'}
         onUndo={handleToastAction}
         onDismiss={() => setToast(null)}
       />

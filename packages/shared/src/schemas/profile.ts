@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { DateOnlySchema, IsoDateTimeSchema, StickyLeftoverActionSchema } from './common.js';
 
+export const ScheduleWakeCurveSchema = z.enum(['progressive', 'flat']);
+export type ScheduleWakeCurve = z.infer<typeof ScheduleWakeCurveSchema>;
+
 export const ChildProfileSchema = z.object({
   id: z.string().uuid(),
   slug: z.string().min(1),
@@ -15,6 +18,16 @@ export const ChildProfileSchema = z.object({
   defaultFortificationKcal: z.number().int().min(15).max(35).nullable(),
   defaultBottleType: z.string().nullable(),
   defaultNippleType: z.string().nullable(),
+  scheduleWakeMin: z.number().int().min(240).max(720).optional(),
+  scheduleLastFeedMin: z.number().int().min(960).max(1380).optional(),
+  scheduleAsleepMin: z.number().int().min(1020).max(1435).optional(),
+  scheduleNightFeed1Min: z.number().int().min(0).max(1439).optional(),
+  scheduleNightFeed2Min: z.number().int().min(0).max(1439).optional(),
+  scheduleBaseWakeWindowMin: z.number().int().min(45).max(240).optional(),
+  scheduleWakeCurve: ScheduleWakeCurveSchema.optional(),
+  scheduleMaxNapMin: z.number().int().min(45).max(240).optional(),
+  scheduleMaxFeedGapMin: z.number().int().min(120).max(270).optional(),
+  scheduleBedtimeFlexMin: z.number().int().min(0).max(90).optional(),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
 });
@@ -28,6 +41,16 @@ export const UpdateSettingsSchema = z.object({
   defaultFortificationKcal: z.number().int().min(15).max(35).nullable().optional(),
   defaultBottleType: z.string().trim().min(1).max(64).nullable().optional(),
   defaultNippleType: z.string().trim().min(1).max(64).nullable().optional(),
+  scheduleWakeMin: z.number().int().min(240).max(720).optional(),
+  scheduleLastFeedMin: z.number().int().min(960).max(1380).optional(),
+  scheduleAsleepMin: z.number().int().min(1020).max(1435).optional(),
+  scheduleNightFeed1Min: z.number().int().min(0).max(1439).optional(),
+  scheduleNightFeed2Min: z.number().int().min(0).max(1439).optional(),
+  scheduleBaseWakeWindowMin: z.number().int().min(45).max(240).optional(),
+  scheduleWakeCurve: ScheduleWakeCurveSchema.optional(),
+  scheduleMaxNapMin: z.number().int().min(45).max(240).optional(),
+  scheduleMaxFeedGapMin: z.number().int().min(120).max(270).optional(),
+  scheduleBedtimeFlexMin: z.number().int().min(0).max(90).optional(),
 });
 export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;
 

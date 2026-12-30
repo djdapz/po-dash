@@ -8,7 +8,7 @@ import { useDeleteIssue, useIssues, useReorderIssues, useUpdateIssue } from '../
 interface BacklogPageProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  onNavigate: (route: 'dashboard' | 'log' | 'backlog') => void;
+  onNavigate: (route: 'dashboard' | 'log' | 'backlog' | 'settings') => void;
   onReportIssue: () => void;
 }
 

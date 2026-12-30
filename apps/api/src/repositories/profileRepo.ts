@@ -29,6 +29,38 @@ function mapChildRow(row: Record<string, unknown>): ChildProfile {
         : Number(row.default_fortification_kcal),
     defaultBottleType: row.default_bottle_type === null ? null : String(row.default_bottle_type),
     defaultNippleType: row.default_nipple_type === null ? null : String(row.default_nipple_type),
+    scheduleWakeMin:
+      row.schedule_wake_min === undefined ? undefined : Number(row.schedule_wake_min),
+    scheduleLastFeedMin:
+      row.schedule_last_feed_min === undefined ? undefined : Number(row.schedule_last_feed_min),
+    scheduleAsleepMin:
+      row.schedule_asleep_min === undefined ? undefined : Number(row.schedule_asleep_min),
+    scheduleNightFeed1Min:
+      row.schedule_night_feed_1_min === undefined
+        ? undefined
+        : Number(row.schedule_night_feed_1_min),
+    scheduleNightFeed2Min:
+      row.schedule_night_feed_2_min === undefined
+        ? undefined
+        : Number(row.schedule_night_feed_2_min),
+    scheduleBaseWakeWindowMin:
+      row.schedule_base_wake_window_min === undefined
+        ? undefined
+        : Number(row.schedule_base_wake_window_min),
+    scheduleWakeCurve:
+      row.schedule_wake_curve === undefined
+        ? undefined
+        : (String(row.schedule_wake_curve) as 'progressive' | 'flat'),
+    scheduleMaxNapMin:
+      row.schedule_max_nap_min === undefined ? undefined : Number(row.schedule_max_nap_min),
+    scheduleMaxFeedGapMin:
+      row.schedule_max_feed_gap_min === undefined
+        ? undefined
+        : Number(row.schedule_max_feed_gap_min),
+    scheduleBedtimeFlexMin:
+      row.schedule_bedtime_flex_min === undefined
+        ? undefined
+        : Number(row.schedule_bedtime_flex_min),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
@@ -172,6 +204,30 @@ export function createPgProfileRepository(pool: DbPool): ProfileRepository {
       }
       if (input.defaultBottleType !== undefined) add('default_bottle_type', input.defaultBottleType);
       if (input.defaultNippleType !== undefined) add('default_nipple_type', input.defaultNippleType);
+      if (input.scheduleWakeMin !== undefined) add('schedule_wake_min', input.scheduleWakeMin);
+      if (input.scheduleLastFeedMin !== undefined) {
+        add('schedule_last_feed_min', input.scheduleLastFeedMin);
+      }
+      if (input.scheduleAsleepMin !== undefined) add('schedule_asleep_min', input.scheduleAsleepMin);
+      if (input.scheduleNightFeed1Min !== undefined) {
+        add('schedule_night_feed_1_min', input.scheduleNightFeed1Min);
+      }
+      if (input.scheduleNightFeed2Min !== undefined) {
+        add('schedule_night_feed_2_min', input.scheduleNightFeed2Min);
+      }
+      if (input.scheduleBaseWakeWindowMin !== undefined) {
+        add('schedule_base_wake_window_min', input.scheduleBaseWakeWindowMin);
+      }
+      if (input.scheduleWakeCurve !== undefined) {
+        add('schedule_wake_curve', input.scheduleWakeCurve);
+      }
+      if (input.scheduleMaxNapMin !== undefined) add('schedule_max_nap_min', input.scheduleMaxNapMin);
+      if (input.scheduleMaxFeedGapMin !== undefined) {
+        add('schedule_max_feed_gap_min', input.scheduleMaxFeedGapMin);
+      }
+      if (input.scheduleBedtimeFlexMin !== undefined) {
+        add('schedule_bedtime_flex_min', input.scheduleBedtimeFlexMin);
+      }
 
       if (sets.length === 0) {
         const res = await pool.query('SELECT * FROM children WHERE id = $1 LIMIT 1', [childId]);

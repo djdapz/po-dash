@@ -164,24 +164,34 @@ export function computeNextFeedRecommendation({
   const todayParts = dateKeyParts(todayCycleDate);
   const tomorrowParts = dateKeyParts(tomorrowCycleDate);
 
+  const wakeMin = child.scheduleWakeMin ?? MORNING_1_HOUR * 60 + MORNING_1_MIN;
+  const lastFeedMin = child.scheduleLastFeedMin ?? DAYTIME_ANCHOR_HOUR * 60 + DAYTIME_ANCHOR_MIN;
+  const night1Min = child.scheduleNightFeed1Min ?? OVERNIGHT_1_HOUR * 60;
+  const night2Min = child.scheduleNightFeed2Min ?? OVERNIGHT_2_HOUR * 60;
+
+  const minToParts = (totalMin: number) => ({
+    hour: Math.floor(((totalMin % 1440) + 1440) % 1440 / 60),
+    minute: ((totalMin % 1440) + 1440) % 1440 % 60,
+  });
+
   const anchor730Ms = localWallClockToUtcDate(
-    { ...todayParts, hour: DAYTIME_ANCHOR_HOUR, minute: DAYTIME_ANCHOR_MIN },
+    { ...todayParts, ...minToParts(lastFeedMin) },
     tz
   ).getTime();
   const today730AmMs = localWallClockToUtcDate(
-    { ...todayParts, hour: MORNING_1_HOUR, minute: MORNING_1_MIN },
+    { ...todayParts, ...minToParts(wakeMin) },
     tz
   ).getTime();
   const midnightMs = localWallClockToUtcDate(
-    { ...tomorrowParts, hour: OVERNIGHT_1_HOUR, minute: 0 },
+    { ...tomorrowParts, ...minToParts(night1Min) },
     tz
   ).getTime();
   const fourAmMs = localWallClockToUtcDate(
-    { ...tomorrowParts, hour: OVERNIGHT_2_HOUR, minute: 0 },
+    { ...tomorrowParts, ...minToParts(night2Min) },
     tz
   ).getTime();
   const next730AmMs = localWallClockToUtcDate(
-    { ...tomorrowParts, hour: MORNING_1_HOUR, minute: MORNING_1_MIN },
+    { ...tomorrowParts, ...minToParts(wakeMin) },
     tz
   ).getTime();
 

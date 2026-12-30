@@ -714,4 +714,63 @@ describe('Real API -> PostgreSQL stack integration', () => {
       fs.rmSync(tmpCsv, { force: true });
     }
   });
+
+  it('persists sleep_logs lifecycle and schedule_* settings in Postgres', async () => {
+    const setRes = await fetch(`${baseUrl}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scheduleWakeMin: 495,
+        scheduleLastFeedMin: 1185,
+        scheduleAsleepMin: 1215,
+        scheduleBaseWakeWindowMin: 95,
+        scheduleWakeCurve: 'flat',
+      }),
+    });
+    assert.equal(setRes.status, 200);
+    const updated = (await setRes.json()) as {
+      child: {
+        scheduleWakeMin: number;
+        scheduleLastFeedMin: number;
+        scheduleAsleepMin: number;
+        scheduleBaseWakeWindowMin: number;
+        scheduleWakeCurve: string;
+      };
+    };
+    assert.equal(updated.child.scheduleWakeMin, 495);
+    assert.equal(updated.child.scheduleLastFeedMin, 1185);
+    assert.equal(updated.child.scheduleAsleepMin, 1215);
+    assert.equal(updated.child.scheduleBaseWakeWindowMin, 95);
+    assert.equal(updated.child.scheduleWakeCurve, 'flat');
+
+    const napRes = await fetch(`${baseUrl}/api/sleep`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'nap',
+        startedAt: new Date(Date.now() - 50 * 60_000).toISOString(),
+      }),
+    });
+    assert.equal(napRes.status, 201);
+    const { sleepLog: nap } = (await napRes.json()) as { sleepLog: { id: string; endedAt: string | null } };
+    assert.equal(nap.endedAt, null);
+
+    const wakeAt = new Date(Date.now() - 10 * 60_000).toISOString();
+    const wakeRes = await fetch(`${baseUrl}/api/sleep`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'day_wake', startedAt: wakeAt }),
+    });
+    assert.equal(wakeRes.status, 201);
+
+    const listRes = await fetch(`${baseUrl}/api/sleep?days=7`);
+    assert.equal(listRes.status, 200);
+    const { sleepLogs } = (await listRes.json()) as {
+      sleepLogs: Array<{ id: string; endedAt: string | null }>;
+    };
+    assert.equal(sleepLogs.find((s) => s.id === nap.id)?.endedAt, wakeAt);
+
+    assert.equal((await fetch(`${baseUrl}/api/sleep/${nap.id}`, { method: 'DELETE' })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/sleep/${nap.id}/restore`, { method: 'POST' })).status, 200);
+  });
 });

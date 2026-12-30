@@ -8,6 +8,9 @@ import type {
   FeedRecord,
   IssueStatus,
   ReplaceBottleTaresInput,
+  SleepLog,
+  CreateSleepInput,
+  UpdateSleepInput,
   UpdateFeedInput,
   UpdateIssueInput,
   UpdateSettingsInput,
@@ -73,7 +76,24 @@ export interface IssuesRepository {
   softDeleteIssue(issueId: string): Promise<AppIssue | null>;
 }
 
-export interface PoRepository extends FeedsRepository, ProfileRepository, IssuesRepository {
+export interface SleepRepository {
+  listSleepLogs(childId: string, limitDays?: number): Promise<SleepLog[]>;
+  getSleepLogById(childId: string, sleepId: string): Promise<SleepLog | null>;
+  createSleepLog(child: ChildProfile, input: CreateSleepInput): Promise<SleepLog>;
+  updateSleepLog(
+    child: ChildProfile,
+    sleepId: string,
+    input: UpdateSleepInput
+  ): Promise<SleepLog | null>;
+  softDeleteSleepLog(childId: string, sleepId: string): Promise<SleepLog | null>;
+  restoreSleepLog(childId: string, sleepId: string): Promise<SleepLog | null>;
+}
+
+export interface PoRepository
+  extends FeedsRepository,
+    ProfileRepository,
+    IssuesRepository,
+    SleepRepository {
   ping(): Promise<void>;
 }
 

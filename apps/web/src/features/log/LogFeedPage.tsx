@@ -53,7 +53,7 @@ import { TimeStartedField } from './TimeStartedField';
 interface LogFeedPageProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  onNavigate: (route: 'dashboard' | 'log' | 'backlog') => void;
+  onNavigate: (route: 'dashboard' | 'log' | 'backlog' | 'settings') => void;
   onReportIssue: () => void;
   initialBottleMl?: number | null;
   initialAttachCarryOver?: boolean;

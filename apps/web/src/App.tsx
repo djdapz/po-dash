@@ -5,9 +5,10 @@ import { UndoToast } from './components/UndoToast';
 import { safeLocalStorageGet, safeLocalStorageSet, type VolUnit } from './lib/format';
 import { BacklogPage } from './pages/BacklogPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { ScheduleSettingsPage } from './pages/ScheduleSettingsPage';
 import { LogFeedPage } from './features/log/LogFeedPage';
 
-type AppRoute = 'dashboard' | 'log' | 'backlog';
+type AppRoute = 'dashboard' | 'log' | 'backlog' | 'settings';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -28,6 +29,9 @@ function getInitialTheme(): 'light' | 'dark' {
 }
 
 function parseRoute(): AppRoute {
+  if (window.location.hash.startsWith('#/settings') || /\/settings\/?$/.test(window.location.pathname)) {
+    return 'settings';
+  }
   if (window.location.hash.startsWith('#/backlog') || /\/backlog\/?$/.test(window.location.pathname)) {
     return 'backlog';
   }
@@ -71,7 +75,14 @@ function AppContent() {
 
   const handleNavigate = (next: AppRoute) => {
     setLogPrefill(null);
-    window.location.hash = next === 'log' ? '#/log' : next === 'backlog' ? '#/backlog' : '#/';
+    window.location.hash =
+      next === 'log'
+        ? '#/log'
+        : next === 'backlog'
+          ? '#/backlog'
+          : next === 'settings'
+            ? '#/settings'
+            : '#/';
     setRoute(next);
     window.scrollTo({ top: 0 });
   };
@@ -104,6 +115,14 @@ function AppContent() {
           onToggleTheme={toggleTheme}
           onNavigate={handleNavigate}
           onReportIssue={() => setReportIssueOpen(true)}
+        />
+      ) : route === 'settings' ? (
+        <ScheduleSettingsPage
+          volUnit={volUnit}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onNavigate={handleNavigate}
+          onSaved={(msg) => setIssueToastText(msg)}
         />
       ) : (
         <DashboardPage

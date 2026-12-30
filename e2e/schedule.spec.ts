@@ -1,0 +1,90 @@
+import { expect, test } from '@playwright/test';
+import { resetDb } from './helpers/db';
+
+test.beforeEach(async () => {
+  await resetDb();
+});
+
+test('tracks naps, hides early-wake button while awake, and persists across reload', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await page.goto('/');
+  const rightNow = page.getByLabel('Right now sleep and wake status');
+  await expect(rightNow).toBeVisible();
+  // Awake state must NOT expose "Woke early?"
+  await expect(rightNow.getByRole('button', { name: 'Woke early?' })).toHaveCount(0);
+
+  // Unified schedule card is visible with Full Day / Feeds Only filter
+  const scheduleCard = page.getByLabel("Today's schedule");
+  await expect(scheduleCard).toBeVisible();
+  await expect(scheduleCard.getByRole('button', { name: 'Full Day' })).toBeVisible();
+  await expect(scheduleCard.getByRole('button', { name: 'Feeds Only' })).toBeVisible();
+
+  // Start Nap (or Start Bedtime if late in the day — seed an early morning wake first via Catch up so Start Nap is deterministic)
+  await scheduleCard.getByRole('button', { name: 'Catch up' }).click();
+  await scheduleCard.getByRole('button', { name: 'Napping', exact: true }).click();
+  await scheduleCard.getByRole('button', { name: 'Apply & reroute day' }).click();
+
+  // Now sleeping: Wake by cap + Woke early? button appear
+  await expect(rightNow.getByText(/Wake by/)).toBeVisible();
+  await expect(rightNow.getByRole('button', { name: 'Woke early?' })).toBeVisible();
+
+  // Open Early Wake verdict panel & dismiss
+  await rightNow.getByRole('button', { name: 'Woke early?' }).click();
+  const earlyCard = page.getByLabel('Early wake guidance');
+  await expect(earlyCard).toBeVisible();
+  await earlyCard.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(earlyCard).toHaveCount(0);
+
+  // Confirm She Woke Up persists after reload
+  await rightNow.getByRole('button', { name: 'She Woke Up' }).click();
+  await rightNow.getByRole('button', { name: 'Confirm woke up' }).click();
+  await expect(rightNow.getByRole('button', { name: 'Woke early?' })).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByLabel("Today's schedule").getByText('Nap 1')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('edits and persists schedule targets on /#/settings with live preview', async ({ page }) => {
+  await page.goto('/#/settings');
+  await expect(page.getByRole('heading', { name: 'Schedule Settings' })).toBeVisible();
+  await expect(page.getByText('Live Ideal Day Preview')).toBeVisible();
+
+  // Default constants shown (8:00 AM wake, 7:30 PM last feed, 8:00 PM asleep)
+  await expect(page.getByText('8:00 AM').first()).toBeVisible();
+  await expect(page.getByText('7:30 PM').first()).toBeVisible();
+  await expect(page.getByText('8:00 PM').first()).toBeVisible();
+
+  // Adjust base wake window 90m -> 95m and switch to Flat curve
+  await page.getByRole('button', { name: 'Longer wake window' }).click();
+  await expect(page.getByText('95m', { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Flat (95m)' }).click();
+  await page.getByRole('button', { name: 'Save Targets' }).click();
+
+  await expect(page.getByLabel("Today's schedule")).toBeVisible();
+  await expect(page.getByLabel("Today's schedule").getByText('95m flat')).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByLabel("Today's schedule").getByText('95m flat')).toBeVisible();
+});
+
+test('omits PO and bottle hardware text from unified Today\'s Schedule rows', async ({ page }) => {
+  const r = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+      bottleMl: 120,
+      notFinishedMl: 0,
+      bottleType: 'Narrow',
+      nippleType: 'T',
+    },
+  });
+  expect(r.ok()).toBe(true);
+
+  await page.goto('/');
+  const scheduleCard = page.getByLabel("Today's schedule");
+  await expect(scheduleCard.getByText('120 mL digested', { exact: true })).toBeVisible();
+  await expect(scheduleCard.getByText(/Narrow/)).toHaveCount(0);
+  await expect(scheduleCard.getByText(/\bPO\b/)).toHaveCount(0);
+});

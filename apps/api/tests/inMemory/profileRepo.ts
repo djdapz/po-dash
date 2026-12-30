@@ -76,6 +76,28 @@ export function createInMemoryProfileRepository(store: InMemoryStore): ProfileRe
       }
       if (input.defaultBottleType !== undefined) child.defaultBottleType = input.defaultBottleType;
       if (input.defaultNippleType !== undefined) child.defaultNippleType = input.defaultNippleType;
+      if (input.scheduleWakeMin !== undefined) child.scheduleWakeMin = input.scheduleWakeMin;
+      if (input.scheduleLastFeedMin !== undefined) {
+        child.scheduleLastFeedMin = input.scheduleLastFeedMin;
+      }
+      if (input.scheduleAsleepMin !== undefined) child.scheduleAsleepMin = input.scheduleAsleepMin;
+      if (input.scheduleNightFeed1Min !== undefined) {
+        child.scheduleNightFeed1Min = input.scheduleNightFeed1Min;
+      }
+      if (input.scheduleNightFeed2Min !== undefined) {
+        child.scheduleNightFeed2Min = input.scheduleNightFeed2Min;
+      }
+      if (input.scheduleBaseWakeWindowMin !== undefined) {
+        child.scheduleBaseWakeWindowMin = input.scheduleBaseWakeWindowMin;
+      }
+      if (input.scheduleWakeCurve !== undefined) child.scheduleWakeCurve = input.scheduleWakeCurve;
+      if (input.scheduleMaxNapMin !== undefined) child.scheduleMaxNapMin = input.scheduleMaxNapMin;
+      if (input.scheduleMaxFeedGapMin !== undefined) {
+        child.scheduleMaxFeedGapMin = input.scheduleMaxFeedGapMin;
+      }
+      if (input.scheduleBedtimeFlexMin !== undefined) {
+        child.scheduleBedtimeFlexMin = input.scheduleBedtimeFlexMin;
+      }
       child.updatedAt = new Date().toISOString();
       return { ...child };
     },

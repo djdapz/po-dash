@@ -7,6 +7,7 @@ import type { RouteContext } from './routes/context.js';
 import { createFeedsRoutes } from './routes/feeds.js';
 import { createIssuesRoutes } from './routes/issues.js';
 import { createProfileRoutes } from './routes/profile.js';
+import { createSleepRoutes } from './routes/sleep.js';
 
 export interface CreateAppOptions {
   repo: PoRepository;
@@ -106,6 +107,7 @@ export function createApp({
   app.route('/api', createProfileRoutes(ctx));
   app.route('/api', createFeedsRoutes(ctx));
   app.route('/api', createIssuesRoutes(ctx));
+  app.route('/api', createSleepRoutes(ctx));
 
   return app;
 }
