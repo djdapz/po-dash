@@ -131,10 +131,6 @@ export function NextFeedCard({
   const stepLabel = volUnit === 'oz' ? '0.25' : '5';
 
   const targetClock = formatClockTime(syncedTargetIso, child.timezone);
-  const winStartMs = Math.max(nowMs, Date.parse(syncedTargetIso) - 15 * 60_000);
-  const winEndMs = Date.parse(syncedTargetIso) + 15 * 60_000;
-  const winStartClock = formatClockTime(new Date(winStartMs).toISOString(), child.timezone);
-  const winEndClock = formatClockTime(new Date(winEndMs).toISOString(), child.timezone);
 
   const countdownLabel = syncedIsDueNow
     ? syncedMinutesUntil < -15
@@ -157,42 +153,25 @@ export function NextFeedCard({
   const syncedScheduleNote = schedule
     ? schedule.phase === 'night_sleep'
       ? schedule.nextFeedNote
-      : `${schedule.nextFeedNote} · Last feed ~${formatClockTime(schedule.projectedLastFeedIso, child.timezone)}`
+      : `${schedule.nextFeedNote} · Last ~${formatClockTime(schedule.projectedLastFeedIso, child.timezone)}`
     : rec.scheduleNote;
 
   const metaParts: string[] = [];
   if (activeEarly) {
-    metaParts.push(`Target: ${formatVol(activeEarly.stretchDailyTargetMl, volUnit)}/day`);
     if (activeEarly.remainingToStretchMl > 0) {
-      metaParts.push(
-        activeEarly.perRemainingFeedStretchMl
-          ? `${formatVol(activeEarly.remainingToStretchMl, volUnit)} left (~${formatVol(activeEarly.perRemainingFeedStretchMl, volUnit)}/feed)`
-          : `${formatVol(activeEarly.remainingToStretchMl, volUnit)} left`
-      );
+      metaParts.push(`${formatVol(activeEarly.remainingToStretchMl, volUnit)} left`);
     }
     if (activeEarly.historySampleCount >= 2 && activeEarly.historyAvgMl !== null) {
-      metaParts.push(
-        `Similar early feeds (${activeEarly.historySampleCount}): avg ${formatVol(activeEarly.historyAvgMl, volUnit)}`
-      );
+      metaParts.push(`Early avg ${formatVol(activeEarly.historyAvgMl, volUnit)}`);
     }
   } else {
     metaParts.push(
       rec.usedHistory
-        ? rec.highEndMl > rec.baseUsualMl + 2
-          ? `7d high end: ${formatVol(rec.highEndMl, volUnit)} (avg ${formatVol(rec.baseUsualMl, volUnit)})`
-          : `7d usual: ~${formatVol(rec.baseUsualMl, volUnit)}`
-        : `Default bottle: ${formatVol(rec.baseUsualMl, volUnit)}`
+        ? `7d avg ${formatVol(rec.baseUsualMl, volUnit)}`
+        : `Default ${formatVol(rec.baseUsualMl, volUnit)}`
     );
-    if (rec.gapAdjustmentMl !== 0) {
-      const sign = rec.gapAdjustmentMl > 0 ? '+' : '';
-      metaParts.push(`${sign}${formatVol(rec.gapAdjustmentMl, volUnit)} gap adj`);
-    }
     if (todayPace.neededEqMl > 0.5) {
-      metaParts.push(
-        todayPace.meanFortKcal > 20.05
-          ? `~${formatVol(Math.ceil(todayPace.neededPourMl), volUnit)} @ ${todayPace.meanFortLabel} left to daily min`
-          : `${formatVol(Math.ceil(todayPace.neededPourMl), volUnit)} left to daily min`
-      );
+      metaParts.push(`${formatVol(Math.ceil(todayPace.neededPourMl), volUnit)} left to min`);
     }
   }
 
@@ -264,20 +243,16 @@ export function NextFeedCard({
             <>
               <div className="next-feed-time">Feed now</div>
               <div className="next-feed-window">
-                {formatDurationMs(activeEarly.minutesSinceLastFeed * 60_000)} since last feed (
+                {formatDurationMs(activeEarly.minutesSinceLastFeed * 60_000)} ago (
                 {formatVol(activeEarly.lastFeedDigestedMl, volUnit)})
               </div>
               <div className="next-feed-note">
-                {activeEarly.reason} · next feed shifts to ~
-                {formatClockTime(activeEarly.nextFeedAfterNowIso, child.timezone)}
+                Next ~{formatClockTime(activeEarly.nextFeedAfterNowIso, child.timezone)}
               </div>
             </>
           ) : (
             <>
               <div className="next-feed-time">{targetClock}</div>
-              <div className="next-feed-window">
-                Window {winStartClock} – {winEndClock}
-              </div>
               <div className="next-feed-note">{syncedScheduleNote}</div>
             </>
           )}
@@ -340,8 +315,7 @@ export function NextFeedCard({
       {!activeEarly && rec.usuallyFinishesBottle && syncedOfferExtraOzMl !== null && (
         <div className="next-feed-extra-oz">
           <span>
-            Usually finishes bottles around {formatHourLabel(syncedTargetHour)} ({rec.finishCount}/
-            {rec.nearbyCount}) — could offer +1 oz
+            Usually finishes ~{formatHourLabel(syncedTargetHour)} ({rec.finishCount}/{rec.nearbyCount})
           </span>
           <button
             type="button"
@@ -359,7 +333,7 @@ export function NextFeedCard({
       )}
 
       <div className="next-feed-foot">
-        <span className="next-feed-meta">{metaParts.join(' • ')}</span>
+        <span className="next-feed-meta">{metaParts.join(' · ')}</span>
         <button
           type="button"
           className="btn-primary next-feed-cta"
@@ -374,12 +348,12 @@ export function NextFeedCard({
           }}
         >
           {useCarryOverOnlyCta && activeEarly
-            ? `Log ${formatVol(activeEarly.activeCarryOverMl, volUnit)} Carryover First →`
+            ? `Offer ${formatVol(activeEarly.activeCarryOverMl, volUnit)} first →`
             : useCarryOverCta
               ? `Log Carryover + ${formatVol(freshForSelectedMl, volUnit)} →`
               : activeEarly
-                ? `Log Early Feed (${formatVol(selectedMl, volUnit)}) →`
-                : `Log This Feed (${formatVol(selectedMl, volUnit)}) →`}
+                ? `Log Early (${formatVol(selectedMl, volUnit)}) →`
+                : `Log ${formatVol(selectedMl, volUnit)} →`}
         </button>
       </div>
     </section>

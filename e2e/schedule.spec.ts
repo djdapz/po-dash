@@ -30,20 +30,21 @@ test('tracks naps, hides early-wake button while awake, and persists across relo
   await expect(scheduleCard.getByRole('button', { name: 'Full Day' })).toBeVisible();
   await expect(scheduleCard.getByRole('button', { name: 'Feeds Only' })).toBeVisible();
 
-  // Start Nap (or Start Bedtime if late in the day — seed an early morning wake first via Catch up so Start Nap is deterministic)
+  // Start Nap via Catch up
   await scheduleCard.getByRole('button', { name: 'Catch up' }).click();
-  await scheduleCard.getByRole('button', { name: 'Napping', exact: true }).click();
-  await scheduleCard.getByRole('button', { name: 'Apply & reroute day' }).click();
+  await scheduleCard.getByRole('button', { name: 'Started nap', exact: true }).click();
+  await scheduleCard.getByRole('button', { name: 'Save', exact: true }).click();
 
   // Now sleeping: Wake by cap + Woke early? button appear
   await expect(rightNow.getByText(/Wake by/)).toBeVisible();
   await expect(rightNow.getByRole('button', { name: 'Woke early?' })).toBeVisible();
 
-  // Open Early Wake verdict panel & dismiss
+  // Open Early Wake verdict panel -> shows wake-time picker (20m preset available, never blind "now"), then close
   await rightNow.getByRole('button', { name: 'Woke early?' }).click();
   const earlyCard = page.getByLabel('Early wake guidance');
   await expect(earlyCard).toBeVisible();
-  await earlyCard.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(earlyCard.getByRole('button', { name: '20m', exact: true })).toBeVisible();
+  await earlyCard.getByRole('button', { name: 'Done' }).click();
   await expect(earlyCard).toHaveCount(0);
 
   // Confirm She Woke Up persists after reload

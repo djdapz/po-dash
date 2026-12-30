@@ -52,13 +52,14 @@ interface RightNowCardProps {
   onChangeEarlyWakeOpen: (open: boolean) => void;
   onChangePreviewPlan: (plan: EarlyWakePlan) => void;
   onCreateSleep: (kind: 'nap' | 'night' | 'day_wake', startedAtIso: string, endedAtIso?: string | null) => void;
-  onEndSleep: (sleepId: string, endedAtIso: string, openEarlyIfShort: boolean) => void;
+  onEndSleep: (sleepId: string, endedAtIso: string, openEarlyIfShort: boolean, startedAtIso?: string) => void;
   onCompleteAssumedNap: (startedAtIso: string, endedAtIso: string, openEarlyIfShort: boolean) => void;
   onDismissAssumed: (assumedStartIso: string) => void;
   onStartFeed: (prefill: LogPrefill) => void;
 }
 
-const OFFSETS = [0, 5, 10, 15, 30] as const;
+const OFFSETS = [0, 10, 20, 30, 45] as const;
+const CATCHUP_DURATIONS = [30, 45, 60, 90] as const;
 
 export function RightNowCard({
   schedule,
@@ -80,9 +81,13 @@ export function RightNowCard({
 }: RightNowCardProps) {
   const [tray, setTray] = useState<TrayKind | null>(null);
   const [offsetMin, setOffsetMin] = useState<number>(0);
+  const [wakeStartShiftMin, setWakeStartShiftMin] = useState<number>(0);
+  const [editingWakeStart, setEditingWakeStart] = useState<boolean>(false);
   const [bedtimeShiftMin, setBedtimeShiftMin] = useState<number>(0);
   const [catchUpMode, setCatchUpMode] = useState<'napping' | 'woke_nap' | 'day_start'>('napping');
   const [catchUpOffsetMin, setCatchUpOffsetMin] = useState<number>(0);
+  const [catchUpNapDurMin, setCatchUpNapDurMin] = useState<number>(60);
+  const [earlyWakeOffsetMin, setEarlyWakeOffsetMin] = useState<number>(0);
 
   const rn = schedule.rightNow;
   const activeSleep = schedule.activeSleepLog;
@@ -113,14 +118,14 @@ export function RightNowCard({
       } else if (catchUpMode === 'day_start') {
         onCreateSleep('day_wake', atIso, atIso);
       } else {
-        // Woke from nap — NEVER logs day_wake!
+        // Finished nap — NEVER logs day_wake!
         if (activeSleep && activeSleep.kind === 'nap') {
           onEndSleep(activeSleep.id, atIso, false);
         } else if (rn.phase === 'napping' && rn.assumedSleepStartIso) {
           onCompleteAssumedNap(rn.assumedSleepStartIso, atIso, false);
         } else {
           const endMs = Date.parse(atIso);
-          const startIso = new Date(endMs - 45 * 60_000).toISOString();
+          const startIso = new Date(endMs - catchUpNapDurMin * 60_000).toISOString();
           onCreateSleep('nap', startIso, atIso);
         }
       }
@@ -136,48 +141,79 @@ export function RightNowCard({
     } else if (tray === 'wake_day') {
       onCreateSleep('day_wake', atIso, atIso);
     } else if (tray === 'wake_up') {
-      const startRefIso = activeSleep?.startedAt ?? rn.assumedSleepStartIso;
-      if (startRefIso) {
-        const durMin = (Date.parse(atIso) - Date.parse(startRefIso)) / 60_000;
+      const baseStartIso = activeSleep?.startedAt ?? rn.assumedSleepStartIso;
+      if (baseStartIso) {
+        const endMs = Date.parse(atIso);
+        const rawStartMs = Date.parse(baseStartIso) + wakeStartShiftMin * 60_000;
+        const clampedStartMs = Math.min(endMs - 5 * 60_000, rawStartMs);
+        const finalStartIso = new Date(clampedStartMs).toISOString();
+        const durMin = (endMs - clampedStartMs) / 60_000;
+        // Only auto-open Early Wake Check when genuinely short AND recent (not 20m+ retroactive catch-up!)
         const shouldOfferEarly =
-          durMin > 0 && durMin < 45 && (schedule.earlyWake?.minutesSinceLastFeed ?? 999) < 135;
+          durMin > 0 &&
+          durMin < 45 &&
+          offsetMin <= 15 &&
+          (schedule.earlyWake?.minutesSinceLastFeed ?? 999) < 135;
         if (activeSleep) {
-          onEndSleep(activeSleep.id, atIso, shouldOfferEarly);
+          onEndSleep(
+            activeSleep.id,
+            atIso,
+            shouldOfferEarly,
+            wakeStartShiftMin !== 0 ? finalStartIso : undefined
+          );
         } else {
-          onCompleteAssumedNap(startRefIso, atIso, shouldOfferEarly);
+          onCompleteAssumedNap(finalStartIso, atIso, shouldOfferEarly);
         }
       }
     }
     setTray(null);
     setOffsetMin(0);
+    setWakeStartShiftMin(0);
+    setEditingWakeStart(false);
   };
 
   const openTray = (kind: TrayKind) => {
     setTray(kind);
     setOffsetMin(0);
+    setWakeStartShiftMin(0);
+    setEditingWakeStart(false);
     setBedtimeShiftMin(0);
     if (kind === 'catch_up') {
       const overdueNap = rn.phase === 'awake' && (rn.windDown || rn.awakeMinutes >= rn.targetWakeWindowMin);
       setCatchUpMode(overdueNap ? 'napping' : rn.phase === 'napping' ? 'woke_nap' : 'napping');
       setCatchUpOffsetMin(0);
+      setCatchUpNapDurMin(60);
     }
   };
 
-  const logWakeNowFromEarlyCheck = () => {
-    const atIso = new Date(getNowMs()).toISOString();
+  const logWakeFromEarlyCheck = () => {
+    const nowMs = getNowMs();
+    const atIso = new Date(nowMs - earlyWakeOffsetMin * 60_000).toISOString();
     const startRefIso = activeSleep?.startedAt ?? rn.assumedSleepStartIso;
     if (!startRefIso) return;
+    const durMin = (Date.parse(atIso) - Date.parse(startRefIso)) / 60_000;
+    const keepPanelOpen = durMin < 45 && earlyWakeOffsetMin <= 15;
     if (activeSleep) {
-      onEndSleep(activeSleep.id, atIso, true);
+      onEndSleep(activeSleep.id, atIso, keepPanelOpen);
     } else {
-      onCompleteAssumedNap(startRefIso, atIso, true);
+      onCompleteAssumedNap(startRefIso, atIso, keepPanelOpen);
     }
+    if (!keepPanelOpen) {
+      onChangeEarlyWakeOpen(false);
+    }
+    setEarlyWakeOffsetMin(0);
   };
 
   // Early-wake panel
   if (earlyWakeOpen && schedule.earlyWake) {
     const ew = schedule.earlyWake;
     const isStillSleeping = rn.phase === 'napping';
+    const startRefIso = activeSleep?.startedAt ?? rn.assumedSleepStartIso;
+    const ewWakeMs = getNowMs() - earlyWakeOffsetMin * 60_000;
+    const ewWakeIso = new Date(ewWakeMs).toISOString();
+    const ewNapDurMin = startRefIso
+      ? Math.max(5, Math.round((ewWakeMs - Date.parse(startRefIso)) / 60_000))
+      : null;
     const accentCls =
       ew.tier === 'too_soon' ? 'is-danger' : ew.tier === 'borderline' ? 'is-warn' : 'is-good';
     const tagCls =
@@ -203,34 +239,95 @@ export function RightNowCard({
             <button
               type="button"
               className="sched-btn sched-btn-secondary sched-btn-compact"
-              onClick={() => onChangeEarlyWakeOpen(false)}
+              onClick={() => {
+                setEarlyWakeOffsetMin(0);
+                onChangeEarlyWakeOpen(false);
+              }}
             >
-              Dismiss
+              Done
             </button>
           </div>
         </div>
 
         <div>
-          <div className="rn-headline">
-            <span className="sched-num-med">{formatScheduleDuration(ew.minutesSinceLastFeed)}</span>{' '}
-            since last feed
-          </div>
+          <div className="rn-headline">{ew.headline}</div>
           <div className="rn-sub">
-            Last bottle:{' '}
+            <span className="sched-num">{formatScheduleDuration(ew.minutesSinceLastFeed)}</span> since last feed ·{' '}
             <span className="sched-num">{formatVol(ew.lastFeedDigestedMl, volUnit)}</span>
           </div>
         </div>
 
         {isStillSleeping && (
-          <div className="ew-wake-strip">
-            <span>Nap still running — log wake-up to reroute the afternoon.</span>
+          <div className="sched-tray">
+            {startRefIso && ewNapDurMin !== null && (
+              <div className="sched-tray-head">
+                <span className="sched-tray-label">Nap span</span>
+                <span className="sched-num" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                  {formatClockTime(startRefIso, timeZone)}–{formatClockTime(ewWakeIso, timeZone)} ·{' '}
+                  {formatScheduleDuration(ewNapDurMin)}
+                </span>
+              </div>
+            )}
+            <div className="sched-editor-row">
+              <span className="sched-tray-label">Woke at</span>
+              <div className="sched-stepper">
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="15 minutes earlier"
+                  onClick={() => setEarlyWakeOffsetMin((m) => Math.min(240, m + 15))}
+                >
+                  −15
+                </button>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="5 minutes earlier"
+                  onClick={() => setEarlyWakeOffsetMin((m) => Math.min(240, m + 5))}
+                >
+                  −5
+                </button>
+                <span className="sched-stepper-val">{formatClockTime(ewWakeIso, timeZone)}</span>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="5 minutes later"
+                  disabled={earlyWakeOffsetMin <= 0}
+                  onClick={() => setEarlyWakeOffsetMin((m) => Math.max(0, m - 5))}
+                >
+                  +5
+                </button>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="15 minutes later"
+                  disabled={earlyWakeOffsetMin <= 0}
+                  onClick={() => setEarlyWakeOffsetMin((m) => Math.max(0, m - 15))}
+                >
+                  +15
+                </button>
+              </div>
+            </div>
+            <div className="sched-seg is-subtle" role="group" aria-label="Wake time quick presets">
+              {OFFSETS.map((o) => (
+                <button
+                  key={o}
+                  type="button"
+                  className={`sched-seg-btn${earlyWakeOffsetMin === o ? ' is-active' : ''}`}
+                  aria-pressed={earlyWakeOffsetMin === o}
+                  onClick={() => setEarlyWakeOffsetMin(o)}
+                >
+                  {o === 0 ? 'Now' : `${o}m`}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
-              className="sched-btn sched-btn-primary sched-btn-compact"
+              className="sched-btn sched-btn-primary"
               disabled={isBusy}
-              onClick={logWakeNowFromEarlyCheck}
+              onClick={logWakeFromEarlyCheck}
             >
-              Log wake-up now
+              Save wake ({formatClockTime(ewWakeIso, timeZone)})
             </button>
           </div>
         )}
@@ -238,15 +335,13 @@ export function RightNowCard({
         {activeCarry && (
           <div className={`ew-carry-alert ${isCarryExpiringVerySoon ? 'is-urgent' : ''}`}>
             <div className="ew-option-title">
-              {formatVol(activeCarry.amountMl, volUnit)} carryover on counter ·{' '}
-              {formatDurationMs(activeCarry.remainingMs)} left (expires{' '}
-              {formatClockTime(activeCarry.expiresAt, timeZone)})
+              {formatVol(activeCarry.amountMl, volUnit)} carryover · {formatDurationMs(activeCarry.remainingMs)} left
             </div>
-            <p className="ew-copy">
+            <div className="ew-option-impact">
               {isCarryExpiringVerySoon
-                ? `Offer the ${formatVol(activeCarry.amountMl, volUnit)} separately right now before it expires, then pour a fresh bottle if still hungry. Don’t mix fresh milk into milk expiring in ${formatDurationMs(activeCarry.remainingMs)}.`
-                : `You can offer this ${formatVol(activeCarry.amountMl, volUnit)} first (or top up with fresh milk) before pouring a brand-new bottle.`}
-            </p>
+                ? `Offer separately first — don’t mix fresh milk into milk expiring in ${formatDurationMs(activeCarry.remainingMs)}.`
+                : `Offer carryover first or top up with fresh milk.`}
+            </div>
             <div className="ew-option-cta">
               <button
                 type="button"
@@ -259,7 +354,7 @@ export function RightNowCard({
                 }
               >
                 {isCarryExpiringVerySoon
-                  ? `Offer ${formatVol(activeCarry.amountMl, volUnit)} carryover first`
+                  ? `Offer ${formatVol(activeCarry.amountMl, volUnit)} first`
                   : `Use ${formatVol(activeCarry.amountMl, volUnit)} carryover`}
               </button>
             </div>
@@ -267,14 +362,9 @@ export function RightNowCard({
         )}
 
         <div className="ew-section">
-          <div className="ew-verdict">{ew.headline}</div>
-          <p className="ew-copy">{ew.explanation}</p>
-
           {ew.tier === 'safe' && (
             <div className="ew-option">
-              <div className="ew-option-title">
-                Offer full bottle (~{formatVol(ew.fullBottleMl, volUnit)}) now
-              </div>
+              <div className="ew-option-title">Full bottle (~{formatVol(ew.fullBottleMl, volUnit)})</div>
               <div className="ew-option-impact">{ew.planASummary}</div>
               <div className="ew-option-cta">
                 <button
@@ -282,7 +372,7 @@ export function RightNowCard({
                   className="sched-btn sched-btn-good"
                   onClick={() => onStartFeed({ bottleMl: ew.fullBottleMl })}
                 >
-                  Log Fresh Bottle (~{formatVol(ew.fullBottleMl, volUnit)})
+                  Log {formatVol(ew.fullBottleMl, volUnit)}
                 </button>
               </div>
             </div>
@@ -292,16 +382,15 @@ export function RightNowCard({
             <>
               <div className="ew-option">
                 <div className="ew-option-title">
-                  Plan A: Play {ew.holdMinutes}m until {holdClock} → full{' '}
-                  {formatVol(ew.fullBottleMl, volUnit)}
+                  Plan A · {holdClock} ({formatVol(ew.fullBottleMl, volUnit)})
                 </div>
                 <div className="ew-option-impact">
-                  {ew.planASummary}
-                  {planComparison && (
+                  {planComparison ? (
                     <span className="ew-compare-meta">
-                      {' '}
-                      · Next nap {planComparison.planA.nextNapIso ? formatClockTime(planComparison.planA.nextNapIso, timeZone) : 'bedtime'} · Bed ~{formatClockTime(planComparison.planA.asleepIso, timeZone)}
+                      Nap {planComparison.planA.nextNapIso ? formatClockTime(planComparison.planA.nextNapIso, timeZone) : 'none'} · Bed ~{formatClockTime(planComparison.planA.asleepIso, timeZone)}
                     </span>
+                  ) : (
+                    ew.planASummary
                   )}
                 </div>
                 <div className="ew-option-cta">
@@ -310,21 +399,21 @@ export function RightNowCard({
                     className={`sched-btn ${previewEarlyPlan === 'A' ? 'sched-btn-primary' : 'sched-btn-secondary'}`}
                     onClick={() => onChangePreviewPlan('A')}
                   >
-                    {previewEarlyPlan === 'A' ? '✓ Plan A active' : 'Switch to Plan A'}
+                    {previewEarlyPlan === 'A' ? '✓ Plan A' : 'Use Plan A'}
                   </button>
                 </div>
               </div>
               <div className="ew-option">
                 <div className="ew-option-title">
-                  Plan B: Bridge bottle ~{formatVol(ew.bridgeBottleMl, volUnit)} now
+                  Plan B · Now (~{formatVol(ew.bridgeBottleMl, volUnit)} bridge)
                 </div>
                 <div className="ew-option-impact">
-                  {ew.planBSummary}
-                  {planComparison && (
+                  {planComparison ? (
                     <span className="ew-compare-meta">
-                      {' '}
-                      · Next nap {planComparison.planB.nextNapIso ? formatClockTime(planComparison.planB.nextNapIso, timeZone) : 'bedtime'} · Bed ~{formatClockTime(planComparison.planB.asleepIso, timeZone)}
+                      Nap {planComparison.planB.nextNapIso ? formatClockTime(planComparison.planB.nextNapIso, timeZone) : 'none'} · Bed ~{formatClockTime(planComparison.planB.asleepIso, timeZone)}
                     </span>
+                  ) : (
+                    ew.planBSummary
                   )}
                 </div>
                 <div className="ew-option-cta">
@@ -333,14 +422,14 @@ export function RightNowCard({
                     className={`sched-btn ${previewEarlyPlan === 'B' ? 'sched-btn-primary' : 'sched-btn-secondary'}`}
                     onClick={() => onChangePreviewPlan('B')}
                   >
-                    {previewEarlyPlan === 'B' ? '✓ Plan B active' : 'Switch to Plan B'}
+                    {previewEarlyPlan === 'B' ? '✓ Plan B' : 'Use Plan B'}
                   </button>
                   <button
                     type="button"
                     className="sched-btn sched-btn-secondary"
                     onClick={() => onStartFeed({ bottleMl: ew.bridgeBottleMl })}
                   >
-                    Log (~{formatVol(ew.bridgeBottleMl, volUnit)})
+                    Log {formatVol(ew.bridgeBottleMl, volUnit)}
                   </button>
                 </div>
               </div>
@@ -350,9 +439,7 @@ export function RightNowCard({
           {ew.tier === 'too_soon' && (
             <>
               <div className="ew-option">
-                <div className="ew-option-title">
-                  Resettle or play until {holdClock}
-                </div>
+                <div className="ew-option-title">Hold until {holdClock}</div>
                 <div className="ew-option-impact">{ew.planASummary}</div>
                 <div className="ew-option-cta">
                   <button
@@ -360,24 +447,20 @@ export function RightNowCard({
                     className="sched-btn sched-btn-primary"
                     onClick={() => onChangeEarlyWakeOpen(false)}
                   >
-                    Got it · hold until {holdClock}
+                    Hold to {holdClock}
                   </button>
                 </div>
               </div>
               <div className="ew-option">
-                <div className="ew-option-title">
-                  Only if unmistakably rooting or unsoothable
-                </div>
-                <div className="ew-option-impact">
-                  Bridge ~{formatVol(ew.bridgeBottleMl, volUnit)} ({ew.planBSummary})
-                </div>
+                <div className="ew-option-title">Bridge ~{formatVol(ew.bridgeBottleMl, volUnit)}</div>
+                <div className="ew-option-impact">{ew.planBSummary}</div>
                 <div className="ew-option-cta">
                   <button
                     type="button"
                     className="sched-btn sched-btn-secondary"
                     onClick={() => onStartFeed({ bottleMl: ew.bridgeBottleMl })}
                   >
-                    Log bridge (~{formatVol(ew.bridgeBottleMl, volUnit)})
+                    Log {formatVol(ew.bridgeBottleMl, volUnit)}
                   </button>
                 </div>
               </div>
@@ -489,7 +572,7 @@ export function RightNowCard({
             className="sched-btn sched-btn-secondary sched-btn-compact"
             onClick={() => onStartFeed({ bottleMl: schedule.nextFeedTargetMl })}
           >
-            Log bottle
+            Log
           </button>
         )}
       </div>
@@ -579,7 +662,6 @@ export function RightNowCard({
         </div>
       ) : tray === 'catch_up' ? (
         <div className="sched-tray" aria-label="Inline catch up">
-          <span className="sched-tray-label">What happened? (Reroutes rest of day)</span>
           <div className="sched-seg" role="group" aria-label="Catch up state">
             <button
               type="button"
@@ -595,7 +677,7 @@ export function RightNowCard({
               aria-pressed={catchUpMode === 'woke_nap'}
               onClick={() => setCatchUpMode('woke_nap')}
             >
-              Woke from nap
+              Finished nap
             </button>
             <button
               type="button"
@@ -607,7 +689,9 @@ export function RightNowCard({
             </button>
           </div>
           <div className="sched-editor-row">
-            <span className="sched-tray-label">Time</span>
+            <span className="sched-tray-label">
+              {catchUpMode === 'woke_nap' ? 'Woke at' : catchUpMode === 'napping' ? 'Started' : 'Woke'}
+            </span>
             <div className="sched-stepper">
               <button
                 type="button"
@@ -646,6 +730,48 @@ export function RightNowCard({
               </button>
             </div>
           </div>
+          <div className="sched-seg is-subtle" role="group" aria-label="Catch up time presets">
+            {OFFSETS.map((o) => (
+              <button
+                key={o}
+                type="button"
+                className={`sched-seg-btn${catchUpOffsetMin === o ? ' is-active' : ''}`}
+                aria-pressed={catchUpOffsetMin === o}
+                onClick={() => setCatchUpOffsetMin(o)}
+              >
+                {o === 0 ? 'Now' : `${o}m`}
+              </button>
+            ))}
+          </div>
+          {catchUpMode === 'woke_nap' &&
+            !(activeSleep && activeSleep.kind === 'nap') &&
+            !(rn.phase === 'napping' && rn.assumedSleepStartIso) && (
+              <>
+                <div className="sched-tray-head">
+                  <span className="sched-tray-label">Nap length</span>
+                  <span className="sched-num" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                    {formatClockTime(
+                      new Date(Date.parse(resolvedCatchUpIso) - catchUpNapDurMin * 60_000).toISOString(),
+                      timeZone
+                    )}
+                    –{formatClockTime(resolvedCatchUpIso, timeZone)}
+                  </span>
+                </div>
+                <div className="sched-seg is-subtle" role="group" aria-label="Completed nap length">
+                  {CATCHUP_DURATIONS.map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      className={`sched-seg-btn${catchUpNapDurMin === d ? ' is-active' : ''}`}
+                      aria-pressed={catchUpNapDurMin === d}
+                      onClick={() => setCatchUpNapDurMin(d)}
+                    >
+                      {formatScheduleDuration(d)}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           <div className="sched-confirm-row">
             <button
               type="button"
@@ -660,38 +786,89 @@ export function RightNowCard({
               disabled={isBusy}
               onClick={confirmTray}
             >
-              Apply &amp; reroute day
+              Save
             </button>
           </div>
         </div>
       ) : tray ? (
         <div className="sched-tray">
-          <div className="sched-tray-head">
-            <span className="sched-tray-label">{trayMeta[tray].label}</span>
-            <span className="sched-num-med" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-primary)' }}>
-              {formatClockTime(resolvedOffsetIso, timeZone)}
-              <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>
-                {' '}
-                · {offsetMin === 0 ? 'Now' : `${offsetMin}m ago`}
-              </span>
-            </span>
-          </div>
-          <div className="sched-seg" role="group" aria-label={`${trayMeta[tray].label} time`}>
-            {OFFSETS.map((o) => (
-              <button
-                key={o}
-                type="button"
-                className={`sched-seg-btn${offsetMin === o ? ' is-active' : ''}`}
-                aria-pressed={offsetMin === o}
-                onClick={() => setOffsetMin(o)}
-              >
-                {o === 0 ? 'Now' : `${o}m`}
-              </button>
-            ))}
-          </div>
+          {tray === 'wake_up' && (activeSleep?.startedAt || rn.assumedSleepStartIso) && (() => {
+            const baseStartIso = (activeSleep?.startedAt ?? rn.assumedSleepStartIso)!;
+            const endMs = Date.parse(resolvedOffsetIso);
+            const startMs = Math.min(endMs - 5 * 60_000, Date.parse(baseStartIso) + wakeStartShiftMin * 60_000);
+            const startIso = new Date(startMs).toISOString();
+            const durMin = Math.max(5, Math.round((endMs - startMs) / 60_000));
+            return (
+              <>
+                <div className="sched-tray-head">
+                  <span className="sched-num" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                    {formatClockTime(startIso, timeZone)}–{formatClockTime(resolvedOffsetIso, timeZone)} ·{' '}
+                    {formatScheduleDuration(durMin)}
+                  </span>
+                  <button
+                    type="button"
+                    className="sched-inline-link"
+                    onClick={() => setEditingWakeStart((v) => !v)}
+                  >
+                    {editingWakeStart ? 'Hide start' : 'Edit start'}
+                  </button>
+                </div>
+                {editingWakeStart && (
+                  <div className="sched-editor-row">
+                    <span className="sched-tray-label">Started</span>
+                    <div className="sched-stepper">
+                      <button
+                        type="button"
+                        className="sched-stepper-btn"
+                        aria-label="Start 15 minutes earlier"
+                        onClick={() => setWakeStartShiftMin((m) => m - 15)}
+                      >
+                        −15
+                      </button>
+                      <button
+                        type="button"
+                        className="sched-stepper-btn"
+                        aria-label="Start 5 minutes earlier"
+                        onClick={() => setWakeStartShiftMin((m) => m - 5)}
+                      >
+                        −5
+                      </button>
+                      <span className="sched-stepper-val">{formatClockTime(startIso, timeZone)}</span>
+                      <button
+                        type="button"
+                        className="sched-stepper-btn"
+                        aria-label="Start 5 minutes later"
+                        disabled={Date.parse(baseStartIso) + (wakeStartShiftMin + 5) * 60_000 > endMs - 5 * 60_000}
+                        onClick={() => setWakeStartShiftMin((m) => m + 5)}
+                      >
+                        +5
+                      </button>
+                      <button
+                        type="button"
+                        className="sched-stepper-btn"
+                        aria-label="Start 15 minutes later"
+                        disabled={Date.parse(baseStartIso) + (wakeStartShiftMin + 15) * 60_000 > endMs - 5 * 60_000}
+                        onClick={() => setWakeStartShiftMin((m) => m + 15)}
+                      >
+                        +15
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
           <div className="sched-editor-row">
-            <span className="sched-tray-label">Fine-tune</span>
+            <span className="sched-tray-label">{trayMeta[tray].label}</span>
             <div className="sched-stepper">
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="15 minutes earlier"
+                onClick={() => setOffsetMin((m) => Math.min(240, m + 15))}
+              >
+                −15
+              </button>
               <button
                 type="button"
                 className="sched-stepper-btn"
@@ -710,7 +887,29 @@ export function RightNowCard({
               >
                 +5
               </button>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="15 minutes later"
+                disabled={offsetMin <= 0}
+                onClick={() => setOffsetMin((m) => Math.max(0, m - 15))}
+              >
+                +15
+              </button>
             </div>
+          </div>
+          <div className="sched-seg is-subtle" role="group" aria-label={`${trayMeta[tray].label} time`}>
+            {OFFSETS.map((o) => (
+              <button
+                key={o}
+                type="button"
+                className={`sched-seg-btn${offsetMin === o ? ' is-active' : ''}`}
+                aria-pressed={offsetMin === o}
+                onClick={() => setOffsetMin(o)}
+              >
+                {o === 0 ? 'Now' : `${o}m`}
+              </button>
+            ))}
           </div>
           <div className="sched-confirm-row">
             <button

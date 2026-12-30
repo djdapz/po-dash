@@ -8,7 +8,7 @@ import {
   type ScheduleTimelineRow,
   type SleepLog,
 } from '@po/shared';
-import { getNow, getNowMs } from '../../lib/clock';
+import { getNowMs } from '../../lib/clock';
 import { buildDayFeedChainMeta, computeCarryOverExpiry } from '../../lib/dashboardMath';
 import { formatClockTime, formatVol, type VolUnit } from '../../lib/format';
 
@@ -35,6 +35,8 @@ interface TodayScheduleCardProps {
 }
 
 const NAP_DURATION_CHIPS = [30, 40, 45, 60, 90] as const;
+const CATCHUP_OFFSETS = [0, 10, 20, 30, 45] as const;
+const CATCHUP_DURATIONS = [30, 45, 60, 90] as const;
 
 export function TodayScheduleCard({
   schedule,
@@ -63,6 +65,7 @@ export function TodayScheduleCard({
   const [draftDurationMin, setDraftDurationMin] = useState<number | null>(null);
   const [catchUpMode, setCatchUpMode] = useState<'woke_nap' | 'napping' | 'day_start'>('napping');
   const [catchUpOffsetMin, setCatchUpOffsetMin] = useState<number>(0);
+  const [catchUpNapDurMin, setCatchUpNapDurMin] = useState<number>(60);
   const catchUpRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -115,7 +118,7 @@ export function TodayScheduleCard({
         onCreateSleep('nap', schedule.rightNow.assumedSleepStartIso, catchUpTimeIso);
       } else {
         const endMs = Date.parse(catchUpTimeIso);
-        const startIso = new Date(endMs - 45 * 60_000).toISOString();
+        const startIso = new Date(endMs - catchUpNapDurMin * 60_000).toISOString();
         onCreateSleep('nap', startIso, catchUpTimeIso);
       }
     }
@@ -780,8 +783,54 @@ export function TodayScheduleCard({
     }
 
     if (row.status === 'proj') {
+      const startMs = Math.min(maxNowMs, getNowMs() + draftStartShiftMin * 60_000);
+      const startIso = new Date(startMs).toISOString();
       return (
         <div className="sched-tl-editor">
+          {row.kind === 'sleep' && (
+            <div className="sched-editor-row">
+              <span className="sched-tray-label">Started</span>
+              <div className="sched-stepper">
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="15 minutes earlier"
+                  disabled={isBusy}
+                  onClick={() => setDraftStartShiftMin((m) => m - 15)}
+                >
+                  −15
+                </button>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="5 minutes earlier"
+                  disabled={isBusy}
+                  onClick={() => setDraftStartShiftMin((m) => m - 5)}
+                >
+                  −5
+                </button>
+                <span className="sched-stepper-val">{formatClockTime(startIso, timeZone)}</span>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="5 minutes later"
+                  disabled={isBusy || draftStartShiftMin >= 0}
+                  onClick={() => setDraftStartShiftMin((m) => Math.min(0, m + 5))}
+                >
+                  +5
+                </button>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="15 minutes later"
+                  disabled={isBusy || draftStartShiftMin >= 0}
+                  onClick={() => setDraftStartShiftMin((m) => Math.min(0, m + 15))}
+                >
+                  +15
+                </button>
+              </div>
+            </div>
+          )}
           <div className="sched-editor-actions">
             {row.kind === 'eat' && (
               <button
@@ -792,7 +841,7 @@ export function TodayScheduleCard({
                   setExpandedRowId(null);
                 }}
               >
-                Log this feed
+                Log feed
               </button>
             )}
             {row.kind === 'sleep' && (
@@ -801,11 +850,12 @@ export function TodayScheduleCard({
                 className="sched-btn sched-btn-sleep"
                 disabled={isBusy}
                 onClick={() => {
-                  onCreateSleep(row.isBedtime ? 'night' : 'nap', getNow().toISOString(), null);
+                  onCreateSleep(row.isBedtime ? 'night' : 'nap', startIso, null);
+                  setDraftStartShiftMin(0);
                   setExpandedRowId(null);
                 }}
               >
-                {row.isBedtime ? 'Start bedtime now' : 'Start nap now'}
+                {row.isBedtime ? 'Start bedtime' : 'Start nap'} ({formatClockTime(startIso, timeZone)})
               </button>
             )}
             <button
@@ -813,11 +863,12 @@ export function TodayScheduleCard({
               className="sched-btn sched-btn-secondary"
               onClick={() => {
                 setExpandedRowId(null);
+                setDraftStartShiftMin(0);
                 setCatchUpMode(row.kind === 'sleep' ? 'napping' : 'woke_nap');
                 onToggleCatchUp(true);
               }}
             >
-              Adjust time
+              Catch up
             </button>
           </div>
         </div>
@@ -838,7 +889,7 @@ export function TodayScheduleCard({
         <div className="sched-head-info">
           <h2>Today&apos;s Schedule</h2>
           <p className="card-sub">
-            Cycle {cycleDate} • {feeds.length} feed{feeds.length === 1 ? '' : 's'} •{' '}
+            {feeds.length} feed{feeds.length === 1 ? '' : 's'} •{' '}
             {formatVol(totalDigested, volUnit)} digested
             {totalKcal > 0 ? ` • ${Math.round(totalKcal)} kcal` : ''}
             {totalEmesis > 0 ? ` • ${formatVol(totalEmesis, volUnit)} emesis` : ''}
@@ -871,9 +922,6 @@ export function TodayScheduleCard({
 
       {catchUpOpen && (
         <div ref={catchUpRef} className="sched-tray" aria-label="Catch up schedule">
-          <span className="sched-tray-label">
-            Snap the day to what just happened (no need to backfill missed blocks)
-          </span>
           <div className="sched-seg" role="group" aria-label="Catch up state">
             <button
               type="button"
@@ -881,7 +929,7 @@ export function TodayScheduleCard({
               aria-pressed={catchUpMode === 'napping'}
               onClick={() => setCatchUpMode('napping')}
             >
-              Napping
+              Started nap
             </button>
             <button
               type="button"
@@ -889,7 +937,7 @@ export function TodayScheduleCard({
               aria-pressed={catchUpMode === 'woke_nap'}
               onClick={() => setCatchUpMode('woke_nap')}
             >
-              Woke from nap
+              Finished nap
             </button>
             <button
               type="button"
@@ -901,7 +949,9 @@ export function TodayScheduleCard({
             </button>
           </div>
           <div className="sched-editor-row">
-            <span className="sched-tray-label">Time</span>
+            <span className="sched-tray-label">
+              {catchUpMode === 'woke_nap' ? 'Woke at' : catchUpMode === 'napping' ? 'Started' : 'Woke'}
+            </span>
             <div className="sched-stepper">
               <button
                 type="button"
@@ -924,6 +974,7 @@ export function TodayScheduleCard({
                 type="button"
                 className="sched-stepper-btn"
                 aria-label="5 minutes later"
+                disabled={catchUpOffsetMin <= 0}
                 onClick={() => setCatchUpOffsetMin((m) => Math.max(0, m - 5))}
               >
                 +5
@@ -932,12 +983,55 @@ export function TodayScheduleCard({
                 type="button"
                 className="sched-stepper-btn"
                 aria-label="15 minutes later"
+                disabled={catchUpOffsetMin <= 0}
                 onClick={() => setCatchUpOffsetMin((m) => Math.max(0, m - 15))}
               >
                 +15
               </button>
             </div>
           </div>
+          <div className="sched-seg is-subtle" role="group" aria-label="Catch up time presets">
+            {CATCHUP_OFFSETS.map((o) => (
+              <button
+                key={o}
+                type="button"
+                className={`sched-seg-btn${catchUpOffsetMin === o ? ' is-active' : ''}`}
+                aria-pressed={catchUpOffsetMin === o}
+                onClick={() => setCatchUpOffsetMin(o)}
+              >
+                {o === 0 ? 'Now' : `${o}m`}
+              </button>
+            ))}
+          </div>
+          {catchUpMode === 'woke_nap' &&
+            !(schedule.activeSleepLog && schedule.activeSleepLog.kind === 'nap') &&
+            !(schedule.rightNow.phase === 'napping' && schedule.rightNow.assumedSleepStartIso) && (
+              <>
+                <div className="sched-tray-head">
+                  <span className="sched-tray-label">Nap length</span>
+                  <span className="sched-num" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                    {formatClockTime(
+                      new Date(Date.parse(catchUpTimeIso) - catchUpNapDurMin * 60_000).toISOString(),
+                      timeZone
+                    )}
+                    –{formatClockTime(catchUpTimeIso, timeZone)}
+                  </span>
+                </div>
+                <div className="sched-seg is-subtle" role="group" aria-label="Completed nap length">
+                  {CATCHUP_DURATIONS.map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      className={`sched-seg-btn${catchUpNapDurMin === d ? ' is-active' : ''}`}
+                      aria-pressed={catchUpNapDurMin === d}
+                      onClick={() => setCatchUpNapDurMin(d)}
+                    >
+                      {formatScheduleDuration(d)}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           <div className="sched-confirm-row">
             <button
               type="button"
@@ -952,7 +1046,7 @@ export function TodayScheduleCard({
               disabled={isBusy}
               onClick={applyCatchUp}
             >
-              Apply &amp; reroute day
+              Save
             </button>
           </div>
         </div>
@@ -1267,7 +1361,6 @@ export function TodayScheduleCard({
           </strong>
         </span>
       </div>
-      <div className="sched-hint">Tap any logged or planned row to edit, confirm, or delete.</div>
     </section>
   );
 }

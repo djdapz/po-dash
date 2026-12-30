@@ -282,10 +282,17 @@ export function DashboardPage({
     );
   };
 
-  const handleEndSleep = (sleepId: string, endedAt: string, openEarlyIfShort: boolean) => {
+  const handleEndSleep = (
+    sleepId: string,
+    endedAt: string,
+    openEarlyIfShort: boolean,
+    startedAt?: string
+  ) => {
     const prevEndedAt = sleepLogs.find((s) => s.id === sleepId)?.endedAt ?? null;
+    const patch: { startedAt?: string; endedAt: string } = { endedAt };
+    if (startedAt) patch.startedAt = startedAt;
     updateSleepMut.mutate(
-      { id: sleepId, patch: { endedAt } },
+      { id: sleepId, patch },
       {
         onSuccess: () => {
           if (openEarlyIfShort) {
@@ -296,7 +303,7 @@ export function DashboardPage({
               kind: 'ended_sleep',
               sleepId,
               prevEndedAt,
-              message: 'Woke up logged — schedule updated',
+              message: 'Wake logged',
             });
           }
         },

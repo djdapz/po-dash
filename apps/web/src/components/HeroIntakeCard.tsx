@@ -34,7 +34,7 @@ export function HeroIntakeCard({
     <article className="kpi-card kpi-hero card-highlight">
       <div className="kpi-header kpi-hero-header">
         <div className="kpi-hero-title-group">
-          <h2 className="kpi-label kpi-hero-label">Today&apos;s Intake (7 AM Cycle)</h2>
+          <h2 className="kpi-label kpi-hero-label">Today&apos;s Intake</h2>
         </div>
         <div className="kpi-hero-markers">
           <span className={badgeClass}>{pace.statusLabel}</span>
@@ -100,17 +100,14 @@ export function HeroIntakeCard({
 
       <div className="kpi-hero-goal-box">
         <div className="kpi-hero-goal-main">
-          <span className="kpi-hero-goal-label">Daily Goal</span>
+          <span className="kpi-hero-goal-label">Goal</span>
           <strong className="kpi-hero-goal-range">
             {formatVolRange(guideline.mlMin, guideline.mlMax, volUnit)}
           </strong>
           <span className="kpi-hero-goal-kcal">
             ({guideline.kcalMin}–{guideline.kcalMax} kcal)
+            {pace.densityLabel ? ` · ${pace.densityLabel}` : ''}
           </span>
-        </div>
-        <div className="kpi-hero-goal-sub">
-          {guideline.ageBand === '6+ mo' ? '6+ mo with solids' : '2–2.5 oz/lb, max 24–30 oz'} @ 20 cal/oz
-          {pace.densityLabel ? ` • Today: ${pace.densityLabel}` : ''}
         </div>
       </div>
     </article>

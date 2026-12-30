@@ -14,7 +14,7 @@ test('dashboard loads cleanly at mobile width without dream-feed column', async 
 
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Siena Feeding Overview' })).toBeVisible();
-  await expect(page.getByText("Today's Intake (7 AM Cycle)")).toBeVisible();
+  await expect(page.getByText("Today's Intake", { exact: true })).toBeVisible();
   await expect(page.getByText('Next Feed', { exact: true })).toBeVisible();
   await expect(page.getByText('3-Day Avg Intake')).toBeVisible();
   await expect(page.getByText('Latest Day % Held Down')).toHaveCount(0);
@@ -75,7 +75,6 @@ test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggle
   await expect(page.locator('.kpi-hero-adjusted')).toBeVisible();
   await expect(page.locator('.kpi-hero-adjusted')).toContainText('210 mL');
   await expect(page.locator('.kpi-hero-adjusted')).toContainText('adj (20 cal eq)');
-  await expect(page.getByText(/2–2\.5 oz\/lb, max 24–30 oz/)).toBeVisible();
   await expect(page.locator('.kpi-cal-marker.is-clock')).toHaveCount(0);
   await expect(page.getByText(/612–765 mL/).first()).toBeVisible();
   await expect(page.getByText(/414–517 kcal/).first()).toBeVisible();
@@ -84,7 +83,7 @@ test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggle
   await expect(page.getByText(/\+10 mL eq/)).toBeVisible();
   await expect(page.getByText(/21\.0 kcal\/oz avg \(20 & 22\)/)).toBeVisible();
   await expect(page.locator('.kpi-need-val')).toContainText(/@ 21 cal/);
-  await expect(page.locator('#next-feed-card .next-feed-meta')).toContainText(/@ 21 cal left to daily min/);
+  await expect(page.locator('#next-feed-card .next-feed-meta')).toContainText(/left to min/);
 
   // Toggle to oz and confirm both primary Fluid Digested and adjusted volume convert cleanly
   await page.getByRole('button', { name: 'oz', exact: true }).click();
@@ -280,7 +279,7 @@ test('predicts next feed timing, suggests +1 oz when bottles are finished, and p
   // Finish-rate +1 oz suggestion renders because she finished 100% of nearby 120 mL bottles
   const extraChip = card.getByRole('button', { name: /\+1 oz \(/ });
   await expect(extraChip).toBeVisible();
-  await expect(card.getByText(/Usually finishes bottles around/)).toBeVisible();
+  await expect(card.getByText(/Usually finishes ~/)).toBeVisible();
 
   // Tap +1 oz chip -> bottle switches from 135 mL (4.5 oz push target) to 165 mL, then tap +5 -> 170 mL
   await extraChip.click();
@@ -288,8 +287,8 @@ test('predicts next feed timing, suggests +1 oz when bottles are finished, and p
   await card.getByRole('button', { name: 'Increase suggested bottle by 5 ml' }).click();
   await expect(card.locator('.next-feed-vol-val')).toHaveText('170 mL');
 
-  // Tap Log This Feed -> navigates to /#/log pre-filled with 170 mL and removed feed timer stays absent
-  await card.getByRole('button', { name: /Log This Feed \(170 mL\)/ }).click();
+  // Tap Log 170 mL -> navigates to /#/log pre-filled with 170 mL and removed feed timer stays absent
+  await card.getByRole('button', { name: /Log 170 mL/ }).click();
   await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
   await expect(page.locator('#input-bottle-ml')).toHaveValue('170');
   await expect(page.getByText('Suggested 170 mL')).toBeVisible();
@@ -357,14 +356,14 @@ test('toggles Hungry now mode in NextFeedCard with waste-conscious early bottle 
   await card.getByRole('button', { name: 'Hungry now' }).click();
   await expect(card.getByText('Feed now')).toBeVisible();
   await expect(card.getByText('Early pour (less waste)')).toBeVisible();
-  await expect(card.locator('.next-feed-meta')).toContainText(/Target: 800 mL\/day/);
+  await expect(card.locator('.next-feed-meta')).toContainText(/mL left/);
   await expect(page.getByText(/Lurie/)).toHaveCount(0);
 
-  // Full bottle override switches bottle size up, then Log Early Feed pre-fills Log Feed
+  // Full bottle override switches bottle size up, then Log Early pre-fills Log Feed
   const fullOverrideBtn = card.getByRole('button', { name: /Full bottle \(/ });
   await expect(fullOverrideBtn).toBeVisible();
   await fullOverrideBtn.click();
   await expect(card.getByRole('button', { name: /Using full \(/ })).toBeVisible();
-  await card.getByRole('button', { name: /Log Early Feed \(/ }).click();
+  await card.getByRole('button', { name: /Log Early \(/ }).click();
   await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
 });
