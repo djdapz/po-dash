@@ -7,7 +7,7 @@ import {
 } from '@po/shared';
 import { formatClockTime, formatVol, type VolUnit } from '../../lib/format';
 
-type TrayKind = 'start_nap' | 'wake_up' | 'start_bedtime' | 'wake_day';
+type TrayKind = 'start_nap' | 'wake_up' | 'start_bedtime' | 'wake_day' | 'confirm_bedtime';
 
 interface RightNowCardProps {
   schedule: ComputedDailySchedule;
@@ -44,12 +44,21 @@ export function RightNowCard({
 }: RightNowCardProps) {
   const [tray, setTray] = useState<TrayKind | null>(null);
   const [offsetMin, setOffsetMin] = useState<number>(0);
+  const [bedtimeShiftMin, setBedtimeShiftMin] = useState<number>(0);
 
   const rn = schedule.rightNow;
   const activeSleep = schedule.activeSleepLog;
 
   const confirmTray = () => {
     if (!tray) return;
+    if (tray === 'confirm_bedtime') {
+      const baseMs = rn.assumedSleepStartIso ? Date.parse(rn.assumedSleepStartIso) : Date.now();
+      const clampedMs = Math.min(Date.now(), baseMs + bedtimeShiftMin * 60_000);
+      onCreateSleep('night', new Date(clampedMs).toISOString());
+      setTray(null);
+      setBedtimeShiftMin(0);
+      return;
+    }
     const atIso = new Date(Date.now() - offsetMin * 60_000).toISOString();
     if (tray === 'start_nap') {
       onCreateSleep('nap', atIso);
@@ -77,6 +86,7 @@ export function RightNowCard({
   const openTray = (kind: TrayKind) => {
     setTray(kind);
     setOffsetMin(0);
+    setBedtimeShiftMin(0);
   };
 
   // Early-wake panel only appears when explicitly triggered from Napping or right after confirming a short nap wake
@@ -267,6 +277,7 @@ export function RightNowCard({
   const trayMeta: Record<TrayKind, { label: string; confirm: string; btnCls: string }> = {
     start_nap: { label: 'Started nap', confirm: 'Confirm nap start', btnCls: 'sched-btn-sleep' },
     start_bedtime: { label: 'Fell asleep', confirm: 'Start night sleep', btnCls: 'sched-btn-sleep' },
+    confirm_bedtime: { label: 'Fell asleep at', confirm: 'Confirm asleep', btnCls: 'sched-btn-sleep' },
     wake_up: { label: 'Woke up', confirm: 'Confirm woke up', btnCls: 'sched-btn-primary' },
     wake_day: { label: 'Woke for the day', confirm: 'Start today’s plan', btnCls: 'sched-btn-primary' },
   };
@@ -299,7 +310,67 @@ export function RightNowCard({
         </div>
       </div>
 
-      {tray ? (
+      {tray === 'confirm_bedtime' ? (
+        <div className="sched-tray">
+          <div className="sched-editor-row">
+            <span className="sched-tray-label">Fell asleep at</span>
+            <div className="sched-stepper">
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="15 minutes earlier"
+                disabled={isBusy}
+                onClick={() => setBedtimeShiftMin((m) => m - 15)}
+              >
+                −15
+              </button>
+              <span className="sched-stepper-val">
+                {formatClockTime(
+                  new Date(
+                    Math.min(
+                      Date.now(),
+                      (rn.assumedSleepStartIso ? Date.parse(rn.assumedSleepStartIso) : Date.now()) +
+                        bedtimeShiftMin * 60_000
+                    )
+                  ).toISOString(),
+                  timeZone
+                )}
+              </span>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="15 minutes later"
+                disabled={
+                  isBusy ||
+                  (rn.assumedSleepStartIso ? Date.parse(rn.assumedSleepStartIso) : Date.now()) +
+                    (bedtimeShiftMin + 15) * 60_000 >
+                    Date.now()
+                }
+                onClick={() => setBedtimeShiftMin((m) => m + 15)}
+              >
+                +15
+              </button>
+            </div>
+          </div>
+          <div className="sched-confirm-row">
+            <button
+              type="button"
+              className="sched-btn sched-btn-secondary"
+              onClick={() => setTray(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="sched-btn sched-btn-sleep"
+              disabled={isBusy}
+              onClick={confirmTray}
+            >
+              Confirm asleep
+            </button>
+          </div>
+        </div>
+      ) : tray ? (
         <div className="sched-tray">
           <div className="sched-tray-head">
             <span className="sched-tray-label">{trayMeta[tray].label}</span>
@@ -390,13 +461,24 @@ export function RightNowCard({
               >
                 Woke for the Day
               </button>
-              <button
-                type="button"
-                className="sched-btn sched-btn-secondary"
-                onClick={() => onStartFeed(schedule.nextFeedTargetMl)}
-              >
-                Log Night Feed
-              </button>
+              {rn.isAssumed ? (
+                <button
+                  type="button"
+                  className="sched-btn sched-btn-sleep"
+                  disabled={isBusy}
+                  onClick={() => openTray('confirm_bedtime')}
+                >
+                  Confirm Bedtime
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="sched-btn sched-btn-secondary"
+                  onClick={() => onStartFeed(schedule.nextFeedTargetMl)}
+                >
+                  Log Night Feed
+                </button>
+              )}
             </>
           )}
         </div>

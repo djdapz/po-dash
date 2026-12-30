@@ -52,6 +52,7 @@ export function TodayScheduleCard({
 }: TodayScheduleCardProps) {
   const [filter, setFilter] = useState<'full' | 'feeds'>('full');
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
+  const [assumedShiftMin, setAssumedShiftMin] = useState<number>(0);
   const [catchUpMode, setCatchUpMode] = useState<'woke' | 'napping' | 'day_start'>('woke');
   const [catchUpOffsetMin, setCatchUpOffsetMin] = useState<number>(0);
 
@@ -107,10 +108,153 @@ export function TodayScheduleCard({
     if (expandedRowId !== row.id) return null;
 
     if (row.status === 'assumed') {
+      const baseStartMs = Date.parse(row.startIso);
+      const baseEndMs = Date.parse(row.endIso);
+      const maxStartMs = Date.now();
+      const shiftedStartMs = Math.min(maxStartMs, baseStartMs + assumedShiftMin * 60_000);
+      const shiftedStartIso = new Date(shiftedStartMs).toISOString();
+
+      if (row.isBedtime) {
+        return (
+          <div className="sched-tl-editor">
+            <div className="sched-editor-row">
+              <span className="sched-tray-label">Fell asleep at</span>
+              <div className="sched-stepper">
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="15 minutes earlier"
+                  disabled={isBusy}
+                  onClick={() => setAssumedShiftMin((m) => m - 15)}
+                >
+                  −15
+                </button>
+                <span className="sched-stepper-val">{formatClockTime(shiftedStartIso, timeZone)}</span>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="15 minutes later"
+                  disabled={isBusy || baseStartMs + (assumedShiftMin + 15) * 60_000 > maxStartMs}
+                  onClick={() => setAssumedShiftMin((m) => m + 15)}
+                >
+                  +15
+                </button>
+              </div>
+            </div>
+            <div className="sched-editor-actions">
+              <button
+                type="button"
+                className="sched-btn sched-btn-sleep"
+                disabled={isBusy}
+                onClick={() => {
+                  onCreateSleep('night', shiftedStartIso, null);
+                  setAssumedShiftMin(0);
+                  setExpandedRowId(null);
+                }}
+              >
+                Confirm asleep
+              </button>
+              <button
+                type="button"
+                className="sched-btn sched-btn-secondary"
+                onClick={() => {
+                  setAssumedShiftMin(0);
+                  setExpandedRowId(null);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        );
+      }
+
+      const isActiveAssumedNap = row.id.startsWith('assumed-active-nap-');
+      if (isActiveAssumedNap) {
+        return (
+          <div className="sched-tl-editor">
+            <div className="sched-editor-row">
+              <span className="sched-tray-label">Fell asleep at</span>
+              <div className="sched-stepper">
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="15 minutes earlier"
+                  disabled={isBusy}
+                  onClick={() => setAssumedShiftMin((m) => m - 15)}
+                >
+                  −15
+                </button>
+                <span className="sched-stepper-val">{formatClockTime(shiftedStartIso, timeZone)}</span>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="15 minutes later"
+                  disabled={isBusy || baseStartMs + (assumedShiftMin + 15) * 60_000 > maxStartMs}
+                  onClick={() => setAssumedShiftMin((m) => m + 15)}
+                >
+                  +15
+                </button>
+              </div>
+            </div>
+            <div className="sched-editor-actions">
+              <button
+                type="button"
+                className="sched-btn sched-btn-sleep"
+                disabled={isBusy}
+                onClick={() => {
+                  onCreateSleep('nap', shiftedStartIso, null);
+                  setAssumedShiftMin(0);
+                  setExpandedRowId(null);
+                }}
+              >
+                Confirm napping
+              </button>
+              <button
+                type="button"
+                className="sched-btn sched-btn-secondary"
+                onClick={() => {
+                  setAssumedShiftMin(0);
+                  setExpandedRowId(null);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        );
+      }
+
+      const shiftedEndIso = new Date(baseEndMs + assumedShiftMin * 60_000).toISOString();
+      const startClock = formatClockTime(shiftedStartIso, timeZone);
+      const endClock = formatClockTime(shiftedEndIso, timeZone);
       return (
         <div className="sched-tl-editor">
-          <div className="sched-tray-label">
-            This nap wasn&apos;t logged — confirm as planned or mark skipped.
+          <div className="sched-editor-row">
+            <span className="sched-tray-label">Nap window</span>
+            <div className="sched-stepper">
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="Shift nap 15 minutes earlier"
+                disabled={isBusy}
+                onClick={() => setAssumedShiftMin((m) => m - 15)}
+              >
+                −15
+              </button>
+              <span className="sched-stepper-val">
+                {startClock.replace(':00 ', ' ')}–{endClock.replace(':00 ', ' ')}
+              </span>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="Shift nap 15 minutes later"
+                disabled={isBusy}
+                onClick={() => setAssumedShiftMin((m) => m + 15)}
+              >
+                +15
+              </button>
+            </div>
           </div>
           <div className="sched-editor-actions">
             <button
@@ -118,18 +262,75 @@ export function TodayScheduleCard({
               className="sched-btn sched-btn-good"
               disabled={isBusy}
               onClick={() => {
-                onCreateSleep('nap', row.startIso, row.endIso);
+                onCreateSleep('nap', shiftedStartIso, shiftedEndIso);
+                setAssumedShiftMin(0);
                 setExpandedRowId(null);
               }}
             >
-              Confirm as logged
+              Confirm nap
+            </button>
+            <button
+              type="button"
+              className="sched-btn sched-btn-secondary"
+              onClick={() => {
+                setAssumedShiftMin(0);
+                setExpandedRowId(null);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (row.sleepLog && row.sleepLog.kind === 'night') {
+      const night = row.sleepLog;
+      const startClock = formatClockTime(night.startedAt, timeZone);
+      return (
+        <div className="sched-tl-editor">
+          <div className="sched-editor-row">
+            <span className="sched-tray-label">Fell asleep at</span>
+            <div className="sched-stepper">
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="Shift bedtime 15 minutes earlier"
+                disabled={isBusy}
+                onClick={() => shiftSleep(night, -15)}
+              >
+                −15
+              </button>
+              <span className="sched-stepper-val">{startClock}</span>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="Shift bedtime 15 minutes later"
+                disabled={isBusy || Date.parse(night.startedAt) + 15 * 60_000 > Date.now()}
+                onClick={() => shiftSleep(night, 15)}
+              >
+                +15
+              </button>
+            </div>
+          </div>
+          <div className="sched-editor-actions">
+            <button
+              type="button"
+              className="sched-btn sched-btn-danger"
+              disabled={isBusy}
+              onClick={() => {
+                onDeleteSleep(night);
+                setExpandedRowId(null);
+              }}
+            >
+              Delete bedtime
             </button>
             <button
               type="button"
               className="sched-btn sched-btn-secondary"
               onClick={() => setExpandedRowId(null)}
             >
-              Dismiss
+              Done
             </button>
           </div>
         </div>
@@ -533,7 +734,9 @@ export function TodayScheduleCard({
           }
 
           const isExpandable =
-            isAssumed || isProj || Boolean(row.sleepLog && row.sleepLog.kind === 'nap');
+            isAssumed ||
+            isProj ||
+            Boolean(row.sleepLog && (row.sleepLog.kind === 'nap' || row.sleepLog.kind === 'night'));
           const valueLabel = row.projectedMl
             ? `~${formatVol(row.projectedMl, volUnit)}`
             : row.isBedtime && isProj
@@ -569,7 +772,10 @@ export function TodayScheduleCard({
                   type="button"
                   className={`sched-tl-row sched-tl-row-btn${isPast ? ' is-past' : ''}`}
                   aria-expanded={expandedRowId === row.id}
-                  onClick={() => setExpandedRowId((cur) => (cur === row.id ? null : row.id))}
+                  onClick={() => {
+                    setAssumedShiftMin(0);
+                    setExpandedRowId((cur) => (cur === row.id ? null : row.id));
+                  }}
                 >
                   <span className="sched-tl-time">{timeLabel}</span>
                   <span className="sched-tl-dot-col">

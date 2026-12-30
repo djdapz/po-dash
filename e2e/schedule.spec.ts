@@ -97,3 +97,40 @@ test('omits PO and bottle hardware text from unified Today\'s Schedule rows', as
   await expect(scheduleCard.getByText(/Narrow/)).toHaveCount(0);
   await expect(scheduleCard.getByText(/\bPO\b/)).toHaveCount(0);
 });
+
+test('confirms assumed Night Sleep as open bedtime with editable time (never creates a nap)', async ({ page }) => {
+  // Set today to 10:15 PM Chicago regardless of when CI runs
+  const todayChicago = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Chicago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const tenFifteenPm = new Date(`${todayChicago}T22:15:00-06:00`);
+  await page.clock.setFixedTime(tenFifteenPm);
+
+  await page.goto('/');
+  const rightNow = page.getByLabel('Right now sleep and wake status');
+  await expect(rightNow.getByText('Asleep for the night')).toBeVisible();
+  await expect(rightNow.getByText('Assumed', { exact: true })).toBeVisible();
+
+  // Open assumed Night Sleep row in Today's Schedule, shift −15m, and confirm asleep
+  const scheduleCard = page.getByLabel("Today's schedule");
+  await scheduleCard.getByRole('button', { name: /Night Sleep/ }).click();
+  await expect(scheduleCard.getByText('Fell asleep at')).toBeVisible();
+  await scheduleCard.getByRole('button', { name: '15 minutes earlier' }).click();
+  await scheduleCard.getByRole('button', { name: 'Confirm asleep' }).click();
+
+  // Remains Asleep for the night, Assumed tag clears, and backend has 1 open night sleep (zero naps)
+  await expect(rightNow.getByText('Asleep for the night')).toBeVisible();
+  await expect(rightNow.getByText('Assumed', { exact: true })).toHaveCount(0);
+
+  const sleepRes = await page.request.get('/api/sleep?days=7');
+  expect(sleepRes.ok()).toBe(true);
+  const { sleepLogs } = (await sleepRes.json()) as {
+    sleepLogs: Array<{ kind: string; endedAt: string | null }>;
+  };
+  expect(sleepLogs.length).toBe(1);
+  expect(sleepLogs[0].kind).toBe('night');
+  expect(sleepLogs[0].endedAt).toBeNull();
+});
