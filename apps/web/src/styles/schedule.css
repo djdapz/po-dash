@@ -511,12 +511,18 @@
   width: 100%;
   background: var(--bg-subtle);
   border-radius: var(--radius-sm);
-  display: flex;
   overflow: hidden;
 }
 
 .sched-strip-seg {
-  height: 100%;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-shadow: inset 1px 0 0 var(--bg-surface);
+}
+
+.sched-strip-seg:first-child {
+  box-shadow: none;
 }
 
 .sched-strip-seg.is-eat {
@@ -533,10 +539,6 @@
 
 .sched-strip-seg.is-proj {
   opacity: 0.36;
-}
-
-.sched-strip-seg + .sched-strip-seg {
-  border-left: 1px solid var(--bg-surface);
 }
 
 .sched-strip-now {

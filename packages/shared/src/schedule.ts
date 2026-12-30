@@ -1544,11 +1544,104 @@ export function computeDailySchedule({
     projectedOvernightMl += projectedOvernightRemainingMl;
   }
 
-  // Always keep final timeline strictly chronological (fixes post-midnight feeds sorting above 8 PM Night Sleep!)
+  // Always keep timeline sorted before deriving default untracked daytime Play windows
   timeline.sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso));
 
+  // Derive past daytime Play rows for untracked awake gaps between feeds & naps
+  const nightRow = timeline.find(
+    (r) => r.id.startsWith('now-night-') || r.id === 'now-night-assumed'
+  );
+  const nightBoundaryMs = nightRow ? Date.parse(nightRow.startIso) : Infinity;
+  const daytimeCutMs = Math.min(nowMs, nightBoundaryMs);
+  const daytimeAnchors = timeline.filter((r) => {
+    if (r.status === 'proj' || r.isNightFeed || r.isBedtime) return false;
+    if (r.id.startsWith('morning-sleep-')) return false;
+    const sMs = Date.parse(r.startIso);
+    return sMs < daytimeCutMs;
+  });
+
+  if (daytimeAnchors.length > 0) {
+    const firstAnchorStartMs = Date.parse(daytimeAnchors[0].startIso);
+    const startBaseMs =
+      actualMorningWakeMs !== null
+        ? Math.min(actualMorningWakeMs, firstAnchorStartMs)
+        : firstAnchorStartMs;
+    let cursorMs = startBaseMs;
+    let wakeAnchorMs = startBaseMs;
+    let prevKind: 'wake' | 'eat' | 'play' | 'sleep' = 'wake';
+    let pastPlayIdx = 1;
+    const pastPlayRows: ScheduleTimelineRow[] = [];
+
+    for (const row of daytimeAnchors) {
+      const rowStartMs = Date.parse(row.startIso);
+      const rowEndMs = Date.parse(row.endIso);
+      const gapStartMs = cursorMs;
+      const gapEndMs = Math.min(rowStartMs, daytimeCutMs);
+      const gapMin = Math.round((gapEndMs - gapStartMs) / 60_000);
+      // Skip tiny diaper/bottle-prep transitions (<25m) right after waking from a nap before eating
+      const minGap = prevKind === 'sleep' && row.kind === 'eat' ? 25 : 15;
+
+      if (row.kind !== 'play' && gapMin >= minGap) {
+        const totalWakeMin =
+          row.kind === 'sleep'
+            ? Math.round((gapEndMs - wakeAnchorMs) / 60_000)
+            : gapMin;
+        const detail =
+          row.kind === 'sleep' && totalWakeMin > gapMin + 5
+            ? `${formatScheduleDuration(totalWakeMin)} wake window`
+            : `${formatMinutesShort(localMinOfDay(gapStartMs, tz))}–${formatMinutesShort(localMinOfDay(gapEndMs, tz))}`;
+        pastPlayRows.push({
+          id: `past-play-${pastPlayIdx++}`,
+          kind: 'play',
+          status: 'past',
+          startIso: new Date(gapStartMs).toISOString(),
+          endIso: new Date(gapEndMs).toISOString(),
+          title: 'Play',
+          detail,
+          durationMin: gapMin,
+        });
+      }
+
+      if (rowEndMs > cursorMs) {
+        cursorMs = rowEndMs;
+        prevKind = row.kind;
+      }
+      if (row.kind === 'sleep') {
+        wakeAnchorMs = Math.max(wakeAnchorMs, rowEndMs);
+      }
+    }
+
+    // If already in evening night_sleep, fill any final pre-bedtime play stretch before nightBoundaryMs
+    if (nightBoundaryMs < Infinity && prevKind !== 'play') {
+      const finalGapMin = Math.round((nightBoundaryMs - cursorMs) / 60_000);
+      if (finalGapMin >= 15) {
+        const totalWakeMin = Math.round((nightBoundaryMs - wakeAnchorMs) / 60_000);
+        pastPlayRows.push({
+          id: `past-play-${pastPlayIdx++}`,
+          kind: 'play',
+          status: 'past',
+          startIso: new Date(cursorMs).toISOString(),
+          endIso: new Date(nightBoundaryMs).toISOString(),
+          title: 'Play',
+          detail:
+            totalWakeMin > finalGapMin + 5
+              ? `${formatScheduleDuration(totalWakeMin)} wake window`
+              : `${formatMinutesShort(localMinOfDay(cursorMs, tz))}–${formatMinutesShort(localMinOfDay(nightBoundaryMs, tz))}`,
+          durationMin: finalGapMin,
+        });
+      }
+    }
+
+    timeline.push(...pastPlayRows);
+    timeline.sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso));
+  }
+
   const dayStartIso = new Date(
-    timeline.length ? Math.min(effectiveDayStartMs, Date.parse(timeline[0].startIso)) : effectiveDayStartMs
+    timeline.length
+      ? actualMorningWakeMs !== null
+        ? Math.min(actualMorningWakeMs, Date.parse(timeline[0].startIso))
+        : Date.parse(timeline[0].startIso)
+      : effectiveDayStartMs
   ).toISOString();
   const dayEndIso = new Date(
     timeline.length

@@ -1077,20 +1077,21 @@ export function TodayScheduleCard({
         </button>
       </div>
 
-      {/* Slim proportional Eat / Play / Sleep rhythm strip */}
+      {/* Slim proportional Eat / Play / Sleep rhythm strip (true wall-clock positions) */}
       <div className="sched-strip-wrap">
         <div className="sched-strip" aria-hidden="true">
           {schedule.timeline.map((r) => {
             const s = Math.max(stripStartMs, Date.parse(r.startIso));
             const e = Math.min(stripEndMs, Date.parse(r.endIso));
             if (e <= s) return null;
-            const w = ((e - s) / stripSpanMs) * 100;
+            const leftPct = ((s - stripStartMs) / stripSpanMs) * 100;
+            const widthPct = ((e - s) / stripSpanMs) * 100;
             const projCls = r.status === 'proj' || r.status === 'assumed' ? ' is-proj' : '';
             return (
               <div
                 key={`strip-${r.id}`}
                 className={`sched-strip-seg is-${r.kind}${projCls}`}
-                style={{ width: `${w.toFixed(2)}%` }}
+                style={{ left: `${leftPct.toFixed(2)}%`, width: `${widthPct.toFixed(2)}%` }}
               />
             );
           })}
@@ -1251,7 +1252,9 @@ export function TodayScheduleCard({
                   ? 'Sleeping'
                   : 'Active'
                 : row.status === 'past'
-                  ? 'Logged'
+                  ? row.kind === 'play'
+                    ? 'Play'
+                    : 'Logged'
                   : row.kind === 'eat'
                     ? 'Eat'
                     : row.kind === 'play'

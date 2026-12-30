@@ -525,4 +525,30 @@ describe('@po/shared daily schedule GPS', () => {
     assert.equal(snackSched.nextFeedTargetMl, baseSched.nextFeedTargetMl);
     assert.equal(snackSched.projectedTotalMl, baseSched.projectedTotalMl);
   });
+
+  it('derives past Play windows for untracked daytime awake gaps while skipping brief post-nap bottle transitions', () => {
+    const f1 = makeFeed('00000000-0000-4000-8000-000000000201', '2026-12-30T08:31:00-06:00', '2026-12-30', 120, 25);
+    const f2 = makeFeed('00000000-0000-4000-8000-000000000202', '2026-12-30T11:07:00-06:00', '2026-12-30', 123, 25);
+    const f3 = makeFeed('00000000-0000-4000-8000-000000000203', '2026-12-30T14:02:00-06:00', '2026-12-30', 76, 0);
+    const n1 = makeSleep('00000000-0000-4000-8000-000000000211', 'nap', '2026-12-30', '2026-12-30T10:00:00-06:00', '2026-12-30T10:57:00-06:00');
+    const n2 = makeSleep('00000000-0000-4000-8000-000000000212', 'nap', '2026-12-30', '2026-12-30T12:56:00-06:00', '2026-12-30T13:46:00-06:00');
+    const { feeds, daily } = computeFeedAndDailyMetrics([f1, f2, f3]);
+
+    const sched = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [n1, n2],
+      daily,
+      now: new Date('2026-12-30T16:03:00-06:00'),
+    });
+
+    const pastPlays = sched.timeline.filter((r) => r.kind === 'play' && r.status === 'past');
+    assert.equal(pastPlays.length, 3, `Expected 3 past Play windows, got ${pastPlays.length}`);
+    assert.equal(pastPlays[0].durationMin, 64); // 8:56 -> 10:00
+    assert.equal(pastPlays[0].detail, '1h 29m wake window');
+    assert.equal(pastPlays[1].durationMin, 84); // 11:32 -> 12:56
+    assert.equal(pastPlays[1].detail, '1h 59m wake window');
+    assert.equal(pastPlays[2].durationMin, 48); // 2:27 -> 3:15
+    assert.equal(pastPlays[2].detail, '1h 29m wake window');
+  });
 });
