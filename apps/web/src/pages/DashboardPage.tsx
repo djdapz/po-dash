@@ -186,6 +186,26 @@ export function DashboardPage({
     );
   };
 
+  const handleCompleteAssumedNap = (
+    startedAt: string,
+    endedAt: string,
+    openEarlyIfShort: boolean
+  ) => {
+    createSleepMut.mutate(
+      { kind: 'nap', startedAt, endedAt },
+      {
+        onSuccess: () => {
+          if (openEarlyIfShort) {
+            setPreviewEarlyPlan('A');
+            setEarlyWakeOpen(true);
+          } else {
+            setToast({ kind: 'notice', message: 'Nap logged — schedule updated' });
+          }
+        },
+      }
+    );
+  };
+
   const handleUpdateSleep = (id: string, patch: { startedAt?: string; endedAt?: string | null }) => {
     updateSleepMut.mutate(
       { id, patch },
@@ -289,6 +309,7 @@ export function DashboardPage({
               onChangePreviewPlan={setPreviewEarlyPlan}
               onCreateSleep={handleCreateSleep}
               onEndSleep={handleEndSleep}
+              onCompleteAssumedNap={handleCompleteAssumedNap}
               onOpenCatchUp={() => setCatchUpOpen(true)}
               onStartFeed={(bottleMl) => onStartNextFeed({ bottleMl })}
             />

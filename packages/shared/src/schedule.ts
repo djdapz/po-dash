@@ -281,6 +281,8 @@ export interface ScheduleRightNow {
   awakeMinutes: number;
   targetWakeWindowMin: number;
   asleepMinutes: number;
+  isAssumed: boolean;
+  assumedSleepStartIso: string | null;
 }
 
 export interface IdealDayPreviewRow {
@@ -452,6 +454,7 @@ export function computeDailySchedule({
   feeds,
   sleepLogs,
   daily,
+  guideline = null,
   now = new Date(),
   previewEarlyPlan = 'A',
 }: ComputeDailyScheduleParams): ComputedDailySchedule {
@@ -487,12 +490,19 @@ export function computeDailySchedule({
     .filter((s) => !s.deletedAt)
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
 
-  // Determine live phase from open sleep logs
-  const openSleeps = activeSleeps.filter((s) => s.endedAt === null && s.kind !== 'day_wake');
+  // Determine live phase from non-stale open sleep logs
+  const MAX_OPEN_NIGHT_MS = 16 * 3600_000;
+  const MAX_OPEN_NAP_MS = 5 * 3600_000;
+  const openSleeps = activeSleeps.filter((s) => {
+    if (s.endedAt !== null || s.kind === 'day_wake') return false;
+    const ageMs = nowMs - Date.parse(s.startedAt);
+    if (s.kind === 'night' && ageMs > MAX_OPEN_NIGHT_MS) return false;
+    if (s.kind === 'nap' && ageMs > MAX_OPEN_NAP_MS) return false;
+    return true;
+  });
   const openNight = [...openSleeps].reverse().find((s) => s.kind === 'night') ?? null;
   const openNap = [...openSleeps].reverse().find((s) => s.kind === 'nap') ?? null;
   const activeSleepLog: SleepLog | null = openNight ?? openNap ?? null;
-  const phase: SchedulePhase = openNight ? 'night_sleep' : openNap ? 'napping' : 'awake';
 
   // Today's cycle feeds sorted chronologically
   const allSortedFeeds = [...feeds].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
@@ -619,43 +629,176 @@ export function computeDailySchedule({
   // Sort logged rows chronologically
   timeline.sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso));
 
-  // If awake with daytime feeds already logged but NO naps logged at all, insert assumed Nap 1 for easy 1-tap confirm/edit
   const completedDaytimeNaps = todayNaps.filter((n) => n.endedAt !== null);
-  const ww1 = computeWakeWindowMin(settings, 0, false);
   const wwLast = computeWakeWindowMin(settings, 3, true);
 
-  if (
-    phase === 'awake' &&
-    completedDaytimeNaps.length === 0 &&
-    !openNap &&
-    firstDayFeed &&
-    nowMs > effectiveDayStartMs + (ww1 + 45) * 60_000
-  ) {
-    const assumedStart = roundTo5Min(effectiveDayStartMs + ww1 * 60_000);
-    const assumedEnd = Math.min(roundTo5Min(assumedStart + 75 * 60_000), nowMs - 10 * 60_000);
-    if (assumedEnd - assumedStart >= 30 * 60_000) {
-      timeline.push({
-        id: `assumed-nap-1`,
-        kind: 'sleep',
-        status: 'assumed',
-        startIso: new Date(assumedStart).toISOString(),
-        endIso: new Date(assumedEnd).toISOString(),
-        title: 'Nap 1',
-        detail: 'On rails · tap to confirm or edit',
-        durationMin: Math.round((assumedEnd - assumedStart) / 60_000),
-      });
-      timeline.sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso));
+  // Automatic night_sleep assumption when past bedtime (or early morning before wake target)
+  let isAssumedNight = false;
+  let assumedNightStartMs = asleepTargetMs;
+  if (!openNight && !openNap) {
+    const postBedtimeDayWake = todayDayWake && Date.parse(todayDayWake.startedAt) >= asleepTargetMs - 15 * 60_000;
+    const postBedtimeNapEnd = completedDaytimeNaps.some(
+      (n) => n.endedAt && Date.parse(n.endedAt) >= asleepTargetMs - 15 * 60_000 && nowMs - Date.parse(n.endedAt) < 90 * 60_000
+    );
+    const hasPostBedtimeWakeActivity = Boolean(postBedtimeDayWake || postBedtimeNapEnd);
+
+    const bedtimeFeeds = todayFeeds.filter((f) => {
+      const m = Date.parse(f.startedAt);
+      return m >= lastFeedTargetMs - 60 * 60_000 && m <= asleepTargetMs + 60 * 60_000;
+    });
+    const hasBedtimeFeed = bedtimeFeeds.length > 0;
+    const isPastBedtimeAuto =
+      !hasPostBedtimeWakeActivity &&
+      (nowMs >= asleepTargetMs + settings.bedtimeFlexMin * 60_000 ||
+        (nowMs >= asleepTargetMs && hasBedtimeFeed));
+    const isEarlyMorningPreWake =
+      nowMs < dayWakeTargetMs &&
+      !todayDayWake &&
+      !todayFeeds.some((f) => Date.parse(f.startedAt) >= wallClockMs(cycleDate, dayStartHour * 60, tz));
+
+    if (isPastBedtimeAuto || isEarlyMorningPreWake) {
+      isAssumedNight = true;
+      assumedNightStartMs = isPastBedtimeAuto
+        ? hasBedtimeFeed
+          ? Date.parse(bedtimeFeeds[bedtimeFeeds.length - 1].startedAt) + asleepOffsetMs
+          : asleepTargetMs
+        : wallClockMs(prevCycleDate, settings.asleepMin, tz);
     }
   }
 
-  // Last wake timestamp (completed nap end, day_wake, or assumed nap end)
-  const completedWakeCandidates: number[] = [];
+  // Compute binding wake-cap helper
+  const computeWakeCap = (napStartMs: number, referenceFeedMs: number | null) => {
+    const candidates: Array<{ ms: number; reason: WakeCapReason }> = [
+      { ms: napStartMs + settings.maxNapMin * 60_000, reason: 'max_nap' },
+      { ms: lastFeedTargetMs - wwLast * 60_000, reason: 'bedtime_buffer' },
+    ];
+    if (referenceFeedMs !== null) {
+      candidates.push({ ms: referenceFeedMs + settings.maxFeedGapMin * 60_000, reason: 'feed_cap' });
+    }
+    candidates.sort((a, b) => a.ms - b.ms);
+    return candidates[0];
+  };
+
+  // Daytime feed-anchored + clock-advancing "on rails" nap assumption
+  let assumedNapCount = 0;
+  let assumedActiveNapStartMs: number | null = null;
+  let assumedActiveNapNumber = 1;
+  let railCursorMs = effectiveDayStartMs;
+  const daytimePrimaryFeeds = todayFeeds.filter(
+    (f) => !isSnoozeOrNightFeed(f) && !isCarryOverContinuation(f)
+  );
+  const hasOverlappingLoggedNap = (aMs: number, bMs: number) =>
+    completedDaytimeNaps.some((n) => {
+      const s = Date.parse(n.startedAt);
+      const e = n.endedAt ? Date.parse(n.endedAt) : s;
+      return e > aMs && s < bMs;
+    });
+
+  if (!openNight && !openNap && !isAssumedNight) {
+    // Step A: fill unlogged gaps between morning start / logged daytime feeds
+    let prevAnchorMs = effectiveDayStartMs;
+    let lastKnownFeedMs: number | null = null;
+    for (const f of daytimePrimaryFeeds) {
+      const fMs = Date.parse(f.startedAt);
+      const ww = computeWakeWindowMin(settings, completedDaytimeNaps.length + assumedNapCount, false);
+      if (!hasOverlappingLoggedNap(prevAnchorMs, fMs) && fMs - prevAnchorMs >= (ww + 30) * 60_000) {
+        const napStart = roundTo5Min(prevAnchorMs + ww * 60_000);
+        const napEnd = roundTo5Min(Math.min(fMs, napStart + 90 * 60_000));
+        if (napEnd - napStart >= 25 * 60_000 && napEnd <= nowMs) {
+          assumedNapCount++;
+          timeline.push({
+            id: `assumed-nap-${assumedNapCount}`,
+            kind: 'sleep',
+            status: 'assumed',
+            startIso: new Date(napStart).toISOString(),
+            endIso: new Date(napEnd).toISOString(),
+            title: `Nap ${completedDaytimeNaps.length + assumedNapCount}`,
+            detail: 'On rails · tap to confirm or edit',
+            durationMin: Math.round((napEnd - napStart) / 60_000),
+          });
+        }
+      }
+      prevAnchorMs = Math.max(prevAnchorMs, fMs);
+      lastKnownFeedMs = fMs;
+      const napAfterFeed = completedDaytimeNaps
+        .filter((n) => n.endedAt && Date.parse(n.endedAt) > fMs)
+        .sort((a, b) => Date.parse(a.endedAt!) - Date.parse(b.endedAt!))[0];
+      if (napAfterFeed?.endedAt && Date.parse(napAfterFeed.endedAt) > prevAnchorMs) {
+        prevAnchorMs = Date.parse(napAfterFeed.endedAt);
+      }
+    }
+
+    // Ensure prevAnchorMs includes the latest completed logged nap
+    for (const n of completedDaytimeNaps) {
+      if (n.endedAt && Date.parse(n.endedAt) > prevAnchorMs) {
+        prevAnchorMs = Date.parse(n.endedAt);
+      }
+    }
+
+    // Step B: advance forward along ideal schedule up to nowMs if nothing newer was logged
+    let guard = 0;
+    let refFeedMs = lastKnownFeedMs ?? lastFeedStartMs;
+    while (
+      guard++ < 5 &&
+      prevAnchorMs < nowMs &&
+      (lastFeedTargetMs - prevAnchorMs) / 60_000 > wwLast + 25
+    ) {
+      const napIdx = completedDaytimeNaps.length + assumedNapCount;
+      const ww = computeWakeWindowMin(settings, napIdx, false);
+      const napDownMs = roundTo5Min(prevAnchorMs + ww * 60_000);
+      const binding = computeWakeCap(napDownMs, refFeedMs);
+      const plannedEndMs = roundTo5Min(
+        Math.max(napDownMs + 30 * 60_000, Math.min(napDownMs + 75 * 60_000, binding.ms))
+      );
+
+      if (nowMs < napDownMs + 20 * 60_000) {
+        break;
+      }
+      if (nowMs >= napDownMs + 20 * 60_000 && nowMs < plannedEndMs) {
+        assumedActiveNapStartMs = napDownMs;
+        assumedActiveNapNumber = napIdx + 1;
+        break;
+      }
+      assumedNapCount++;
+      timeline.push({
+        id: `assumed-nap-${assumedNapCount}`,
+        kind: 'sleep',
+        status: 'assumed',
+        startIso: new Date(napDownMs).toISOString(),
+        endIso: new Date(plannedEndMs).toISOString(),
+        title: `Nap ${napIdx + 1}`,
+        detail: 'On rails · tap to confirm or edit',
+        durationMin: Math.round((plannedEndMs - napDownMs) / 60_000),
+      });
+      prevAnchorMs = plannedEndMs;
+      if (refFeedMs === null || plannedEndMs - refFeedMs >= 120 * 60_000) {
+        refFeedMs = plannedEndMs;
+      }
+    }
+
+    railCursorMs = prevAnchorMs;
+    timeline.sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso));
+  }
+
+  const phase: SchedulePhase =
+    openNight || isAssumedNight
+      ? 'night_sleep'
+      : openNap || assumedActiveNapStartMs !== null
+        ? 'napping'
+        : 'awake';
+
+  // Last wake timestamp (completed nap end, day_wake, assumed nap end, or latest daytime primary feed)
+  const completedWakeCandidates: number[] = [railCursorMs];
   if (actualMorningWakeMs !== null) completedWakeCandidates.push(actualMorningWakeMs);
   for (const n of completedDaytimeNaps) {
     if (n.endedAt) completedWakeCandidates.push(Date.parse(n.endedAt));
   }
-  const assumedNap = timeline.find((r) => r.status === 'assumed');
-  if (assumedNap) completedWakeCandidates.push(Date.parse(assumedNap.endIso));
+  for (const r of timeline) {
+    if (r.status === 'assumed') completedWakeCandidates.push(Date.parse(r.endIso));
+  }
+  if (daytimePrimaryFeeds.length > 0) {
+    completedWakeCandidates.push(Date.parse(daytimePrimaryFeeds[daytimePrimaryFeeds.length - 1].startedAt));
+  }
   const lastWakeMs = completedWakeCandidates.length
     ? Math.max(...completedWakeCandidates)
     : effectiveDayStartMs;
@@ -669,17 +812,19 @@ export function computeDailySchedule({
     asleepTargetClock: formatMinutesShort(settings.asleepMin),
   });
 
-  // Compute binding wake-cap helper
-  const computeWakeCap = (napStartMs: number, referenceFeedMs: number | null) => {
-    const candidates: Array<{ ms: number; reason: WakeCapReason }> = [
-      { ms: napStartMs + settings.maxNapMin * 60_000, reason: 'max_nap' },
-      { ms: lastFeedTargetMs - wwLast * 60_000, reason: 'bedtime_buffer' },
-    ];
-    if (referenceFeedMs !== null) {
-      candidates.push({ ms: referenceFeedMs + settings.maxFeedGapMin * 60_000, reason: 'feed_cap' });
+  // Gentle intake-aware nudge for projected bottles (factors in feeds already logged today)
+  const projectedBottleForMs = (ms: number, estRemainingFeeds: number): number => {
+    const baseMl = expectedBottleForMs(ms);
+    if (!guideline || estRemainingFeeds <= 0) return baseMl;
+    const eatenTotalMl = daytimeEatenMl + overnightEatenMl;
+    const remainingToMinMl = guideline.mlMin - eatenTotalMl;
+    if (remainingToMinMl <= 0) return baseMl;
+    const neededPerFeed = remainingToMinMl / estRemainingFeeds;
+    if (neededPerFeed > baseMl + 5) {
+      const nudge = Math.min(15, neededPerFeed - baseMl);
+      return Math.min(180, roundTo5Ml(baseMl + nudge));
     }
-    candidates.sort((a, b) => a.ms - b.ms);
-    return candidates[0];
+    return baseMl;
   };
 
   // Build projected remainder of day from right now!
@@ -747,7 +892,7 @@ export function computeDailySchedule({
             durationMin: Math.round((bedFeedMs - cursorWakeMs) / 60_000),
           });
         }
-        const bedMl = expectedBottleForMs(bedFeedMs);
+        const bedMl = projectedBottleForMs(bedFeedMs, Math.max(1, settings.overnightCount + 1));
         projectedMl += bedMl;
         const asleepMs = bedFeedMs + asleepOffsetMs;
         projectedLastFeedMs = bedFeedMs;
@@ -796,7 +941,7 @@ export function computeDailySchedule({
         const earlyFloor = lastFeedTargetMs - settings.bedtimeFlexMin * 60_000;
         const minGapMs = currentFeedMs !== null ? currentFeedMs + 120 * 60_000 : earlyFloor;
         const bedFeedMs = roundTo5Min(Math.max(minGapMs, earlyFloor));
-        const bedMl = expectedBottleForMs(bedFeedMs);
+        const bedMl = projectedBottleForMs(bedFeedMs, Math.max(1, settings.overnightCount + 1));
         projectedMl += bedMl;
         const asleepMs = bedFeedMs + asleepOffsetMs;
         projectedLastFeedMs = bedFeedMs;
@@ -914,61 +1059,84 @@ export function computeDailySchedule({
 
   let rightNow: ScheduleRightNow;
 
-  if (phase === 'night_sleep' && openNight) {
-    const startMs = Date.parse(openNight.startedAt);
+      if (phase === 'night_sleep') {
+    const startMs = openNight ? Date.parse(openNight.startedAt) : assumedNightStartMs;
     const asleepMinutes = Math.max(0, Math.round((nowMs - startMs) / 60_000));
+    const upcomingNightDateKey = nowMs < dayWakeTargetMs ? cycleDate : addDaysToDateKey(cycleDate, 1);
+    const tomorrowWakeMs = wallClockMs(upcomingNightDateKey, settings.wakeMin, tz);
     timeline.push({
-      id: `now-night-${openNight.id}`,
+      id: openNight ? `now-night-${openNight.id}` : 'now-night-assumed',
       kind: 'sleep',
-      status: 'now',
-      startIso: openNight.startedAt,
-      endIso: new Date(Math.max(nowMs + 30 * 60_000, wallClockMs(addDaysToDateKey(cycleDate, 1), settings.wakeMin, tz))).toISOString(),
+      status: openNight ? 'now' : 'assumed',
+      startIso: new Date(startMs).toISOString(),
+      endIso: new Date(Math.max(nowMs + 30 * 60_000, tomorrowWakeMs)).toISOString(),
       title: 'Night Sleep',
-      detail: 'Quiet mode · no wake-window alerts',
+      detail: openNight
+        ? 'Quiet mode · no wake-window alerts'
+        : 'Assumed past bedtime · tap Woke for the Day in the morning',
       durationMin: asleepMinutes,
       isBedtime: true,
-      sleepLog: openNight,
+      sleepLog: openNight ?? undefined,
     });
+    let nextNightFeedSet = false;
     if (settings.overnightCount >= 1) {
-      const o1Ms = wallClockMs(addDaysToDateKey(cycleDate, 1), settings.nightFeed1Min, tz);
-      timeline.push({
-        id: 'proj-on-1',
-        kind: 'eat',
-        status: 'proj',
-        startIso: new Date(o1Ms).toISOString(),
-        endIso: new Date(o1Ms + 25 * 60_000).toISOString(),
-        title: 'Overnight 1',
-        detail: 'Back to sleep',
-        durationMin: 25,
-        projectedMl: overnightBottleMl,
-        isNightFeed: true,
-      });
-      nextFeedTargetMs = o1Ms;
-      nextFeedTargetMl = overnightBottleMl;
-      nextFeedNote = 'Quiet night feed · back to sleep';
+      const o1Ms = wallClockMs(upcomingNightDateKey, settings.nightFeed1Min, tz);
+      if (o1Ms > nowMs - 30 * 60_000) {
+        timeline.push({
+          id: 'proj-on-1',
+          kind: 'eat',
+          status: 'proj',
+          startIso: new Date(o1Ms).toISOString(),
+          endIso: new Date(o1Ms + 25 * 60_000).toISOString(),
+          title: 'Overnight 1',
+          detail: 'Back to sleep',
+          durationMin: 25,
+          projectedMl: overnightBottleMl,
+          isNightFeed: true,
+        });
+        nextFeedTargetMs = o1Ms;
+        nextFeedTargetMl = overnightBottleMl;
+        nextFeedNote = 'Quiet night feed · back to sleep';
+        nextNightFeedSet = true;
+      }
     }
     if (settings.overnightCount >= 2) {
-      const o2Ms = wallClockMs(addDaysToDateKey(cycleDate, 1), settings.nightFeed2Min, tz);
-      timeline.push({
-        id: 'proj-on-2',
-        kind: 'eat',
-        status: 'proj',
-        startIso: new Date(o2Ms).toISOString(),
-        endIso: new Date(o2Ms + 25 * 60_000).toISOString(),
-        title: 'Overnight 2',
-        detail: 'Back to sleep',
-        durationMin: 25,
-        projectedMl: overnightBottleMl,
-        isNightFeed: true,
-      });
+      const o2Ms = wallClockMs(upcomingNightDateKey, settings.nightFeed2Min, tz);
+      if (o2Ms > nowMs - 30 * 60_000) {
+        timeline.push({
+          id: 'proj-on-2',
+          kind: 'eat',
+          status: 'proj',
+          startIso: new Date(o2Ms).toISOString(),
+          endIso: new Date(o2Ms + 25 * 60_000).toISOString(),
+          title: 'Overnight 2',
+          detail: 'Back to sleep',
+          durationMin: 25,
+          projectedMl: overnightBottleMl,
+          isNightFeed: true,
+        });
+        if (!nextNightFeedSet) {
+          nextFeedTargetMs = o2Ms;
+          nextFeedTargetMl = overnightBottleMl;
+          nextFeedNote = 'Quiet night feed · back to sleep';
+          nextNightFeedSet = true;
+        }
+      }
+    }
+    if (!nextNightFeedSet) {
+      nextFeedTargetMs = tomorrowWakeMs;
+      nextFeedTargetMl = defaultDayBottleMl;
+      nextFeedNote = 'Morning feed · starts tomorrow’s schedule';
     }
     projectedLastFeedMs = startMs;
     projectedAsleepMs = startMs;
     rightNow = {
       phase: 'night_sleep',
-      phaseLabel: 'Night Sleep · Quiet mode',
+      phaseLabel: openNight ? 'Night Sleep · Quiet mode' : 'Night Sleep · Assumed',
       headline: 'Asleep for the night',
-      subText: `Down at ${formatMinutesClock(localMinOfDay(startMs, tz))} · feeds before morning stay in quiet mode`,
+      subText: openNight
+        ? `Down at ${formatMinutesClock(localMinOfDay(startMs, tz))} · feeds before morning stay in quiet mode`
+        : `Assumed since ~${formatMinutesClock(localMinOfDay(startMs, tz))} · tap Woke for the Day in the morning`,
       progressPct: 100,
       leftLabel: `Bed ${formatMinutesShort(localMinOfDay(startMs, tz))}`,
       rightLabel: `Target wake ${formatMinutesShort(settings.wakeMin)}`,
@@ -981,15 +1149,18 @@ export function computeDailySchedule({
       awakeMinutes: 0,
       targetWakeWindowMin: 0,
       asleepMinutes,
+      isAssumed: isAssumedNight,
+      assumedSleepStartIso: isAssumedNight ? new Date(startMs).toISOString() : null,
     };
-  } else if (phase === 'napping' && openNap) {
-    const startMs = Date.parse(openNap.startedAt);
+  } else if (phase === 'napping' && (openNap || assumedActiveNapStartMs !== null)) {
+    const startMs = openNap ? Date.parse(openNap.startedAt) : assumedActiveNapStartMs!;
+    const isNapAssumed = !openNap && assumedActiveNapStartMs !== null;
     const asleepMinutes = Math.max(0, Math.round((nowMs - startMs) / 60_000));
     const binding = computeWakeCap(startMs, lastFeedStartMs);
     const wakeByMs = Math.max(nowMs, binding.ms);
     const minsLeft = Math.round((binding.ms - nowMs) / 60_000);
     const capSpanMin = Math.max(30, (binding.ms - startMs) / 60_000);
-    const napNum = completedDaytimeNaps.length + 1;
+    const napNum = openNap ? completedDaytimeNaps.length + 1 : assumedActiveNapNumber;
     const capReasonText =
       binding.reason === 'feed_cap'
         ? `${formatScheduleDuration(settings.maxFeedGapMin)} feed cap`
@@ -998,26 +1169,26 @@ export function computeDailySchedule({
           : `protects ${formatMinutesShort(settings.asleepMin)} bedtime`;
 
     timeline.push({
-      id: `now-nap-${openNap.id}`,
+      id: openNap ? `now-nap-${openNap.id}` : `assumed-active-nap-${napNum}`,
       kind: 'sleep',
-      status: 'now',
-      startIso: openNap.startedAt,
+      status: openNap ? 'now' : 'assumed',
+      startIso: new Date(startMs).toISOString(),
       endIso: new Date(wakeByMs).toISOString(),
       title: `Nap ${napNum}`,
-      detail: `Asleep ${formatScheduleDuration(asleepMinutes)} · wake by ${formatMinutesClock(localMinOfDay(binding.ms, tz))}`,
+      detail: `${isNapAssumed ? 'On schedule · ' : ''}Asleep ${formatScheduleDuration(asleepMinutes)} · wake by ${formatMinutesClock(localMinOfDay(binding.ms, tz))}`,
       durationMin: asleepMinutes,
       wakeByIso: new Date(binding.ms).toISOString(),
       wakeCapReason: binding.reason,
-      sleepLog: openNap,
+      sleepLog: openNap ?? undefined,
     });
 
     appendRemainingProjections(binding.ms, lastFeedStartMs, napNum + 1);
 
     rightNow = {
       phase: 'napping',
-      phaseLabel: `Nap ${napNum} · Sleeping`,
+      phaseLabel: isNapAssumed ? `Nap ${napNum} · On schedule` : `Nap ${napNum} · Sleeping`,
       headline: `Wake by ${formatMinutesClock(localMinOfDay(binding.ms, tz))}`,
-      subText: `Asleep ${formatScheduleDuration(asleepMinutes)} · ${minsLeft > 0 ? `${formatScheduleDuration(minsLeft)} left` : 'Due now'} · ${capReasonText}`,
+      subText: `${isNapAssumed ? 'Assumed since ~' + formatMinutesShort(localMinOfDay(startMs, tz)) : `Asleep ${formatScheduleDuration(asleepMinutes)}`} · ${minsLeft > 0 ? `${formatScheduleDuration(minsLeft)} left` : 'Due now'} · ${capReasonText}`,
       progressPct: Math.min(100, Math.max(4, (asleepMinutes / capSpanMin) * 100)),
       leftLabel: `Down ${formatMinutesShort(localMinOfDay(startMs, tz))}`,
       rightLabel: `Cap ${formatMinutesShort(localMinOfDay(binding.ms, tz))}`,
@@ -1030,15 +1201,17 @@ export function computeDailySchedule({
       awakeMinutes: 0,
       targetWakeWindowMin: 0,
       asleepMinutes,
+      isAssumed: isNapAssumed,
+      assumedSleepStartIso: isNapAssumed ? new Date(startMs).toISOString() : null,
     };
   } else {
     // Awake state
-    const completedNapsCount = completedDaytimeNaps.length + (assumedNap ? 1 : 0);
+    const completedNapsCount = completedDaytimeNaps.length + assumedNapCount;
     const nextNapNumber = completedNapsCount + 1;
-    const isFinalStretch = (lastFeedTargetMs - lastWakeMs) / 60_000 <= wwLast + 25;
+    const isFinalStretch = (lastFeedTargetMs - Math.max(lastWakeMs, nowMs)) / 60_000 <= wwLast + 25;
     const targetWwMin = computeWakeWindowMin(settings, completedNapsCount, isFinalStretch);
     const awakeMinutes = Math.max(0, Math.round((nowMs - lastWakeMs) / 60_000));
-    const putDownMs = lastWakeMs + targetWwMin * 60_000;
+    const putDownMs = isFinalStretch ? asleepTargetMs : lastWakeMs + targetWwMin * 60_000;
     const minsLeft = Math.round((putDownMs - nowMs) / 60_000);
     const windDown = minsLeft <= 20;
 
@@ -1053,7 +1226,7 @@ export function computeDailySchedule({
       : isFeedOverdueNow
         ? {
             ms: nowMs,
-            ml: expectedBottleForMs(nowMs),
+            ml: projectedBottleForMs(nowMs, Math.max(2, 5 - daytimeFeedCounter + settings.overnightCount)),
             detail:
               lastFeedStartMs === null
                 ? 'First feed of day'
@@ -1102,6 +1275,8 @@ export function computeDailySchedule({
       awakeMinutes,
       targetWakeWindowMin: targetWwMin,
       asleepMinutes: 0,
+      isAssumed: false,
+      assumedSleepStartIso: null,
     };
   }
 

@@ -20,6 +20,7 @@ interface RightNowCardProps {
   onChangePreviewPlan: (plan: EarlyWakePlan) => void;
   onCreateSleep: (kind: 'nap' | 'night' | 'day_wake', startedAtIso: string) => void;
   onEndSleep: (sleepId: string, endedAtIso: string, openEarlyIfShort: boolean) => void;
+  onCompleteAssumedNap: (startedAtIso: string, endedAtIso: string, openEarlyIfShort: boolean) => void;
   onOpenCatchUp: () => void;
   onStartFeed: (bottleMl: number) => void;
 }
@@ -37,6 +38,7 @@ export function RightNowCard({
   onChangePreviewPlan,
   onCreateSleep,
   onEndSleep,
+  onCompleteAssumedNap,
   onOpenCatchUp,
   onStartFeed,
 }: RightNowCardProps) {
@@ -55,11 +57,18 @@ export function RightNowCard({
       onCreateSleep('night', atIso);
     } else if (tray === 'wake_day') {
       onCreateSleep('day_wake', atIso);
-    } else if (tray === 'wake_up' && activeSleep) {
-      const durMin = (Date.parse(atIso) - Date.parse(activeSleep.startedAt)) / 60_000;
-      const shouldOfferEarly =
-        durMin > 0 && durMin < 45 && (schedule.earlyWake?.minutesSinceLastFeed ?? 999) < 135;
-      onEndSleep(activeSleep.id, atIso, shouldOfferEarly);
+    } else if (tray === 'wake_up') {
+      const startRefIso = activeSleep?.startedAt ?? rn.assumedSleepStartIso;
+      if (startRefIso) {
+        const durMin = (Date.parse(atIso) - Date.parse(startRefIso)) / 60_000;
+        const shouldOfferEarly =
+          durMin > 0 && durMin < 45 && (schedule.earlyWake?.minutesSinceLastFeed ?? 999) < 135;
+        if (activeSleep) {
+          onEndSleep(activeSleep.id, atIso, shouldOfferEarly);
+        } else {
+          onCompleteAssumedNap(startRefIso, atIso, shouldOfferEarly);
+        }
+      }
     }
     setTray(null);
     setOffsetMin(0);
@@ -239,19 +248,21 @@ export function RightNowCard({
         : 'rn-bar-fill';
 
   const statusTag =
-    rn.phase === 'napping' && rn.wakeCapReason
-      ? {
-          text:
-            rn.wakeCapReason === 'feed_cap'
-              ? 'Feed cap'
-              : rn.wakeCapReason === 'max_nap'
-                ? 'Max nap'
-                : 'Bedtime cap',
-          cls: rn.wakeCapReason === 'feed_cap' ? 'sched-tag-warn' : 'sched-tag-sleep',
-        }
-      : rn.phase === 'awake' && rn.windDown
-        ? { text: 'Wind down', cls: 'sched-tag-warn' }
-        : null;
+    rn.phase === 'night_sleep' && rn.isAssumed
+      ? { text: 'Assumed', cls: 'sched-tag-muted' }
+      : rn.phase === 'napping' && rn.wakeCapReason
+        ? {
+            text:
+              rn.wakeCapReason === 'feed_cap'
+                ? 'Feed cap'
+                : rn.wakeCapReason === 'max_nap'
+                  ? 'Max nap'
+                  : 'Bedtime cap',
+            cls: rn.wakeCapReason === 'feed_cap' ? 'sched-tag-warn' : 'sched-tag-sleep',
+          }
+        : rn.phase === 'awake' && rn.windDown
+          ? { text: 'Wind down', cls: 'sched-tag-warn' }
+          : null;
 
   const trayMeta: Record<TrayKind, { label: string; confirm: string; btnCls: string }> = {
     start_nap: { label: 'Started nap', confirm: 'Confirm nap start', btnCls: 'sched-btn-sleep' },

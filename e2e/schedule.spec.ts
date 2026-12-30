@@ -9,6 +9,15 @@ test('tracks naps, hides early-wake button while awake, and persists across relo
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));
 
+  // Seed a recent day_wake so the initial Awake state is deterministic at every hour (including 10 PM / mid-nap windows)
+  const wakeRes = await page.request.post('/api/sleep', {
+    data: {
+      kind: 'day_wake',
+      startedAt: new Date(Date.now() - 15 * 60_000).toISOString(),
+    },
+  });
+  expect(wakeRes.ok()).toBe(true);
+
   await page.goto('/');
   const rightNow = page.getByLabel('Right now sleep and wake status');
   await expect(rightNow).toBeVisible();
