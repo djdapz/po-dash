@@ -195,12 +195,16 @@ export function computeNextFeedRecommendation({
     tz
   ).getTime();
 
-  // Chronologically latest feed across all records
+  // Chronologically latest feed across all records; anchor spacing to primary feed (not tiny carryover continuations!)
   const sortedByStart = [...feeds].sort(
     (a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)
   );
   const lastFeed = sortedByStart.length ? sortedByStart[sortedByStart.length - 1] : null;
-  const lastFeedStartMs = lastFeed ? Date.parse(lastFeed.startedAt) : null;
+  const lastSpacingFeed =
+    [...sortedByStart]
+      .reverse()
+      .find((f) => !isCarryOverContinuation(f) && !(f.parentFeedId && f.bottleMl <= 45)) ?? lastFeed;
+  const lastFeedStartMs = lastSpacingFeed ? Date.parse(lastSpacingFeed.startedAt) : null;
   const minutesSinceLastFeed =
     lastFeedStartMs !== null && Number.isFinite(lastFeedStartMs)
       ? Math.round((nowMs - lastFeedStartMs) / 60_000)
@@ -564,7 +568,7 @@ export function computeNextFeedRecommendation({
     }
 
     earlyFeed = {
-      minutesSinceLastFeed,
+      minutesSinceLastFeed: effectiveMinutesSinceOrigin,
       minutesEarly: Math.max(0, minutesUntilTarget),
       lastFeedDigestedMl: Math.round(lastFeedDigestedMl * 10) / 10,
       recommendedNowMl,

@@ -1,26 +1,35 @@
 import { useState } from 'react';
 import '../styles/hero-charts.css';
 import {
+  formatMinutesClock,
+  formatWakeCurveSummary,
   gramsToLbsOz,
+  resolveScheduleSettings,
   type ChildProfile,
   type IntakeGuideline,
   type WeightLog,
 } from '@po/shared';
-import { useCreateWeight, useUpdateSettings } from '../features/profile/queries';
+import { useCreateWeight } from '../features/profile/queries';
 
 interface AssumptionsCardProps {
   child: ChildProfile;
   weights: WeightLog[];
   guideline: IntakeGuideline;
+  onOpenSettings?: () => void;
 }
 
-export function AssumptionsCard({ child, weights, guideline }: AssumptionsCardProps) {
+export function AssumptionsCard({
+  child,
+  weights,
+  guideline,
+  onOpenSettings,
+}: AssumptionsCardProps) {
   const [open, setOpen] = useState(false);
   const latestWeightGrams = weights[0]?.weightGrams ?? 4624;
   const [draftGrams, setDraftGrams] = useState<string>(String(latestWeightGrams));
 
   const createWeightMut = useCreateWeight();
-  const updateSettingsMut = useUpdateSettings();
+  const schedSettings = resolveScheduleSettings(child);
 
   const parsedDraft = Number(draftGrams);
   const draftWeightDisplay = gramsToLbsOz(
@@ -28,11 +37,11 @@ export function AssumptionsCard({ child, weights, guideline }: AssumptionsCardPr
   );
   const weightDisplay = gramsToLbsOz(latestWeightGrams);
   const planLabel =
-    child.overnightFeedsPlanned === 0
+    schedSettings.overnightCount === 0
       ? '0 night feeds'
-      : child.overnightFeedsPlanned === 1
-        ? '1 night feed'
-        : '2 night feeds';
+      : schedSettings.overnightCount === 1
+        ? `1 night @ ${formatMinutesClock(schedSettings.nightFeed1Min)}`
+        : `2 nights (${formatMinutesClock(schedSettings.nightFeed1Min)} & ${formatMinutesClock(schedSettings.nightFeed2Min)})`;
 
   const handleToggle = () => {
     if (!open) {
@@ -151,30 +160,23 @@ export function AssumptionsCard({ child, weights, guideline }: AssumptionsCardPr
             </button>
           </div>
 
-          <div className="assumptions-section" aria-label="Overnight feeding plan">
+          <div className="assumptions-section" aria-label="Schedule targets summary">
             <div className="hero-weight-info">
-              <span className="hero-weight-title">Overnight Feeding Plan (synced)</span>
+              <span className="hero-weight-title">Schedule &amp; Overnight Targets (synced)</span>
               <span className="hero-weight-meta">
-                Used for Next Feed overnight slots and goal pacing
+                Wake {formatMinutesClock(schedSettings.wakeMin)} • Bed {formatMinutesClock(schedSettings.asleepMin)} • {formatWakeCurveSummary(schedSettings)} • {planLabel}
               </span>
             </div>
-            <div className="segmented" role="group" aria-label="Planned overnight feeds">
-              {([
-                { value: 2 as const, label: '2 (11/12 + 4a)' },
-                { value: 1 as const, label: '1 night' },
-                { value: 0 as const, label: '0 (day only)' },
-              ]).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={child.overnightFeedsPlanned === opt.value ? 'seg-btn active' : 'seg-btn'}
-                  aria-pressed={child.overnightFeedsPlanned === opt.value}
-                  onClick={() => updateSettingsMut.mutate({ overnightFeedsPlanned: opt.value })}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            {onOpenSettings && (
+              <button
+                type="button"
+                className="sched-btn sched-btn-secondary sched-btn-compact"
+                style={{ alignSelf: 'flex-start' }}
+                onClick={onOpenSettings}
+              >
+                Edit Schedule Settings →
+              </button>
+            )}
           </div>
 
           <p className="assumptions-formula-note">

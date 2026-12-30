@@ -49,6 +49,9 @@ export function ScheduleSettingsPage({
     setDirty(true);
     setDraft((prev) => {
       const next = { ...prev, [key]: value };
+      if (key === 'overnightCount' && value === 1 && prev.overnightCount === 2 && prev.nightFeed1Min === 0) {
+        next.nightFeed1Min = 120; // Auto-center single overnight feed to 2:00 AM
+      }
       if (key === 'lastFeedMin' && next.asleepMin < next.lastFeedMin + 15) {
         next.asleepMin = Math.min(1435, next.lastFeedMin + 15);
       }
@@ -113,7 +116,7 @@ export function ScheduleSettingsPage({
       <Topbar
         mode="settings"
         title="Schedule Settings"
-        subtitle="Adjust daily anchors & wake windows without editing code"
+        subtitle="Adjust daily anchors, night feeds & wake windows"
         syncStatus={bootQuery.isFetching ? 'syncing' : bootQuery.error ? 'error' : 'live'}
         theme={theme}
         onToggleTheme={onToggleTheme}
@@ -440,7 +443,7 @@ export function ScheduleSettingsPage({
           </div>
         </section>
 
-        <div className="settings-save-bar">
+        <div className={`settings-save-bar${dirty ? ' is-sticky' : ''}`}>
           <button
             type="button"
             className="sched-btn sched-btn-secondary"

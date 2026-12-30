@@ -3,12 +3,15 @@ import '../styles/hero-charts.css';
 import {
   computeNextFeedRecommendation,
   formatHourLabel,
+  getLocalTimeParts,
   type ChildProfile,
+  type ComputedDailySchedule,
   type ComputedFeed,
   type DailySummary,
   type IntakeGuideline,
 } from '@po/shared';
-import { computeTodayPace } from '../lib/dashboardMath';
+import { getNowMs } from '../lib/clock';
+import { computeTodayPace, type CarryOverExpiry } from '../lib/dashboardMath';
 import {
   formatClockTime,
   formatDurationMs,
@@ -30,6 +33,8 @@ interface NextFeedCardProps {
   feeds: ComputedFeed[];
   daily: DailySummary[];
   guideline: IntakeGuideline;
+  schedule?: ComputedDailySchedule | null;
+  carryOverExpiry?: CarryOverExpiry | null;
   volUnit: VolUnit;
   onStartFeed: (prefill: LogPrefill) => void;
 }
@@ -40,15 +45,17 @@ export function NextFeedCard({
   feeds,
   daily,
   guideline,
+  schedule = null,
+  carryOverExpiry = null,
   volUnit,
   onStartFeed,
 }: NextFeedCardProps) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => getNowMs());
   const [customBottleMl, setCustomBottleMl] = useState<number | null>(null);
   const [earlyMode, setEarlyMode] = useState(false);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    const id = window.setInterval(() => setNowMs(getNowMs()), 60_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -69,10 +76,44 @@ export function NextFeedCard({
     [daily, child, latestWeightGrams, nowMs]
   );
 
+  // Sync On-schedule time, slot title & suggested bottle to unified schedule engine so cards NEVER contradict!
+  const syncedTargetIso = schedule?.nextFeedTargetIso ?? rec.targetTimeIso;
+  const syncedRecommendedMl = schedule?.nextFeedTargetMl ?? rec.recommendedMl;
+  const syncedMinutesUntil = Math.round((Date.parse(syncedTargetIso) - nowMs) / 60_000);
+  const syncedIsDueNow = syncedMinutesUntil <= 5;
+  const syncedTargetHour = getLocalTimeParts(new Date(syncedTargetIso), child.timezone).hour;
+  const syncedOfferExtraOzMl =
+    rec.usuallyFinishesBottle && syncedRecommendedMl > 0
+      ? Math.min(240, syncedRecommendedMl + 30)
+      : null;
+
+  const syncedSlotTitle = useMemo(() => {
+    if (!schedule) return rec.slotTitle;
+    const nextProjFeed = schedule.timeline.find((r) => r.status === 'proj' && r.kind === 'eat');
+    if (schedule.phase === 'night_sleep') {
+      if (nextProjFeed && nextProjFeed.isNightFeed) {
+        return `${nextProjFeed.title} (${formatClockTime(nextProjFeed.startIso, child.timezone)})`;
+      }
+      return `Morning Feed (${formatClockTime(schedule.nextFeedTargetIso, child.timezone)})`;
+    }
+    const daytimeFeeds = schedule.timeline.filter(
+      (r) => r.kind === 'eat' && !r.isNightFeed && r.title !== 'Continuation'
+    );
+    const totalDaytime = Math.max(1, daytimeFeeds.length);
+    const nextIdx = daytimeFeeds.findIndex((r) => r.status === 'proj');
+    if (nextIdx >= 0) {
+      const num = nextIdx + 1;
+      return num === totalDaytime
+        ? `Feed ${num} of ${totalDaytime} (Bedtime)`
+        : `Feed ${num} of ${totalDaytime}`;
+    }
+    return rec.slotTitle;
+  }, [schedule, rec.slotTitle, child.timezone]);
+
   // Reset manual tweak whenever the underlying recommendation changes
   useEffect(() => {
     setCustomBottleMl(null);
-  }, [rec.recommendedMl, rec.earlyFeed?.recommendedNowMl, rec.lastFeedStartIso, earlyMode]);
+  }, [syncedRecommendedMl, rec.earlyFeed?.recommendedNowMl, rec.lastFeedStartIso, earlyMode]);
 
   // Reset earlyMode when no longer early or a new feed was logged
   useEffect(() => {
@@ -84,25 +125,40 @@ export function NextFeedCard({
   }, [rec.lastFeedStartIso]);
 
   const activeEarly = earlyMode && rec.earlyFeed ? rec.earlyFeed : null;
-  const activeBaseMl = activeEarly ? activeEarly.recommendedNowMl : rec.recommendedMl;
+  const activeBaseMl = activeEarly ? activeEarly.recommendedNowMl : syncedRecommendedMl;
   const selectedMl = customBottleMl ?? activeBaseMl;
   const stepMl = volUnit === 'oz' ? logOzToMl(0.25) : 5;
   const stepLabel = volUnit === 'oz' ? '0.25' : '5';
 
-  const targetClock = formatClockTime(rec.targetTimeIso, child.timezone);
-  const winStartClock = formatClockTime(rec.windowStartIso, child.timezone);
-  const winEndClock = formatClockTime(rec.windowEndIso, child.timezone);
+  const targetClock = formatClockTime(syncedTargetIso, child.timezone);
+  const winStartMs = Math.max(nowMs, Date.parse(syncedTargetIso) - 15 * 60_000);
+  const winEndMs = Date.parse(syncedTargetIso) + 15 * 60_000;
+  const winStartClock = formatClockTime(new Date(winStartMs).toISOString(), child.timezone);
+  const winEndClock = formatClockTime(new Date(winEndMs).toISOString(), child.timezone);
 
-  const countdownLabel = rec.isDueNow
-    ? rec.minutesUntilTarget < -15
-      ? `Due (${formatDurationMs(Math.abs(rec.minutesUntilTarget) * 60_000)} past)`
+  const countdownLabel = syncedIsDueNow
+    ? syncedMinutesUntil < -15
+      ? `Due (${formatDurationMs(Math.abs(syncedMinutesUntil) * 60_000)} past)`
       : 'Due now'
-    : `in ${formatDurationMs(rec.minutesUntilTarget * 60_000)}`;
+    : `in ${formatDurationMs(syncedMinutesUntil * 60_000)}`;
 
   const isExtraSelected =
-    rec.offerExtraOzMl !== null && Math.abs(selectedMl - rec.offerExtraOzMl) < 0.5;
+    syncedOfferExtraOzMl !== null && Math.abs(selectedMl - syncedOfferExtraOzMl) < 0.5;
   const isFullOverrideSelected =
-    activeEarly !== null && Math.abs(selectedMl - activeEarly.fullBottleMl) < 0.5;
+    activeEarly !== null && Math.abs(selectedMl - syncedRecommendedMl) < 0.5;
+
+  const isCarryExpiringVerySoon = Boolean(
+    carryOverExpiry &&
+      !carryOverExpiry.isExpired &&
+      !carryOverExpiry.isStale &&
+      carryOverExpiry.remainingMs <= 15 * 60_000
+  );
+
+  const syncedScheduleNote = schedule
+    ? schedule.phase === 'night_sleep'
+      ? schedule.nextFeedNote
+      : `${schedule.nextFeedNote} · Last feed ~${formatClockTime(schedule.projectedLastFeedIso, child.timezone)}`
+    : rec.scheduleNote;
 
   const metaParts: string[] = [];
   if (activeEarly) {
@@ -141,7 +197,14 @@ export function NextFeedCard({
   }
 
   const useCarryOverCta =
-    activeEarly !== null && activeEarly.activeCarryOverMl > 0 && activeEarly.freshTopUpMl > 0;
+    activeEarly !== null &&
+    activeEarly.activeCarryOverMl > 0 &&
+    !isCarryExpiringVerySoon &&
+    activeEarly.freshTopUpMl > 0;
+  const useCarryOverOnlyCta =
+    activeEarly !== null &&
+    activeEarly.activeCarryOverMl > 0 &&
+    (isCarryExpiringVerySoon || activeEarly.freshTopUpMl <= 0);
   const freshForSelectedMl = useCarryOverCta
     ? Math.max(0, roundClean(selectedMl - activeEarly.activeCarryOverMl, 1))
     : 0;
@@ -156,7 +219,7 @@ export function NextFeedCard({
         <div className="next-feed-title-row">
           <h2 className="kpi-label">Next Feed</h2>
           <span className="next-feed-slot-text">
-            · {activeEarly ? 'Early feed' : rec.slotTitle}
+            · {activeEarly ? 'Early feed' : syncedSlotTitle}
           </span>
         </div>
         {rec.earlyFeed ? (
@@ -179,7 +242,7 @@ export function NextFeedCard({
             </button>
           </div>
         ) : (
-          <span className={rec.isDueNow ? 'next-feed-countdown is-due' : 'next-feed-countdown'}>
+          <span className={syncedIsDueNow ? 'next-feed-countdown is-due' : 'next-feed-countdown'}>
             <span className="next-feed-countdown-dot" aria-hidden="true" />
             {countdownLabel}
           </span>
@@ -188,7 +251,7 @@ export function NextFeedCard({
 
       {rec.earlyFeed && !earlyMode && (
         <div className="next-feed-substatus">
-          <span className={rec.isDueNow ? 'next-feed-countdown is-due' : 'next-feed-countdown'}>
+          <span className={syncedIsDueNow ? 'next-feed-countdown is-due' : 'next-feed-countdown'}>
             <span className="next-feed-countdown-dot" aria-hidden="true" />
             {countdownLabel}
           </span>
@@ -215,7 +278,7 @@ export function NextFeedCard({
               <div className="next-feed-window">
                 Window {winStartClock} – {winEndClock}
               </div>
-              <div className="next-feed-note">{rec.scheduleNote}</div>
+              <div className="next-feed-note">{syncedScheduleNote}</div>
             </>
           )}
         </div>
@@ -247,14 +310,16 @@ export function NextFeedCard({
       </div>
 
       {activeEarly && activeEarly.activeCarryOverMl > 0 && (
-        <div className="next-feed-carryover-note">
-          {activeEarly.freshTopUpMl <= 0
-            ? `Offer ${formatVol(activeEarly.activeCarryOverMl, volUnit)} carryover on counter first`
-            : `Use ${formatVol(activeEarly.activeCarryOverMl, volUnit)} carryover + ${formatVol(activeEarly.freshTopUpMl, volUnit)} fresh`}
+        <div className={`next-feed-carryover-note${isCarryExpiringVerySoon ? ' is-urgent' : ''}`}>
+          {isCarryExpiringVerySoon && carryOverExpiry
+            ? `Expires in ${formatDurationMs(carryOverExpiry.remainingMs)} — offer ${formatVol(activeEarly.activeCarryOverMl, volUnit)} separately first (don’t mix fresh milk into expiring milk)`
+            : activeEarly.freshTopUpMl <= 0
+              ? `Offer ${formatVol(activeEarly.activeCarryOverMl, volUnit)} carryover on counter first`
+              : `Use ${formatVol(activeEarly.activeCarryOverMl, volUnit)} carryover + ${formatVol(activeEarly.freshTopUpMl, volUnit)} fresh`}
         </div>
       )}
 
-      {activeEarly && activeEarly.recommendedNowMl < activeEarly.fullBottleMl && (
+      {activeEarly && activeEarly.recommendedNowMl < syncedRecommendedMl && (
         <div className="next-feed-full-override">
           <span>Acting extra hungry?</span>
           <button
@@ -262,33 +327,33 @@ export function NextFeedCard({
             className={isFullOverrideSelected ? 'log-chip active' : 'log-chip log-chip-accent'}
             aria-pressed={isFullOverrideSelected}
             onClick={() =>
-              setCustomBottleMl(isFullOverrideSelected ? null : activeEarly.fullBottleMl)
+              setCustomBottleMl(isFullOverrideSelected ? null : syncedRecommendedMl)
             }
           >
             {isFullOverrideSelected
-              ? `Using full (${formatVol(activeEarly.fullBottleMl, volUnit)}) ✓`
-              : `Full bottle (${formatVol(activeEarly.fullBottleMl, volUnit)})`}
+              ? `Using full (${formatVol(syncedRecommendedMl, volUnit)}) ✓`
+              : `Full bottle (${formatVol(syncedRecommendedMl, volUnit)})`}
           </button>
         </div>
       )}
 
-      {!activeEarly && rec.usuallyFinishesBottle && rec.offerExtraOzMl !== null && (
+      {!activeEarly && rec.usuallyFinishesBottle && syncedOfferExtraOzMl !== null && (
         <div className="next-feed-extra-oz">
           <span>
-            Usually finishes bottles around {formatHourLabel(rec.targetHour)} ({rec.finishCount}/
-            {rec.nearbyCount}) — could offer an additional oz
+            Usually finishes bottles around {formatHourLabel(syncedTargetHour)} ({rec.finishCount}/
+            {rec.nearbyCount}) — could offer +1 oz
           </span>
           <button
             type="button"
             className={isExtraSelected ? 'log-chip active' : 'log-chip log-chip-accent'}
             aria-pressed={isExtraSelected}
             onClick={() =>
-              setCustomBottleMl(isExtraSelected ? null : rec.offerExtraOzMl)
+              setCustomBottleMl(isExtraSelected ? null : syncedOfferExtraOzMl)
             }
           >
             {isExtraSelected
-              ? `Using ${formatVol(rec.offerExtraOzMl, volUnit)} ✓`
-              : `+1 oz (${formatVol(rec.offerExtraOzMl, volUnit)})`}
+              ? `Using ${formatVol(syncedOfferExtraOzMl, volUnit)} ✓`
+              : `+1 oz (${formatVol(syncedOfferExtraOzMl, volUnit)})`}
           </button>
         </div>
       )}
@@ -299,18 +364,22 @@ export function NextFeedCard({
           type="button"
           className="btn-primary next-feed-cta"
           onClick={() => {
-            if (useCarryOverCta) {
+            if (useCarryOverOnlyCta) {
+              onStartFeed({ attachCarryOver: true, addedFreshMl: 0 });
+            } else if (useCarryOverCta) {
               onStartFeed({ attachCarryOver: true, addedFreshMl: freshForSelectedMl });
             } else {
               onStartFeed({ bottleMl: selectedMl });
             }
           }}
         >
-          {useCarryOverCta
-            ? `Log Carryover + ${formatVol(freshForSelectedMl, volUnit)} →`
-            : activeEarly
-              ? `Log Early Feed (${formatVol(selectedMl, volUnit)}) →`
-              : `Log This Feed (${formatVol(selectedMl, volUnit)}) →`}
+          {useCarryOverOnlyCta && activeEarly
+            ? `Log ${formatVol(activeEarly.activeCarryOverMl, volUnit)} Carryover First →`
+            : useCarryOverCta
+              ? `Log Carryover + ${formatVol(freshForSelectedMl, volUnit)} →`
+              : activeEarly
+                ? `Log Early Feed (${formatVol(selectedMl, volUnit)}) →`
+                : `Log This Feed (${formatVol(selectedMl, volUnit)}) →`}
         </button>
       </div>
     </section>

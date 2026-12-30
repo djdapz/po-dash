@@ -61,7 +61,7 @@ export function TimeStartedField({
           <input
             type="range"
             className="log-time-slider"
-            min={5}
+            min={0}
             max={120}
             step={5}
             value={minutesAgo}
@@ -72,10 +72,10 @@ export function TimeStartedField({
             }}
           />
           <div className="log-time-slider-ticks" aria-hidden="true">
-            <span style={{ left: '0%' }}>5m</span>
-            <span style={{ left: '21.74%', transform: 'translateX(-50%)' }}>30m</span>
-            <span style={{ left: '47.83%', transform: 'translateX(-50%)' }}>1h</span>
-            <span style={{ left: '73.91%', transform: 'translateX(-50%)' }}>1h 30m</span>
+            <span style={{ left: '0%' }}>Now</span>
+            <span style={{ left: '25%', transform: 'translateX(-50%)' }}>30m</span>
+            <span style={{ left: '50%', transform: 'translateX(-50%)' }}>1h</span>
+            <span style={{ left: '75%', transform: 'translateX(-50%)' }}>1h 30m</span>
             <span style={{ right: '0%' }}>2h</span>
           </div>
         </div>

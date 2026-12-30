@@ -11,6 +11,7 @@ import {
   type ComputedFeed,
   type DailySummary,
 } from '@po/shared';
+import { getNow } from '../lib/clock';
 import { getChartPalette } from '../lib/dashboardMath';
 import {
   formatVol,
@@ -36,7 +37,7 @@ export function UsualIntakeByHourCard({
   volUnit,
   isDark,
 }: UsualIntakeByHourCardProps) {
-  const currentHour = getLocalTimeParts(new Date(), child.timezone).hour;
+  const currentHour = getLocalTimeParts(getNow(), child.timezone).hour;
   const currentSlotIdx = hourToSlotIndex(currentHour, child.dayStartHour);
   const [selectedSlotIdx, setSelectedSlotIdx] = useState<number>(currentSlotIdx);
 

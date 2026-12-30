@@ -103,12 +103,12 @@ export function HeroProgressTrack({ pace, volUnit, actualMet }: HeroProgressTrac
             {pace.yesterdayHasDistinctCal ? (
               <span className="kpi-cal-leg-item">
                 <span className="kpi-cal-swatch is-yesterday-cal" />
-                Yest: <strong>{Math.round(pace.yesterdaySameTimeKcal ?? 0)} kcal</strong> ({formatVol(pace.yesterdaySameTimeEffectiveMl ?? 0, volUnit)} eq)
+                Yest by now: <strong>{Math.round(pace.yesterdaySameTimeKcal ?? 0)} kcal</strong> ({formatVol(pace.yesterdaySameTimeEffectiveMl ?? 0, volUnit)} eq)
               </span>
             ) : (
               <span className="kpi-cal-leg-item">
                 <span className="kpi-cal-swatch is-yesterday" />
-                Yest: <strong>{formatVol(pace.yesterdaySameTimeMl ?? 0, volUnit)}</strong>
+                Yest by now: <strong>{formatVol(pace.yesterdaySameTimeMl ?? 0, volUnit)}</strong>
               </span>
             )}
           </div>

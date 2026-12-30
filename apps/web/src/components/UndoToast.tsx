@@ -3,7 +3,7 @@ import '../styles/modals-toast.css';
 
 interface UndoToastProps {
   message: string | null;
-  actionLabel?: string;
+  actionLabel?: string | null;
   durationMs?: number;
   onUndo: () => void;
   onDismiss: () => void;
@@ -29,10 +29,12 @@ export function UndoToast({
 
   return (
     <div className="undo-toast" role="status" aria-live="polite">
-      <span>{message}</span>
-      <button type="button" className="undo-toast-btn" onClick={onUndo}>
-        {actionLabel}
-      </button>
+      <span className="undo-toast-msg">{message}</span>
+      {actionLabel && (
+        <button type="button" className="undo-toast-btn" onClick={onUndo}>
+          {actionLabel}
+        </button>
+      )}
       <button
         type="button"
         className="undo-toast-dismiss"

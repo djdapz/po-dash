@@ -248,6 +248,113 @@ describe('@po/shared daily schedule GPS', () => {
     assert.ok(sched.projectedTotalMl >= 500, 'Expected full projected day volume');
   });
 
+  it('keeps full afternoon schedule intact when Nap 1 is active (never collapses to 8h wind-down)', () => {
+    const f1 = makeFeed('00000000-0000-4000-8000-000000000101', '2026-12-30T08:00:00-06:00', '2026-12-30', 130);
+    const wake = makeSleep('00000000-0000-4000-8000-000000000102', 'day_wake', '2026-12-30', '2026-12-30T08:00:00-06:00');
+    const nap1 = makeSleep('00000000-0000-4000-8000-000000000103', 'nap', '2026-12-30', '2026-12-30T09:15:00-06:00', null);
+    const { feeds, daily } = computeFeedAndDailyMetrics([f1]);
+    const sched = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [wake, nap1],
+      daily,
+      now: new Date('2026-12-30T09:30:00-06:00'),
+    });
+    assert.equal(sched.phase, 'napping');
+    const projFeeds = sched.timeline.filter((r) => r.kind === 'eat' && r.status === 'proj');
+    const projNaps = sched.timeline.filter((r) => r.kind === 'sleep' && r.status === 'proj' && !r.isBedtime);
+    assert.ok(projFeeds.length >= 3, `Expected >=3 projected feeds after Nap 1, got ${projFeeds.length}`);
+    assert.ok(projNaps.length >= 2, `Expected >=2 projected afternoon naps, got ${projNaps.length}`);
+    assert.equal(sched.nextFeedTargetIso, new Date('2026-12-30T11:00:00-06:00').toISOString());
+  });
+
+  it('preserves Assumed Nap 1 when confirming Nap 2 and respects dismissedAssumedStartIso', () => {
+    const f1 = makeFeed('00000000-0000-4000-8000-000000000111', '2026-12-30T08:00:00-06:00', '2026-12-30', 130);
+    const f2 = makeFeed('00000000-0000-4000-8000-000000000112', '2026-12-30T10:45:00-06:00', '2026-12-30', 125);
+    const f3 = makeFeed('00000000-0000-4000-8000-000000000113', '2026-12-30T13:45:00-06:00', '2026-12-30', 120);
+    const nap2 = makeSleep(
+      '00000000-0000-4000-8000-000000000114',
+      'nap',
+      '2026-12-30',
+      '2026-12-30T12:15:00-06:00',
+      '2026-12-30T12:55:00-06:00'
+    );
+    const { feeds, daily } = computeFeedAndDailyMetrics([f1, f2, f3]);
+    const sched = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [nap2],
+      daily,
+      now: new Date('2026-12-30T14:40:00-06:00'),
+    });
+    const assumedNap1 = sched.timeline.find((r) => r.status === 'assumed' && r.title === 'Nap 1');
+    const loggedNap2 = sched.timeline.find((r) => r.sleepLog?.id === nap2.id);
+    assert.ok(assumedNap1, 'Assumed Nap 1 must remain when Nap 2 is logged');
+    assert.equal(loggedNap2?.title, 'Nap 2');
+    // Round 2 regression: Feed 3 (1:45 PM) must NOT overwrite real logged Nap 2 wake anchor (12:55 PM)!
+    assert.equal(sched.rightNow.leftLabel, 'Woke 12:55 PM');
+    assert.equal(sched.rightNow.awakeMinutes, 105);
+    assert.equal(sched.rightNow.headline, 'Put down for Nap 3');
+
+    // Dismissing assumed Night Sleep at 8:40 PM switches cleanly to awake without day_wake
+    const dismissed = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [],
+      daily,
+      now: new Date('2026-12-30T20:40:00-06:00'),
+      dismissedAssumedStartIso: new Date('2026-12-30T20:00:00-06:00').toISOString(),
+    });
+    assert.equal(dismissed.phase, 'awake');
+  });
+
+  it('keeps overdue morning pre-wake bottle Due now (never wraps to +23h) and sorts post-midnight feeds after night sleep', () => {
+    // 8:10 AM pre-wake after last night's 8:00 PM open night sleep -> 100% bar, Due now (not tomorrow 8 AM!)
+    const prevNight = makeSleep('00000000-0000-4000-8000-000000000131', 'night', '2026-12-29', '2026-12-29T20:00:00-06:00', null);
+    const schedAm = computeDailySchedule({
+      child: CHILD,
+      feeds: [],
+      sleepLogs: [prevNight],
+      daily: [],
+      now: new Date('2026-12-30T08:10:00-06:00'),
+    });
+    assert.equal(schedAm.rightNow.progressPct, 100);
+    assert.equal(schedAm.nextFeedTargetIso, new Date('2026-12-30T08:10:00-06:00').toISOString());
+
+    // 2:30 AM night feed must sort chronologically AFTER 8:15 PM Night Sleep
+    const thisNight = makeSleep('00000000-0000-4000-8000-000000000132', 'night', '2026-12-30', '2026-12-30T20:15:00-06:00', null);
+    const fNight = makeFeed('00000000-0000-4000-8000-000000000133', '2026-12-31T02:30:00-06:00', '2026-12-30', 100);
+    const { feeds, daily } = computeFeedAndDailyMetrics([fNight]);
+    const schedNight = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [thisNight],
+      daily,
+      now: new Date('2026-12-31T02:30:00-06:00'),
+    });
+    const nightIdx = schedNight.timeline.findIndex((r) => r.id.startsWith('now-night-'));
+    const feedIdx = schedNight.timeline.findIndex((r) => r.id === `feed-${fNight.id}`);
+    assert.ok(nightIdx >= 0 && feedIdx > nightIdx, `Expected 2:30 AM feed (${feedIdx}) after 8:15 PM night sleep (${nightIdx})`);
+  });
+
+  it('clears ghost Overnight 2 after logging 2:30 AM night feed and computes real night progressPct', () => {
+    const night = makeSleep('00000000-0000-4000-8000-000000000121', 'night', '2026-12-29', '2026-12-29T20:00:00-06:00', null);
+    const on1 = makeFeed('00000000-0000-4000-8000-000000000122', '2026-12-30T00:05:00-06:00', '2026-12-29', 105);
+    const on2 = makeFeed('00000000-0000-4000-8000-000000000123', '2026-12-30T02:30:00-06:00', '2026-12-29', 100);
+    const { feeds, daily } = computeFeedAndDailyMetrics([on1, on2]);
+    const sched = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [night],
+      daily,
+      now: new Date('2026-12-30T02:30:00-06:00'),
+    });
+    assert.equal(sched.phase, 'night_sleep');
+    assert.equal(sched.remainingPlannedOvernightCount, 0);
+    assert.equal(sched.timeline.filter((r) => r.id === 'proj-on-2').length, 0);
+    assert.ok(sched.rightNow.progressPct > 45 && sched.rightNow.progressPct < 65, `Expected ~54% progressPct, got ${sched.rightNow.progressPct}`);
+  });
+
   it('enters quiet night_sleep mode and generates live ideal day preview', () => {
     const night = makeSleep(
       '00000000-0000-4000-8000-000000000040',

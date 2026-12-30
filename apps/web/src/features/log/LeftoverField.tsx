@@ -168,7 +168,13 @@ export function LeftoverField({
 
       {!scaleMode ? (
         <div className="log-chips">
-          {NF_PRESETS[volUnit].map((preset) => {
+          {NF_PRESETS[volUnit]
+            .filter((preset) => {
+              if (preset === 0) return true;
+              const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
+              return activeTotalBottleMl <= 0 || ml <= activeTotalBottleMl + 0.5;
+            })
+            .map((preset) => {
             const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
             const active = Math.abs(notFinishedMl - ml) < 0.2;
             return (

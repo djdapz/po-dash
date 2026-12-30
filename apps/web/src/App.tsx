@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReportIssueModal } from './components/ReportIssueModal';
 import { UndoToast } from './components/UndoToast';
+import { isDevOrLocalhost } from './lib/clock';
 import { safeLocalStorageGet, safeLocalStorageSet, type VolUnit } from './lib/format';
 import { BacklogPage } from './pages/BacklogPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -20,6 +21,10 @@ const queryClient = new QueryClient({
 });
 
 function getInitialTheme(): 'light' | 'dark' {
+  if (isDevOrLocalhost() && typeof window !== 'undefined') {
+    const queryTheme = new URLSearchParams(window.location.search).get('theme');
+    if (queryTheme === 'dark' || queryTheme === 'light') return queryTheme;
+  }
   const saved = safeLocalStorageGet('po-theme');
   if (saved === 'light' || saved === 'dark') return saved;
   if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
@@ -54,7 +59,8 @@ function AppContent() {
     safeLocalStorageGet('po-vol-unit') === 'oz' ? 'oz' : 'ml'
   );
   const [reportIssueOpen, setReportIssueOpen] = useState(false);
-  const [issueToastText, setIssueToastText] = useState<string | null>(null);
+  const [backlogToastText, setBacklogToastText] = useState<string | null>(null);
+  const [noticeToastText, setNoticeToastText] = useState<string | null>(null);
   const [logPrefill, setLogPrefill] = useState<LogPrefill | null>(null);
 
   useEffect(() => {
@@ -122,7 +128,7 @@ function AppContent() {
           theme={theme}
           onToggleTheme={toggleTheme}
           onNavigate={handleNavigate}
-          onSaved={(msg) => setIssueToastText(msg)}
+          onSaved={(msg) => setNoticeToastText(msg)}
         />
       ) : (
         <DashboardPage
@@ -139,20 +145,28 @@ function AppContent() {
       <ReportIssueModal
         open={reportIssueOpen}
         onClose={() => setReportIssueOpen(false)}
-        onCreated={() => setIssueToastText('Saved to backlog')}
+        onCreated={() => setBacklogToastText('Saved to backlog')}
         onOpenBacklog={() => handleNavigate('backlog')}
         hideViewBacklog={route === 'backlog'}
       />
 
       <UndoToast
-        message={issueToastText}
+        message={backlogToastText}
         actionLabel="View Backlog"
         durationMs={3500}
         onUndo={() => {
-          setIssueToastText(null);
+          setBacklogToastText(null);
           handleNavigate('backlog');
         }}
-        onDismiss={() => setIssueToastText(null)}
+        onDismiss={() => setBacklogToastText(null)}
+      />
+
+      <UndoToast
+        message={noticeToastText}
+        actionLabel={null}
+        durationMs={3500}
+        onUndo={() => setNoticeToastText(null)}
+        onDismiss={() => setNoticeToastText(null)}
       />
     </>
   );

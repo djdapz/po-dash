@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import '../../styles/schedule.css';
 import {
   formatScheduleDuration,
@@ -8,6 +8,7 @@ import {
   type ScheduleTimelineRow,
   type SleepLog,
 } from '@po/shared';
+import { getNow, getNowMs } from '../../lib/clock';
 import { buildDayFeedChainMeta, computeCarryOverExpiry } from '../../lib/dashboardMath';
 import { formatClockTime, formatVol, type VolUnit } from '../../lib/format';
 
@@ -19,6 +20,7 @@ interface TodayScheduleCardProps {
   volUnit: VolUnit;
   timeZone: string;
   guidelineMinMl: number;
+  guidelineMaxMl: number;
   catchUpOpen: boolean;
   isBusy: boolean;
   onToggleCatchUp: (open: boolean) => void;
@@ -29,7 +31,10 @@ interface TodayScheduleCardProps {
   onCreateSleep: (kind: 'nap' | 'night' | 'day_wake', startedAtIso: string, endedAtIso?: string | null) => void;
   onUpdateSleep: (id: string, patch: { startedAt?: string; endedAt?: string | null }) => void;
   onDeleteSleep: (sleep: SleepLog) => void;
+  onDismissAssumed: (assumedStartIso: string) => void;
 }
+
+const NAP_DURATION_CHIPS = [30, 40, 45, 60, 90] as const;
 
 export function TodayScheduleCard({
   schedule,
@@ -39,6 +44,7 @@ export function TodayScheduleCard({
   volUnit,
   timeZone,
   guidelineMinMl,
+  guidelineMaxMl,
   catchUpOpen,
   isBusy,
   onToggleCatchUp,
@@ -49,12 +55,21 @@ export function TodayScheduleCard({
   onCreateSleep,
   onUpdateSleep,
   onDeleteSleep,
+  onDismissAssumed,
 }: TodayScheduleCardProps) {
   const [filter, setFilter] = useState<'full' | 'feeds'>('full');
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
-  const [assumedShiftMin, setAssumedShiftMin] = useState<number>(0);
-  const [catchUpMode, setCatchUpMode] = useState<'woke' | 'napping' | 'day_start'>('woke');
+  const [draftStartShiftMin, setDraftStartShiftMin] = useState<number>(0);
+  const [draftDurationMin, setDraftDurationMin] = useState<number | null>(null);
+  const [catchUpMode, setCatchUpMode] = useState<'woke_nap' | 'napping' | 'day_start'>('napping');
   const [catchUpOffsetMin, setCatchUpOffsetMin] = useState<number>(0);
+  const catchUpRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (catchUpOpen) {
+      catchUpRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [catchUpOpen]);
 
   const totalKcal = feeds.reduce((s, f) => s + (f.digestedKcal ?? 0), 0);
   const totalDigested = feeds.reduce((s, f) => s + f.amountDigested, 0);
@@ -63,6 +78,8 @@ export function TodayScheduleCard({
   const chainMeta = buildDayFeedChainMeta(feeds);
   const chainById = new Map<string, (typeof chainMeta)[number]>();
   feeds.forEach((f, idx) => chainById.set(f.id, chainMeta[idx]));
+  const feedById = new Map<string, ComputedFeed>();
+  allFeeds.forEach((f) => feedById.set(f.id, f));
   const expiry = computeCarryOverExpiry(allFeeds);
 
   const visibleRows =
@@ -76,8 +93,14 @@ export function TodayScheduleCard({
   const nowMs = Date.parse(schedule.nowIso);
   const nowPct = Math.max(0, Math.min(100, ((nowMs - stripStartMs) / stripSpanMs) * 100));
 
-  const inGoal = schedule.projectedTotalMl >= guidelineMinMl;
-  const catchUpTimeIso = new Date(Date.now() - catchUpOffsetMin * 60_000).toISOString();
+  const projectedStatus: 'below' | 'in' | 'above' =
+    schedule.projectedTotalMl < guidelineMinMl
+      ? 'below'
+      : schedule.projectedTotalMl > guidelineMaxMl
+        ? 'above'
+        : 'in';
+
+  const catchUpTimeIso = new Date(getNowMs() - catchUpOffsetMin * 60_000).toISOString();
 
   const applyCatchUp = () => {
     if (catchUpMode === 'napping') {
@@ -85,33 +108,86 @@ export function TodayScheduleCard({
     } else if (catchUpMode === 'day_start') {
       onCreateSleep('day_wake', catchUpTimeIso, catchUpTimeIso);
     } else {
+      // Woke from nap — NEVER silently logs a day_wake!
       if (schedule.activeSleepLog && schedule.activeSleepLog.kind === 'nap') {
         onUpdateSleep(schedule.activeSleepLog.id, { endedAt: catchUpTimeIso });
+      } else if (schedule.rightNow.phase === 'napping' && schedule.rightNow.assumedSleepStartIso) {
+        onCreateSleep('nap', schedule.rightNow.assumedSleepStartIso, catchUpTimeIso);
       } else {
-        onCreateSleep('day_wake', catchUpTimeIso, catchUpTimeIso);
+        const endMs = Date.parse(catchUpTimeIso);
+        const startIso = new Date(endMs - 45 * 60_000).toISOString();
+        onCreateSleep('nap', startIso, catchUpTimeIso);
       }
     }
     setCatchUpOffsetMin(0);
     onToggleCatchUp(false);
   };
 
-  const shiftSleep = (sleep: SleepLog, deltaMin: number) => {
-    const startMs = Date.parse(sleep.startedAt) + deltaMin * 60_000;
-    const endMs = sleep.endedAt ? Date.parse(sleep.endedAt) + deltaMin * 60_000 : null;
-    onUpdateSleep(sleep.id, {
-      startedAt: new Date(startMs).toISOString(),
-      endedAt: endMs !== null ? new Date(endMs).toISOString() : null,
-    });
+  const openRowEditor = (row: ScheduleTimelineRow) => {
+    if (expandedRowId === row.id) {
+      setExpandedRowId(null);
+      return;
+    }
+    setDraftStartShiftMin(0);
+    if (row.sleepLog?.kind === 'nap' && row.sleepLog.endedAt) {
+      const dur = Math.max(
+        10,
+        Math.round((Date.parse(row.sleepLog.endedAt) - Date.parse(row.sleepLog.startedAt)) / 60_000)
+      );
+      setDraftDurationMin(dur);
+    } else if (row.status === 'assumed' && !row.isBedtime && !row.id.startsWith('assumed-active-nap-')) {
+      const dur = Math.max(
+        15,
+        Math.round((Date.parse(row.endIso) - Date.parse(row.startIso)) / 60_000)
+      );
+      setDraftDurationMin(dur);
+    } else {
+      setDraftDurationMin(null);
+    }
+    setExpandedRowId(row.id);
   };
 
   const renderEditor = (row: ScheduleTimelineRow) => {
     if (expandedRowId !== row.id) return null;
+    const maxNowMs = getNowMs();
+
+    // Expanded logged feed actions (compact, matches sleep rows!)
+    if (row.feed) {
+      const feed = row.feed;
+      const timeLabel = `${feed.startedAtInferred ? '~' : ''}${formatClockTime(feed.startedAt, timeZone)}`;
+      return (
+        <div className="sched-tl-editor">
+          <div className="sched-editor-actions">
+            <button
+              type="button"
+              className="sched-btn sched-btn-secondary"
+              aria-label={`Edit feed at ${timeLabel}`}
+              onClick={() => {
+                setExpandedRowId(null);
+                onEditFeed(feed);
+              }}
+            >
+              Edit feed
+            </button>
+            <button
+              type="button"
+              className="sched-btn sched-btn-danger"
+              aria-label={`Delete feed at ${timeLabel}`}
+              onClick={() => {
+                setExpandedRowId(null);
+                onDeleteFeed(feed);
+              }}
+            >
+              Delete feed
+            </button>
+          </div>
+        </div>
+      );
+    }
 
     if (row.status === 'assumed') {
       const baseStartMs = Date.parse(row.startIso);
-      const baseEndMs = Date.parse(row.endIso);
-      const maxStartMs = Date.now();
-      const shiftedStartMs = Math.min(maxStartMs, baseStartMs + assumedShiftMin * 60_000);
+      const shiftedStartMs = Math.min(maxNowMs, baseStartMs + draftStartShiftMin * 60_000);
       const shiftedStartIso = new Date(shiftedStartMs).toISOString();
 
       if (row.isBedtime) {
@@ -125,17 +201,35 @@ export function TodayScheduleCard({
                   className="sched-stepper-btn"
                   aria-label="15 minutes earlier"
                   disabled={isBusy}
-                  onClick={() => setAssumedShiftMin((m) => m - 15)}
+                  onClick={() => setDraftStartShiftMin((m) => m - 15)}
                 >
                   −15
+                </button>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="5 minutes earlier"
+                  disabled={isBusy}
+                  onClick={() => setDraftStartShiftMin((m) => m - 5)}
+                >
+                  −5
                 </button>
                 <span className="sched-stepper-val">{formatClockTime(shiftedStartIso, timeZone)}</span>
                 <button
                   type="button"
                   className="sched-stepper-btn"
+                  aria-label="5 minutes later"
+                  disabled={isBusy || baseStartMs + (draftStartShiftMin + 5) * 60_000 > maxNowMs}
+                  onClick={() => setDraftStartShiftMin((m) => m + 5)}
+                >
+                  +5
+                </button>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
                   aria-label="15 minutes later"
-                  disabled={isBusy || baseStartMs + (assumedShiftMin + 15) * 60_000 > maxStartMs}
-                  onClick={() => setAssumedShiftMin((m) => m + 15)}
+                  disabled={isBusy || baseStartMs + (draftStartShiftMin + 15) * 60_000 > maxNowMs}
+                  onClick={() => setDraftStartShiftMin((m) => m + 15)}
                 >
                   +15
                 </button>
@@ -148,7 +242,7 @@ export function TodayScheduleCard({
                 disabled={isBusy}
                 onClick={() => {
                   onCreateSleep('night', shiftedStartIso, null);
-                  setAssumedShiftMin(0);
+                  setDraftStartShiftMin(0);
                   setExpandedRowId(null);
                 }}
               >
@@ -157,12 +251,13 @@ export function TodayScheduleCard({
               <button
                 type="button"
                 className="sched-btn sched-btn-secondary"
+                disabled={isBusy}
                 onClick={() => {
-                  setAssumedShiftMin(0);
+                  onDismissAssumed(row.startIso);
                   setExpandedRowId(null);
                 }}
               >
-                Cancel
+                Still awake
               </button>
             </div>
           </div>
@@ -181,17 +276,35 @@ export function TodayScheduleCard({
                   className="sched-stepper-btn"
                   aria-label="15 minutes earlier"
                   disabled={isBusy}
-                  onClick={() => setAssumedShiftMin((m) => m - 15)}
+                  onClick={() => setDraftStartShiftMin((m) => m - 15)}
                 >
                   −15
+                </button>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
+                  aria-label="5 minutes earlier"
+                  disabled={isBusy}
+                  onClick={() => setDraftStartShiftMin((m) => m - 5)}
+                >
+                  −5
                 </button>
                 <span className="sched-stepper-val">{formatClockTime(shiftedStartIso, timeZone)}</span>
                 <button
                   type="button"
                   className="sched-stepper-btn"
+                  aria-label="5 minutes later"
+                  disabled={isBusy || baseStartMs + (draftStartShiftMin + 5) * 60_000 > maxNowMs}
+                  onClick={() => setDraftStartShiftMin((m) => m + 5)}
+                >
+                  +5
+                </button>
+                <button
+                  type="button"
+                  className="sched-stepper-btn"
                   aria-label="15 minutes later"
-                  disabled={isBusy || baseStartMs + (assumedShiftMin + 15) * 60_000 > maxStartMs}
-                  onClick={() => setAssumedShiftMin((m) => m + 15)}
+                  disabled={isBusy || baseStartMs + (draftStartShiftMin + 15) * 60_000 > maxNowMs}
+                  onClick={() => setDraftStartShiftMin((m) => m + 15)}
                 >
                   +15
                 </button>
@@ -204,7 +317,7 @@ export function TodayScheduleCard({
                 disabled={isBusy}
                 onClick={() => {
                   onCreateSleep('nap', shiftedStartIso, null);
-                  setAssumedShiftMin(0);
+                  setDraftStartShiftMin(0);
                   setExpandedRowId(null);
                 }}
               >
@@ -213,67 +326,129 @@ export function TodayScheduleCard({
               <button
                 type="button"
                 className="sched-btn sched-btn-secondary"
+                disabled={isBusy}
                 onClick={() => {
-                  setAssumedShiftMin(0);
+                  onDismissAssumed(row.startIso);
                   setExpandedRowId(null);
                 }}
               >
-                Cancel
+                Not napping
               </button>
             </div>
           </div>
         );
       }
 
-      const shiftedEndIso = new Date(baseEndMs + assumedShiftMin * 60_000).toISOString();
-      const startClock = formatClockTime(shiftedStartIso, timeZone);
-      const endClock = formatClockTime(shiftedEndIso, timeZone);
+      // Past assumed nap — independent Start time + Duration chips + End time!
+      const durMin = draftDurationMin ?? Math.max(15, row.durationMin);
+      const endMs = Math.min(maxNowMs, shiftedStartMs + durMin * 60_000);
+      const endIso = new Date(endMs).toISOString();
       return (
         <div className="sched-tl-editor">
           <div className="sched-editor-row">
-            <span className="sched-tray-label">Nap window</span>
+            <span className="sched-tray-label">Started</span>
             <div className="sched-stepper">
               <button
                 type="button"
                 className="sched-stepper-btn"
-                aria-label="Shift nap 15 minutes earlier"
+                aria-label="Start 15 minutes earlier"
                 disabled={isBusy}
-                onClick={() => setAssumedShiftMin((m) => m - 15)}
+                onClick={() => setDraftStartShiftMin((m) => m - 15)}
               >
                 −15
               </button>
-              <span className="sched-stepper-val">
-                {startClock.replace(':00 ', ' ')}–{endClock.replace(':00 ', ' ')}
-              </span>
               <button
                 type="button"
                 className="sched-stepper-btn"
-                aria-label="Shift nap 15 minutes later"
+                aria-label="Start 5 minutes earlier"
                 disabled={isBusy}
-                onClick={() => setAssumedShiftMin((m) => m + 15)}
+                onClick={() => setDraftStartShiftMin((m) => m - 5)}
+              >
+                −5
+              </button>
+              <span className="sched-stepper-val">{formatClockTime(shiftedStartIso, timeZone)}</span>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="Start 5 minutes later"
+                disabled={isBusy || baseStartMs + (draftStartShiftMin + 5) * 60_000 > maxNowMs}
+                onClick={() => setDraftStartShiftMin((m) => m + 5)}
+              >
+                +5
+              </button>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="Start 15 minutes later"
+                disabled={isBusy || baseStartMs + (draftStartShiftMin + 15) * 60_000 > maxNowMs}
+                onClick={() => setDraftStartShiftMin((m) => m + 15)}
               >
                 +15
               </button>
             </div>
           </div>
+
+          <div className="sched-editor-row">
+            <span className="sched-tray-label">
+              Length <span className="sched-num">({formatClockTime(shiftedStartIso, timeZone)}–{formatClockTime(endIso, timeZone)})</span>
+            </span>
+            <div className="sched-stepper">
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="5 minutes shorter"
+                disabled={isBusy || durMin <= 15}
+                onClick={() => setDraftDurationMin(Math.max(15, durMin - 5))}
+              >
+                −5
+              </button>
+              <span className="sched-stepper-val">{formatScheduleDuration(durMin)}</span>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="5 minutes longer"
+                disabled={isBusy || shiftedStartMs + (durMin + 5) * 60_000 > maxNowMs}
+                onClick={() => setDraftDurationMin(Math.min(240, durMin + 5))}
+              >
+                +5
+              </button>
+            </div>
+          </div>
+
+          <div className="sched-seg is-subtle" role="group" aria-label="Quick nap length">
+            {NAP_DURATION_CHIPS.map((d) => (
+              <button
+                key={d}
+                type="button"
+                className={`sched-seg-btn${durMin === d ? ' is-active' : ''}`}
+                disabled={isBusy || shiftedStartMs + d * 60_000 > maxNowMs}
+                onClick={() => setDraftDurationMin(d)}
+              >
+                {formatScheduleDuration(d)}
+              </button>
+            ))}
+          </div>
+
           <div className="sched-editor-actions">
             <button
               type="button"
               className="sched-btn sched-btn-good"
               disabled={isBusy}
               onClick={() => {
-                onCreateSleep('nap', shiftedStartIso, shiftedEndIso);
-                setAssumedShiftMin(0);
+                onCreateSleep('nap', shiftedStartIso, endIso);
+                setDraftStartShiftMin(0);
+                setDraftDurationMin(null);
                 setExpandedRowId(null);
               }}
             >
-              Confirm nap
+              Confirm nap ({formatScheduleDuration(Math.round((endMs - shiftedStartMs) / 60_000))})
             </button>
             <button
               type="button"
               className="sched-btn sched-btn-secondary"
               onClick={() => {
-                setAssumedShiftMin(0);
+                setDraftStartShiftMin(0);
+                setDraftDurationMin(null);
                 setExpandedRowId(null);
               }}
             >
@@ -284,9 +459,98 @@ export function TodayScheduleCard({
       );
     }
 
+    if (row.sleepLog && row.sleepLog.kind === 'day_wake') {
+      const wake = row.sleepLog;
+      const baseStartMs = Date.parse(wake.startedAt);
+      const shiftedMs = Math.min(maxNowMs, baseStartMs + draftStartShiftMin * 60_000);
+      const shiftedIso = new Date(shiftedMs).toISOString();
+      return (
+        <div className="sched-tl-editor">
+          <div className="sched-editor-row">
+            <span className="sched-tray-label">Woke for the day</span>
+            <div className="sched-stepper">
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="15 minutes earlier"
+                disabled={isBusy}
+                onClick={() => setDraftStartShiftMin((m) => m - 15)}
+              >
+                −15
+              </button>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="5 minutes earlier"
+                disabled={isBusy}
+                onClick={() => setDraftStartShiftMin((m) => m - 5)}
+              >
+                −5
+              </button>
+              <span className="sched-stepper-val">{formatClockTime(shiftedIso, timeZone)}</span>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="5 minutes later"
+                disabled={isBusy || baseStartMs + (draftStartShiftMin + 5) * 60_000 > maxNowMs}
+                onClick={() => setDraftStartShiftMin((m) => m + 5)}
+              >
+                +5
+              </button>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="15 minutes later"
+                disabled={isBusy || baseStartMs + (draftStartShiftMin + 15) * 60_000 > maxNowMs}
+                onClick={() => setDraftStartShiftMin((m) => m + 15)}
+              >
+                +15
+              </button>
+            </div>
+          </div>
+          <div className="sched-editor-actions">
+            {draftStartShiftMin !== 0 && (
+              <button
+                type="button"
+                className="sched-btn sched-btn-primary"
+                disabled={isBusy}
+                onClick={() => {
+                  onUpdateSleep(wake.id, { startedAt: shiftedIso, endedAt: shiftedIso });
+                  setDraftStartShiftMin(0);
+                  setExpandedRowId(null);
+                }}
+              >
+                Save time
+              </button>
+            )}
+            <button
+              type="button"
+              className="sched-btn sched-btn-danger"
+              disabled={isBusy}
+              onClick={() => {
+                onDeleteSleep(wake);
+                setExpandedRowId(null);
+              }}
+            >
+              Delete morning wake
+            </button>
+            <button
+              type="button"
+              className="sched-btn sched-btn-secondary"
+              onClick={() => setExpandedRowId(null)}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     if (row.sleepLog && row.sleepLog.kind === 'night') {
       const night = row.sleepLog;
-      const startClock = formatClockTime(night.startedAt, timeZone);
+      const baseStartMs = Date.parse(night.startedAt);
+      const shiftedMs = Math.min(maxNowMs, baseStartMs + draftStartShiftMin * 60_000);
+      const shiftedIso = new Date(shiftedMs).toISOString();
       return (
         <div className="sched-tl-editor">
           <div className="sched-editor-row">
@@ -297,23 +561,55 @@ export function TodayScheduleCard({
                 className="sched-stepper-btn"
                 aria-label="Shift bedtime 15 minutes earlier"
                 disabled={isBusy}
-                onClick={() => shiftSleep(night, -15)}
+                onClick={() => setDraftStartShiftMin((m) => m - 15)}
               >
                 −15
               </button>
-              <span className="sched-stepper-val">{startClock}</span>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="Shift bedtime 5 minutes earlier"
+                disabled={isBusy}
+                onClick={() => setDraftStartShiftMin((m) => m - 5)}
+              >
+                −5
+              </button>
+              <span className="sched-stepper-val">{formatClockTime(shiftedIso, timeZone)}</span>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="Shift bedtime 5 minutes later"
+                disabled={isBusy || baseStartMs + (draftStartShiftMin + 5) * 60_000 > maxNowMs}
+                onClick={() => setDraftStartShiftMin((m) => m + 5)}
+              >
+                +5
+              </button>
               <button
                 type="button"
                 className="sched-stepper-btn"
                 aria-label="Shift bedtime 15 minutes later"
-                disabled={isBusy || Date.parse(night.startedAt) + 15 * 60_000 > Date.now()}
-                onClick={() => shiftSleep(night, 15)}
+                disabled={isBusy || baseStartMs + (draftStartShiftMin + 15) * 60_000 > maxNowMs}
+                onClick={() => setDraftStartShiftMin((m) => m + 15)}
               >
                 +15
               </button>
             </div>
           </div>
           <div className="sched-editor-actions">
+            {draftStartShiftMin !== 0 && (
+              <button
+                type="button"
+                className="sched-btn sched-btn-sleep"
+                disabled={isBusy}
+                onClick={() => {
+                  onUpdateSleep(night.id, { startedAt: shiftedIso });
+                  setDraftStartShiftMin(0);
+                  setExpandedRowId(null);
+                }}
+              >
+                Save bedtime
+              </button>
+            )}
             <button
               type="button"
               className="sched-btn sched-btn-danger"
@@ -339,37 +635,127 @@ export function TodayScheduleCard({
 
     if (row.sleepLog && row.sleepLog.kind === 'nap') {
       const nap = row.sleepLog;
-      const startClock = formatClockTime(nap.startedAt, timeZone);
-      const endClock = nap.endedAt ? formatClockTime(nap.endedAt, timeZone) : 'now';
+      const baseStartMs = Date.parse(nap.startedAt);
+      const shiftedStartMs = Math.min(maxNowMs, baseStartMs + draftStartShiftMin * 60_000);
+      const shiftedStartIso = new Date(shiftedStartMs).toISOString();
+      const isCompleted = nap.endedAt !== null;
+      const baseDurMin = isCompleted
+        ? Math.max(10, Math.round((Date.parse(nap.endedAt!) - baseStartMs) / 60_000))
+        : null;
+      const durMin = isCompleted ? (draftDurationMin ?? baseDurMin ?? 45) : null;
+      const endMs = durMin !== null ? Math.min(maxNowMs, shiftedStartMs + durMin * 60_000) : null;
+      const endIso = endMs !== null ? new Date(endMs).toISOString() : null;
+      const hasChanges =
+        draftStartShiftMin !== 0 || (isCompleted && durMin !== null && durMin !== baseDurMin);
+
       return (
         <div className="sched-tl-editor">
           <div className="sched-editor-row">
-            <span className="sched-tray-label">Shift nap window</span>
+            <span className="sched-tray-label">Started</span>
             <div className="sched-stepper">
               <button
                 type="button"
                 className="sched-stepper-btn"
-                aria-label="Shift nap 15 minutes earlier"
+                aria-label="Start 15 minutes earlier"
                 disabled={isBusy}
-                onClick={() => shiftSleep(nap, -15)}
+                onClick={() => setDraftStartShiftMin((m) => m - 15)}
               >
                 −15
               </button>
-              <span className="sched-stepper-val">
-                {startClock.replace(':00 ', ' ')}–{endClock.replace(':00 ', ' ')}
-              </span>
               <button
                 type="button"
                 className="sched-stepper-btn"
-                aria-label="Shift nap 15 minutes later"
+                aria-label="Start 5 minutes earlier"
                 disabled={isBusy}
-                onClick={() => shiftSleep(nap, 15)}
+                onClick={() => setDraftStartShiftMin((m) => m - 5)}
+              >
+                −5
+              </button>
+              <span className="sched-stepper-val">{formatClockTime(shiftedStartIso, timeZone)}</span>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="Start 5 minutes later"
+                disabled={isBusy || baseStartMs + (draftStartShiftMin + 5) * 60_000 > maxNowMs}
+                onClick={() => setDraftStartShiftMin((m) => m + 5)}
+              >
+                +5
+              </button>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="Start 15 minutes later"
+                disabled={isBusy || baseStartMs + (draftStartShiftMin + 15) * 60_000 > maxNowMs}
+                onClick={() => setDraftStartShiftMin((m) => m + 15)}
               >
                 +15
               </button>
             </div>
           </div>
+
+          {isCompleted && durMin !== null && endIso && (
+            <>
+              <div className="sched-editor-row">
+                <span className="sched-tray-label">
+                  Length <span className="sched-num">(ended {formatClockTime(endIso, timeZone)})</span>
+                </span>
+                <div className="sched-stepper">
+                  <button
+                    type="button"
+                    className="sched-stepper-btn"
+                    aria-label="5 minutes shorter"
+                    disabled={isBusy || durMin <= 10}
+                    onClick={() => setDraftDurationMin(Math.max(10, durMin - 5))}
+                  >
+                    −5
+                  </button>
+                  <span className="sched-stepper-val">{formatScheduleDuration(durMin)}</span>
+                  <button
+                    type="button"
+                    className="sched-stepper-btn"
+                    aria-label="5 minutes longer"
+                    disabled={isBusy || shiftedStartMs + (durMin + 5) * 60_000 > maxNowMs}
+                    onClick={() => setDraftDurationMin(Math.min(240, durMin + 5))}
+                  >
+                    +5
+                  </button>
+                </div>
+              </div>
+              <div className="sched-seg is-subtle" role="group" aria-label="Quick nap length">
+                {NAP_DURATION_CHIPS.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className={`sched-seg-btn${durMin === d ? ' is-active' : ''}`}
+                    disabled={isBusy || shiftedStartMs + d * 60_000 > maxNowMs}
+                    onClick={() => setDraftDurationMin(d)}
+                  >
+                    {formatScheduleDuration(d)}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+
           <div className="sched-editor-actions">
+            {hasChanges && (
+              <button
+                type="button"
+                className="sched-btn sched-btn-primary"
+                disabled={isBusy}
+                onClick={() => {
+                  onUpdateSleep(nap.id, {
+                    startedAt: shiftedStartIso,
+                    endedAt: endIso,
+                  });
+                  setDraftStartShiftMin(0);
+                  setDraftDurationMin(null);
+                  setExpandedRowId(null);
+                }}
+              >
+                Save changes
+              </button>
+            )}
             <button
               type="button"
               className="sched-btn sched-btn-danger"
@@ -415,7 +801,7 @@ export function TodayScheduleCard({
                 className="sched-btn sched-btn-sleep"
                 disabled={isBusy}
                 onClick={() => {
-                  onCreateSleep(row.isBedtime ? 'night' : 'nap', new Date().toISOString(), null);
+                  onCreateSleep(row.isBedtime ? 'night' : 'nap', getNow().toISOString(), null);
                   setExpandedRowId(null);
                 }}
               >
@@ -427,6 +813,7 @@ export function TodayScheduleCard({
               className="sched-btn sched-btn-secondary"
               onClick={() => {
                 setExpandedRowId(null);
+                setCatchUpMode(row.kind === 'sleep' ? 'napping' : 'woke_nap');
                 onToggleCatchUp(true);
               }}
             >
@@ -440,7 +827,10 @@ export function TodayScheduleCard({
     return null;
   };
 
-  let nowInserted = false;
+  // Place NOW divider strictly chronologically before the FIRST row starting after nowMs
+  const nowInsertIdx = visibleRows.findIndex((r) => Date.parse(r.startIso) > nowMs);
+
+  const isConfirmedBedtime = schedule.activeSleepLog?.kind === 'night';
 
   return (
     <section className="card today-feeds-card today-schedule-card" aria-label="Today's schedule">
@@ -459,7 +849,13 @@ export function TodayScheduleCard({
             type="button"
             className="sched-btn sched-btn-secondary sched-btn-compact"
             aria-expanded={catchUpOpen}
-            onClick={() => onToggleCatchUp(!catchUpOpen)}
+            onClick={() => {
+              if (!catchUpOpen) {
+                setCatchUpMode(schedule.phase === 'napping' ? 'woke_nap' : 'napping');
+                setCatchUpOffsetMin(0);
+              }
+              onToggleCatchUp(!catchUpOpen);
+            }}
           >
             Catch up
           </button>
@@ -474,19 +870,11 @@ export function TodayScheduleCard({
       </div>
 
       {catchUpOpen && (
-        <div className="sched-tray" aria-label="Catch up schedule">
+        <div ref={catchUpRef} className="sched-tray" aria-label="Catch up schedule">
           <span className="sched-tray-label">
             Snap the day to what just happened (no need to backfill missed blocks)
           </span>
           <div className="sched-seg" role="group" aria-label="Catch up state">
-            <button
-              type="button"
-              className={`sched-seg-btn${catchUpMode === 'woke' ? ' is-active' : ''}`}
-              aria-pressed={catchUpMode === 'woke'}
-              onClick={() => setCatchUpMode('woke')}
-            >
-              Woke up
-            </button>
             <button
               type="button"
               className={`sched-seg-btn${catchUpMode === 'napping' ? ' is-active' : ''}`}
@@ -497,11 +885,19 @@ export function TodayScheduleCard({
             </button>
             <button
               type="button"
+              className={`sched-seg-btn${catchUpMode === 'woke_nap' ? ' is-active' : ''}`}
+              aria-pressed={catchUpMode === 'woke_nap'}
+              onClick={() => setCatchUpMode('woke_nap')}
+            >
+              Woke from nap
+            </button>
+            <button
+              type="button"
               className={`sched-seg-btn${catchUpMode === 'day_start' ? ' is-active' : ''}`}
               aria-pressed={catchUpMode === 'day_start'}
               onClick={() => setCatchUpMode('day_start')}
             >
-              Day start
+              Morning wake
             </button>
           </div>
           <div className="sched-editor-row">
@@ -511,11 +907,27 @@ export function TodayScheduleCard({
                 type="button"
                 className="sched-stepper-btn"
                 aria-label="15 minutes earlier"
-                onClick={() => setCatchUpOffsetMin((m) => Math.min(360, m + 15))}
+                onClick={() => setCatchUpOffsetMin((m) => Math.min(720, m + 15))}
               >
                 −15
               </button>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="5 minutes earlier"
+                onClick={() => setCatchUpOffsetMin((m) => Math.min(720, m + 5))}
+              >
+                −5
+              </button>
               <span className="sched-stepper-val">{formatClockTime(catchUpTimeIso, timeZone)}</span>
+              <button
+                type="button"
+                className="sched-stepper-btn"
+                aria-label="5 minutes later"
+                onClick={() => setCatchUpOffsetMin((m) => Math.max(0, m - 5))}
+              >
+                +5
+              </button>
               <button
                 type="button"
                 className="sched-stepper-btn"
@@ -614,18 +1026,21 @@ export function TodayScheduleCard({
       )}
 
       <div className="sched-timeline">
-        {visibleRows.map((row) => {
-          let showNow = false;
-          if (!nowInserted && row.status !== 'past' && row.status !== 'assumed') {
-            nowInserted = true;
-            showNow = true;
-          }
-
+        {visibleRows.map((row, rowIdx) => {
+          const showNow = rowIdx === nowInsertIdx;
           const isPast = row.status === 'past';
           const isProj = row.status === 'proj';
           const isAssumed = row.status === 'assumed';
           const feed = row.feed;
           const meta = feed ? chainById.get(feed.id) : undefined;
+          const prevRow = rowIdx > 0 ? visibleRows[rowIdx - 1] : null;
+          // Only indent continuation when the immediately preceding visible row is its parent feed (never under a nap!)
+          const indentUnderPrev = Boolean(
+            meta?.isSameDayChild &&
+              prevRow?.feed &&
+              (prevRow.feed.id === feed?.parentFeedId || chainById.get(prevRow.feed.id)?.isSameDayChild)
+          );
+          const parentFeed = feed?.parentFeedId ? feedById.get(feed.parentFeedId) : null;
           const pendingCarry =
             feed && expiry && !expiry.isStale && expiry.latestFeed.id === feed.id ? expiry : null;
           const timeLabel = feed
@@ -635,7 +1050,7 @@ export function TodayScheduleCard({
           const dotCls = `sched-tl-dot is-${row.kind}${isProj ? ' is-proj' : ''}${isAssumed ? ' is-assumed' : ''}`;
           const itemCls = [
             'sched-tl-item',
-            meta?.isSameDayChild ? 'is-carry-child' : '',
+            indentUnderPrev ? 'is-carry-child' : '',
           ]
             .filter(Boolean)
             .join(' ');
@@ -646,7 +1061,7 @@ export function TodayScheduleCard({
                 key={row.id}
                 className={itemCls}
                 style={
-                  meta?.isSameDayChild
+                  indentUnderPrev && meta
                     ? ({ '--carry-depth': meta.visualDepth } as React.CSSProperties)
                     : undefined
                 }
@@ -657,18 +1072,25 @@ export function TodayScheduleCard({
                     <span className="sched-now-line" />
                   </div>
                 )}
-                <div className="sched-tl-row is-past">
+                <button
+                  type="button"
+                  className="sched-tl-row sched-tl-row-btn is-past"
+                  aria-expanded={expandedRowId === row.id}
+                  onClick={() => openRowEditor(row)}
+                >
                   <span className="sched-tl-time">
-                    {meta?.isSameDayChild ? '↳ ' : ''}
+                    {indentUnderPrev ? '↳ ' : ''}
                     {timeLabel}
                   </span>
                   <span className="sched-tl-dot-col">
                     <span className={dotCls} />
                   </span>
-                  <div className="sched-tl-main">
-                    <div className="sched-tl-title-line">
+                  <span className="sched-tl-main">
+                    <span className="sched-tl-title-line">
                       <span className="sched-tl-title">{row.title}</span>
-                      {row.isNightFeed && <span className="sched-tag sched-tag-sleep">Night feed</span>}
+                      {row.isNightFeed && row.title !== 'Night feed' && (
+                        <span className="sched-tag sched-tag-sleep">Night feed</span>
+                      )}
                       {meta?.carriedInFromPriorDay && (
                         <span className="sched-tag sched-tag-muted">From prior day</span>
                       )}
@@ -695,40 +1117,25 @@ export function TodayScheduleCard({
                           {formatVol(feed.emesisMl, volUnit)} emesis
                         </span>
                       )}
-                    </div>
+                    </span>
                     <span className="sched-tl-detail">
                       of {formatVol(feed.bottleMl, volUnit)}
                       {meta && meta.carriedInAmount > 0
-                        ? ` (incl. ${formatVol(meta.carriedInAmount, volUnit)} carryover)`
+                        ? ` (incl. ${formatVol(meta.carriedInAmount, volUnit)} carryover${!indentUnderPrev && parentFeed ? ` from ${formatClockTime(parentFeed.startedAt, timeZone)}` : ''})`
                         : ''}
                       {feed.digestedKcal !== null ? ` · ${Math.round(feed.digestedKcal)} kcal` : ''}
                       {feed.additions.length > 0 ? ` · ${feed.additions.join(', ')}` : ''}
                     </span>
                     {feed.note && <span className="web-feed-note">{feed.note}</span>}
-                  </div>
-                  <div className="sched-tl-val-col">
+                  </span>
+                  <span className="sched-tl-val-col">
                     <span className="sched-tl-val">{formatVol(feed.amountDigested, volUnit)} digested</span>
-                    <span className="sched-tl-val-sub">Logged</span>
-                  </div>
-                </div>
-                <div className="sched-feed-actions">
-                  <button
-                    type="button"
-                    className="feed-action-btn"
-                    aria-label={`Edit feed at ${timeLabel}`}
-                    onClick={() => onEditFeed(feed)}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    className="feed-action-btn feed-action-danger"
-                    aria-label={`Delete feed at ${timeLabel}`}
-                    onClick={() => onDeleteFeed(feed)}
-                  >
-                    Delete
-                  </button>
-                </div>
+                    <span className="sched-tl-val-sub">
+                      Logged <span className="sched-row-cue" aria-hidden="true">{expandedRowId === row.id ? '▴' : '▾'}</span>
+                    </span>
+                  </span>
+                </button>
+                {renderEditor(row)}
               </div>
             );
           }
@@ -736,7 +1143,7 @@ export function TodayScheduleCard({
           const isExpandable =
             isAssumed ||
             isProj ||
-            Boolean(row.sleepLog && (row.sleepLog.kind === 'nap' || row.sleepLog.kind === 'night'));
+            Boolean(row.sleepLog);
           const valueLabel = row.projectedMl
             ? `~${formatVol(row.projectedMl, volUnit)}`
             : row.isBedtime && isProj
@@ -772,10 +1179,7 @@ export function TodayScheduleCard({
                   type="button"
                   className={`sched-tl-row sched-tl-row-btn${isPast ? ' is-past' : ''}`}
                   aria-expanded={expandedRowId === row.id}
-                  onClick={() => {
-                    setAssumedShiftMin(0);
-                    setExpandedRowId((cur) => (cur === row.id ? null : row.id));
-                  }}
+                  onClick={() => openRowEditor(row)}
                 >
                   <span className="sched-tl-time">{timeLabel}</span>
                   <span className="sched-tl-dot-col">
@@ -794,7 +1198,12 @@ export function TodayScheduleCard({
                   </span>
                   <span className="sched-tl-val-col">
                     <span className="sched-tl-val">{valueLabel}</span>
-                    <span className="sched-tl-val-sub">{subLabel}</span>
+                    <span className="sched-tl-val-sub">
+                      {subLabel}{' '}
+                      <span className="sched-row-cue" aria-hidden="true">
+                        {expandedRowId === row.id ? '▴' : '▾'}
+                      </span>
+                    </span>
                   </span>
                 </button>
               ) : (
@@ -819,26 +1228,46 @@ export function TodayScheduleCard({
             </div>
           );
         })}
+        {nowInsertIdx === -1 && visibleRows.length > 0 && (
+          <div className="sched-now-sep" role="separator">
+            <span>NOW · {formatClockTime(schedule.nowIso, timeZone)}</span>
+            <span className="sched-now-line" />
+          </div>
+        )}
       </div>
 
       <div className="sched-footer">
-        <div>
-          Projected day:{' '}
-          <span className="sched-num-med" style={{ color: 'var(--text-primary)' }}>
-            ~{formatVol(schedule.projectedTotalMl, volUnit)}
-          </span>{' '}
-          <span className={`sched-tag ${inGoal ? 'sched-tag-good' : 'sched-tag-warn'}`}>
-            {inGoal ? 'In goal' : 'Below min'}
-          </span>
-        </div>
         <span>
-          Asleep{' '}
-          <span className="sched-num-med" style={{ color: 'var(--text-primary)' }}>
-            ~{formatClockTime(schedule.projectedAsleepIso, timeZone)}
+          Projected:{' '}
+          <strong className="sched-num-med">~{formatVol(schedule.projectedTotalMl, volUnit)}</strong>
+          {schedule.projectedOvernightRemainingMl > 0 && schedule.phase !== 'night_sleep' && (
+            <span className="sched-footer-split">
+              {' '}
+              ({formatVol(schedule.projectedDaytimeMl, volUnit)} day +{' '}
+              {formatVol(schedule.projectedOvernightRemainingMl, volUnit)} night)
+            </span>
+          )}{' '}
+          <span
+            className={`sched-tag ${
+              projectedStatus === 'below' ? 'sched-tag-warn' : 'sched-tag-good'
+            }`}
+          >
+            {projectedStatus === 'below'
+              ? 'Below min'
+              : projectedStatus === 'above'
+                ? 'Above goal'
+                : 'In goal'}
           </span>
         </span>
+        <span>
+          Asleep{' '}
+          <strong className="sched-num-med">
+            {isConfirmedBedtime ? '' : '~'}
+            {formatClockTime(schedule.projectedAsleepIso, timeZone)}
+          </strong>
+        </span>
       </div>
-      <div className="sched-hint">Tap any nap or planned block to confirm, shift, or jump ahead.</div>
+      <div className="sched-hint">Tap any logged or planned row to edit, confirm, or delete.</div>
     </section>
   );
 }

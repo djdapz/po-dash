@@ -110,6 +110,7 @@ test('edits, soft-deletes, and restores a feed via Undo toast', async ({ page })
   await expect(page.getByText('Feed logged!')).toBeVisible();
 
   await page.goto('/');
+  await page.getByLabel("Today's schedule").getByRole('button', { name: /90 mL digested/ }).click();
   await page.getByRole('button', { name: /^Edit feed at/ }).first().click();
   await expect(page.getByRole('dialog', { name: 'Edit Feed' })).toBeVisible();
   await page.getByLabel('Note').fill('Updated via modal');
@@ -121,6 +122,7 @@ test('edits, soft-deletes, and restores a feed via Undo toast', async ({ page })
   await page.reload();
   await expect(page.getByText('Updated via modal')).toBeVisible();
 
+  await page.getByLabel("Today's schedule").getByRole('button', { name: /Updated via modal/ }).click();
   await page.getByRole('button', { name: /^Delete feed at/ }).first().click();
   await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
   await expect(page.getByText('No feeds logged yet for this 7 AM cycle.')).toBeVisible();
@@ -244,6 +246,7 @@ test('uses >= 16px input font-size on 390px mobile and supports scale tare in Ed
   await expect(page.getByText('Feed logged!')).toBeVisible();
 
   await page.goto('/');
+  await page.getByLabel("Today's schedule").getByRole('button', { name: /90 mL digested/ }).click();
   await page.getByRole('button', { name: /^Edit feed at/ }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Edit Feed' });
   await expect(dialog).toBeVisible();

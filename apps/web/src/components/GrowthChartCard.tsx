@@ -16,6 +16,7 @@ import {
   type IntakeGuideline,
   type WeightLog,
 } from '@po/shared';
+import { getNow } from '../lib/clock';
 import { getChartPalette } from '../lib/dashboardMath';
 import {
   formatShortDate,
@@ -95,7 +96,7 @@ export function GrowthChartCard({
   const [gramsStr, setGramsStr] = useState('');
   const [lbsStr, setLbsStr] = useState('');
   const [ozStr, setOzStr] = useState('');
-  const [dateStr, setDateStr] = useState(() => toLocalDateInputValue(new Date()));
+  const [dateStr, setDateStr] = useState(() => toLocalDateInputValue(getNow()));
   const [source, setSource] = useState<WeightSource>('home_scale');
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -112,7 +113,7 @@ export function GrowthChartCard({
   );
 
   const latest = trend.latest;
-  const currentCycleDate = computeCycleDate(new Date(), child.timezone, child.dayStartHour);
+  const currentCycleDate = computeCycleDate(getNow(), child.timezone, child.dayStartHour);
 
   const handleChangeDisplayUnit = (next: WeightDisplayUnit) => {
     setWeightUnit(next);
@@ -132,7 +133,7 @@ export function GrowthChartCard({
     setGramsStr(String(baseGrams));
     setLbsStr(String(lbs));
     setOzStr(oz.toFixed(1));
-    setDateStr(toLocalDateInputValue(new Date()));
+    setDateStr(toLocalDateInputValue(getNow()));
     setSource('home_scale');
     setNote('');
     setFormError(null);
@@ -208,10 +209,10 @@ export function GrowthChartCard({
       return;
     }
 
-    const todayKey = toLocalDateInputValue(new Date());
+    const todayKey = toLocalDateInputValue(getNow());
     const measuredAt =
       dateStr === todayKey
-        ? new Date().toISOString()
+        ? getNow().toISOString()
         : new Date(`${dateStr}T12:00:00`).toISOString();
 
     try {

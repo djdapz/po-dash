@@ -13,6 +13,7 @@ import {
 import { EditFeedModal } from '../../components/EditFeedModal';
 import { Topbar } from '../../components/Topbar';
 import { UndoToast } from '../../components/UndoToast';
+import { getNow, getNowMs } from '../../lib/clock';
 import { computeCarryOverExpiry } from '../../lib/dashboardMath';
 import {
   formatVol,
@@ -113,8 +114,8 @@ export function LogFeedPage({
   // Time Started
   const [timeMode, setTimeMode] = useState<TimeMode>('slider');
   const [minutesAgo, setMinutesAgo] = useState<number>(15);
-  const [customTime, setCustomTime] = useState<string>(() => toLocalTimeInputValue(new Date()));
-  const [customDate, setCustomDate] = useState<string>(() => toLocalDateInputValue(new Date()));
+  const [customTime, setCustomTime] = useState<string>(() => toLocalTimeInputValue(getNow()));
+  const [customDate, setCustomDate] = useState<string>(() => toLocalDateInputValue(getNow()));
 
   // First-class bottle material tare + optional 1-click bottle-weight inclusion on both fields
   const [bottleScaleMode, setBottleScaleMode] = useState(false);
@@ -132,7 +133,7 @@ export function LogFeedPage({
   const [draftPlasticG, setDraftPlasticG] = useState('54.54');
   const lastNfRawRef = useRef('');
   const nfEditedWhileOffRef = useRef(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => getNowMs());
 
   // Banners, modal & Undo toast
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -179,7 +180,7 @@ export function LogFeedPage({
   }, [bottleTares, selectedTareLabel]);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    const id = window.setInterval(() => setNowMs(getNowMs()), 30_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -193,7 +194,7 @@ export function LogFeedPage({
     safeLocalStorageSet(LOG_VOL_UNIT_KEY, next);
   };
 
-  const pendingCarryOver = useMemo(() => computeCarryOverExpiry(allFeeds, new Date()), [allFeeds]);
+  const pendingCarryOver = useMemo(() => computeCarryOverExpiry(allFeeds, new Date(nowMs)), [allFeeds, nowMs]);
   const hasOfferableCarryOver = Boolean(pendingCarryOver && !pendingCarryOver.isStale);
 
   useEffect(() => {
@@ -317,7 +318,7 @@ export function LogFeedPage({
     if (submittingRef.current || createFeedMut.isPending || !pendingCarryOver || !child) return;
     setErrorBanner(null);
     setSuccessInfo(null);
-    const now = Date.now();
+    const now = getNowMs();
     const latestStartMs = Date.parse(pendingCarryOver.latestFeed.startedAt);
     const clampedStartMs = Math.min(now, Math.max(latestStartMs + 60_000, now - offsetMin * 60_000));
     const startDate = new Date(clampedStartMs);
@@ -350,7 +351,7 @@ export function LogFeedPage({
       setUsingCarryOver(false);
       setExpiredConfirmed(false);
       setAddedFreshMl(0);
-      setNowMs(Date.now());
+      setNowMs(getNowMs());
       onClearInitialPrefill?.();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
@@ -431,7 +432,7 @@ export function LogFeedPage({
         feedId: res.feed.id,
         summary: `${formatVol(activeTotalBottleMl, volUnit)} bottle · ${formatVol(previewDigested, volUnit)} digested`,
       });
-      const now = new Date();
+      const now = getNow();
       setUsingCarryOver(false);
       setExpiredConfirmed(false);
       setAddedFreshMl(0);
@@ -490,7 +491,7 @@ export function LogFeedPage({
     return bucket ?? null;
   }, [child, allFeeds, feedsQuery.data?.daily, nowMs]);
 
-  const todayCycleDate = child ? computeCycleDate(new Date(), child.timezone, child.dayStartHour) : '';
+  const todayCycleDate = child ? computeCycleDate(getNow(), child.timezone, child.dayStartHour) : '';
   const todayDigestedMl = useMemo(
     () =>
       allFeeds
@@ -531,7 +532,7 @@ export function LogFeedPage({
         <section className="log-banner log-banner-success" role="status" aria-live="polite">
           <div className="log-banner-main">
             <strong>Feed logged!</strong>
-            <span>{successInfo.summary} — saved to PostgreSQL.</span>
+            <span>{successInfo.summary} — saved.</span>
           </div>
           <div className="log-banner-actions">
             <button
@@ -765,19 +766,36 @@ export function LogFeedPage({
         />
 
         <div className="log-submit-wrap">
-          <button
-            type="submit"
-            className="log-submit-btn"
-            disabled={createFeedMut.isPending || justSubmitted}
-          >
-            <span>
-              {createFeedMut.isPending
-                ? 'Saving…'
-                : justSubmitted
-                  ? 'Feed Logged ✓'
-                  : 'Log Feed'}
-            </span>
-          </button>
+          {justSubmitted ? (
+            <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+              <button
+                type="submit"
+                className="log-submit-btn"
+                style={{ flex: '0 0 auto', padding: '0 14px' }}
+                disabled
+              >
+                <span>Feed Logged ✓</span>
+              </button>
+              <button
+                type="button"
+                className="log-submit-btn"
+                style={{ flex: 1 }}
+                onClick={() => onNavigate('dashboard')}
+              >
+                <span>Back to Dashboard →</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="submit"
+              className="log-submit-btn"
+              disabled={createFeedMut.isPending}
+            >
+              <span>
+                {createFeedMut.isPending ? 'Saving…' : 'Log Feed'}
+              </span>
+            </button>
+          )}
           {justSubmitted && (
             <p className="log-submit-hint">
               Form cleared to defaults. Change any field or tap <strong>Log Another</strong> above to log another feed.

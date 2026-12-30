@@ -21,7 +21,8 @@ import {
 } from '../features/schedule/queries';
 import { RightNowCard } from '../features/schedule/RightNowCard';
 import { TodayScheduleCard } from '../features/schedule/TodayScheduleCard';
-import { computeQuietWarnings, computeRollingStats } from '../lib/dashboardMath';
+import { getNow, getNowMs } from '../lib/clock';
+import { computeCarryOverExpiry, computeQuietWarnings, computeRollingStats } from '../lib/dashboardMath';
 import { formatVol, formatVolRange, type VolUnit } from '../lib/format';
 import { ArchivalDrawer } from '../components/ArchivalDrawer';
 import { AssumptionsCard } from '../components/AssumptionsCard';
@@ -46,10 +47,31 @@ interface LogPrefill {
 type ToastState =
   | { kind: 'deleted'; feed: ComputedFeed }
   | { kind: 'deleted_sleep'; sleep: SleepLog }
+  | { kind: 'created_sleep'; sleep: SleepLog; message: string }
+  | { kind: 'ended_sleep'; sleepId: string; prevEndedAt: string | null; message: string }
   | { kind: 'logged'; feed: FeedRecord }
   | { kind: 'dumped'; amountMl: number }
   | { kind: 'notice'; message: string }
   | null;
+
+const DISMISSED_ASSUMED_KEY = 'po-dismissed-assumed-iso';
+
+function readDismissedAssumed(): string | null {
+  try {
+    return window.sessionStorage.getItem(DISMISSED_ASSUMED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeDismissedAssumed(iso: string | null): void {
+  try {
+    if (iso) window.sessionStorage.setItem(DISMISSED_ASSUMED_KEY, iso);
+    else window.sessionStorage.removeItem(DISMISSED_ASSUMED_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface DashboardPageProps {
   volUnit: VolUnit;
@@ -76,6 +98,9 @@ export function DashboardPage({
   const [earlyWakeOpen, setEarlyWakeOpen] = useState(false);
   const [previewEarlyPlan, setPreviewEarlyPlan] = useState<EarlyWakePlan>('A');
   const [catchUpOpen, setCatchUpOpen] = useState(false);
+  const [dismissedAssumedIso, setDismissedAssumedIso] = useState<string | null>(() =>
+    readDismissedAssumed()
+  );
 
   const bootQuery = useBootstrap();
   const feedsQuery = useFeeds('all');
@@ -100,7 +125,7 @@ export function DashboardPage({
   const sleepLogs = sleepQuery.data?.sleepLogs ?? [];
 
   const latestWeightGrams = weights[0]?.weightGrams ?? 4624;
-  const currentCycleDate = child ? computeCycleDate(new Date(), child.timezone, child.dayStartHour) : '';
+  const currentCycleDate = child ? computeCycleDate(getNow(), child.timezone, child.dayStartHour) : '';
   const todayFeeds = useMemo(
     () => allFeeds.filter((f) => f.cycleDate === currentCycleDate),
     [allFeeds, currentCycleDate]
@@ -120,12 +145,78 @@ export function DashboardPage({
             sleepLogs,
             daily,
             guideline,
-            now: new Date(),
+            now: getNow(),
             previewEarlyPlan,
+            dismissedAssumedStartIso: dismissedAssumedIso,
           })
         : null,
-    [child, allFeeds, sleepLogs, daily, guideline, previewEarlyPlan]
+    [child, allFeeds, sleepLogs, daily, guideline, previewEarlyPlan, dismissedAssumedIso]
   );
+
+  const carryOverExpiry = useMemo(
+    () => computeCarryOverExpiry(allFeeds, getNow()),
+    [allFeeds]
+  );
+
+  const planComparison = useMemo(() => {
+    if (!child || !schedule || !earlyWakeOpen || schedule.earlyWake?.tier !== 'borderline') {
+      return null;
+    }
+    const schedA =
+      previewEarlyPlan === 'A'
+        ? schedule
+        : computeDailySchedule({
+            child,
+            feeds: allFeeds,
+            sleepLogs,
+            daily,
+            guideline,
+            now: getNow(),
+            previewEarlyPlan: 'A',
+            dismissedAssumedStartIso: dismissedAssumedIso,
+          });
+    const schedB =
+      previewEarlyPlan === 'B'
+        ? schedule
+        : computeDailySchedule({
+            child,
+            feeds: allFeeds,
+            sleepLogs,
+            daily,
+            guideline,
+            now: getNow(),
+            previewEarlyPlan: 'B',
+            dismissedAssumedStartIso: dismissedAssumedIso,
+          });
+    const nextNapA = schedA.timeline.find((r) => r.status === 'proj' && r.kind === 'sleep' && !r.isBedtime);
+    const nextNapB = schedB.timeline.find((r) => r.status === 'proj' && r.kind === 'sleep' && !r.isBedtime);
+    return {
+      planA: {
+        nextFeedIso: schedA.nextFeedTargetIso,
+        nextFeedMl: schedA.nextFeedTargetMl,
+        nextNapIso: nextNapA?.startIso ?? null,
+        asleepIso: schedA.projectedAsleepIso,
+      },
+      planB: {
+        nextFeedIso: schedB.nextFeedTargetIso,
+        nextFeedMl: schedB.nextFeedTargetMl,
+        nextNapIso: nextNapB?.startIso ?? null,
+        asleepIso: schedB.projectedAsleepIso,
+      },
+    };
+  }, [child, schedule, earlyWakeOpen, previewEarlyPlan, allFeeds, sleepLogs, daily, guideline, dismissedAssumedIso]);
+
+  const canReopenEarlyWake = useMemo(() => {
+    if (!schedule || schedule.phase !== 'awake' || !schedule.earlyWake) return false;
+    const nowMs = getNowMs();
+    const recentShortNap = sleepLogs.some((s) => {
+      if (s.deletedAt || s.kind !== 'nap' || !s.endedAt) return false;
+      const durMin = (Date.parse(s.endedAt) - Date.parse(s.startedAt)) / 60_000;
+      const agoMin = (nowMs - Date.parse(s.endedAt)) / 60_000;
+      return durMin > 0 && durMin < 45 && agoMin >= 0 && agoMin <= 30;
+    });
+    return recentShortNap;
+  }, [schedule, sleepLogs]);
 
   const rolling3 = useMemo(() => computeRollingStats(daily, 3), [daily]);
   const rolling7 = useMemo(() => computeRollingStats(daily, 7), [daily]);
@@ -133,8 +224,15 @@ export function DashboardPage({
     rolling3 &&
       guideline &&
       (rolling3.avgDigestedKcal !== null
-        ? rolling3.avgDigestedKcal >= guideline.kcalMin
-        : rolling3.avgDigestedMl >= guideline.mlMin)
+        ? rolling3.avgDigestedKcal >= guideline.kcalMin && rolling3.avgDigestedKcal <= guideline.kcalMax
+        : rolling3.avgDigestedMl >= guideline.mlMin && rolling3.avgDigestedMl <= guideline.mlMax)
+  );
+  const rolling3AboveGoal = Boolean(
+    rolling3 &&
+      guideline &&
+      (rolling3.avgDigestedKcal !== null
+        ? rolling3.avgDigestedKcal > guideline.kcalMax
+        : rolling3.avgDigestedMl > guideline.mlMax)
   );
   const hiddenWarningCount = useMemo(() => {
     const dismissedSet = new Set(dismissedWarnings);
@@ -153,24 +251,39 @@ export function DashboardPage({
     });
   };
 
+  const handleDismissAssumed = (assumedStartIso: string) => {
+    writeDismissedAssumed(assumedStartIso);
+    setDismissedAssumedIso(assumedStartIso);
+    setToast({ kind: 'notice', message: 'Marked still awake — schedule updated' });
+  };
+
   const handleCreateSleep = (
     kind: 'nap' | 'night' | 'day_wake',
     startedAt: string,
     endedAt?: string | null
   ) => {
+    writeDismissedAssumed(null);
+    setDismissedAssumedIso(null);
     createSleepMut.mutate(
       { kind, startedAt, endedAt: endedAt ?? null },
       {
-        onSuccess: () => {
-          if (kind === 'nap') setToast({ kind: 'notice', message: 'Nap started' });
-          if (kind === 'night') setToast({ kind: 'notice', message: 'Night sleep started' });
-          if (kind === 'day_wake') setToast({ kind: 'notice', message: 'Morning started — schedule rerouted' });
+        onSuccess: (res) => {
+          const message =
+            kind === 'nap'
+              ? endedAt
+                ? 'Nap logged — schedule updated'
+                : 'Nap started'
+              : kind === 'night'
+                ? 'Night sleep started'
+                : 'Morning started — schedule rerouted';
+          setToast({ kind: 'created_sleep', sleep: res.sleepLog, message });
         },
       }
     );
   };
 
   const handleEndSleep = (sleepId: string, endedAt: string, openEarlyIfShort: boolean) => {
+    const prevEndedAt = sleepLogs.find((s) => s.id === sleepId)?.endedAt ?? null;
     updateSleepMut.mutate(
       { id: sleepId, patch: { endedAt } },
       {
@@ -179,7 +292,12 @@ export function DashboardPage({
             setPreviewEarlyPlan('A');
             setEarlyWakeOpen(true);
           } else {
-            setToast({ kind: 'notice', message: 'Woke up logged — schedule updated' });
+            setToast({
+              kind: 'ended_sleep',
+              sleepId,
+              prevEndedAt,
+              message: 'Woke up logged — schedule updated',
+            });
           }
         },
       }
@@ -191,15 +309,21 @@ export function DashboardPage({
     endedAt: string,
     openEarlyIfShort: boolean
   ) => {
+    writeDismissedAssumed(null);
+    setDismissedAssumedIso(null);
     createSleepMut.mutate(
       { kind: 'nap', startedAt, endedAt },
       {
-        onSuccess: () => {
+        onSuccess: (res) => {
           if (openEarlyIfShort) {
             setPreviewEarlyPlan('A');
             setEarlyWakeOpen(true);
           } else {
-            setToast({ kind: 'notice', message: 'Nap logged — schedule updated' });
+            setToast({
+              kind: 'created_sleep',
+              sleep: res.sleepLog,
+              message: 'Nap logged — schedule updated',
+            });
           }
         },
       }
@@ -231,6 +355,15 @@ export function DashboardPage({
       restoreSleepMut.mutate(toast.sleep.id, {
         onSuccess: () => setToast(null),
       });
+    } else if (toast.kind === 'created_sleep') {
+      deleteSleepMut.mutate(toast.sleep.id, {
+        onSuccess: () => setToast(null),
+      });
+    } else if (toast.kind === 'ended_sleep') {
+      updateSleepMut.mutate(
+        { id: toast.sleepId, patch: { endedAt: toast.prevEndedAt } },
+        { onSuccess: () => setToast(null) }
+      );
     } else if (toast.kind === 'logged') {
       deleteMut.mutate(toast.feed.id, {
         onSuccess: () => setToast(null),
@@ -245,7 +378,7 @@ export function DashboardPage({
 
   const subtitle = isLoading
     ? 'Syncing live feeding log…'
-    : `${allFeeds.length} feed${allFeeds.length === 1 ? '' : 's'} across ${daily.length} day${daily.length === 1 ? '' : 's'} • PostgreSQL`;
+    : `${allFeeds.length} feed${allFeeds.length === 1 ? '' : 's'} across ${daily.length} day${daily.length === 1 ? '' : 's'}`;
 
   return (
     <div className="app-shell">
@@ -289,6 +422,25 @@ export function DashboardPage({
           />
 
           <div className="cockpit-grid">
+            <RightNowCard
+              schedule={schedule}
+              timeZone={child.timezone}
+              volUnit={volUnit}
+              carryOverExpiry={carryOverExpiry}
+              planComparison={planComparison}
+              canReopenEarlyWake={canReopenEarlyWake}
+              earlyWakeOpen={earlyWakeOpen}
+              previewEarlyPlan={previewEarlyPlan}
+              isBusy={isSleepBusy}
+              onChangeEarlyWakeOpen={setEarlyWakeOpen}
+              onChangePreviewPlan={setPreviewEarlyPlan}
+              onCreateSleep={handleCreateSleep}
+              onEndSleep={handleEndSleep}
+              onCompleteAssumedNap={handleCompleteAssumedNap}
+              onDismissAssumed={handleDismissAssumed}
+              onStartFeed={(prefill) => onStartNextFeed(prefill)}
+            />
+
             <section className="hero-section-wrap" aria-label="Today's intake">
               <HeroIntakeCard
                 child={child}
@@ -298,28 +450,14 @@ export function DashboardPage({
               />
             </section>
 
-            <RightNowCard
-              schedule={schedule}
-              timeZone={child.timezone}
-              volUnit={volUnit}
-              earlyWakeOpen={earlyWakeOpen}
-              previewEarlyPlan={previewEarlyPlan}
-              isBusy={isSleepBusy}
-              onChangeEarlyWakeOpen={setEarlyWakeOpen}
-              onChangePreviewPlan={setPreviewEarlyPlan}
-              onCreateSleep={handleCreateSleep}
-              onEndSleep={handleEndSleep}
-              onCompleteAssumedNap={handleCompleteAssumedNap}
-              onOpenCatchUp={() => setCatchUpOpen(true)}
-              onStartFeed={(bottleMl) => onStartNextFeed({ bottleMl })}
-            />
-
             <NextFeedCard
               child={child}
               latestWeightGrams={latestWeightGrams}
               feeds={allFeeds}
               daily={daily}
               guideline={guideline}
+              schedule={schedule}
+              carryOverExpiry={carryOverExpiry}
               volUnit={volUnit}
               onStartFeed={onStartNextFeed}
             />
@@ -333,6 +471,7 @@ export function DashboardPage({
             volUnit={volUnit}
             timeZone={child.timezone}
             guidelineMinMl={guideline.mlMin}
+            guidelineMaxMl={guideline.mlMax}
             catchUpOpen={catchUpOpen}
             isBusy={isSleepBusy}
             onToggleCatchUp={setCatchUpOpen}
@@ -343,6 +482,7 @@ export function DashboardPage({
             onCreateSleep={handleCreateSleep}
             onUpdateSleep={handleUpdateSleep}
             onDeleteSleep={handleDeleteSleep}
+            onDismissAssumed={handleDismissAssumed}
           />
 
           <UsualIntakeByHourCard
@@ -364,8 +504,8 @@ export function DashboardPage({
               <article className="kpi-card card-full rolling-avg-card">
                 <div className="kpi-header">
                   <span className="kpi-label">3-Day Avg Intake</span>
-                  <span className={`kpi-badge ${rolling3InGoal ? 'good' : 'warn'}`}>
-                    {rolling3InGoal ? 'In Goal' : 'Below Min'}
+                  <span className={`kpi-badge ${rolling3InGoal || rolling3AboveGoal ? 'good' : 'warn'}`}>
+                    {rolling3AboveGoal ? 'Above Goal' : rolling3InGoal ? 'In Goal' : 'Below Min'}
                   </span>
                 </div>
                 <div className="kpi-value">
@@ -402,7 +542,12 @@ export function DashboardPage({
             onDelete={handleDelete}
           />
 
-          <AssumptionsCard child={child} weights={weights} guideline={guideline} />
+          <AssumptionsCard
+            child={child}
+            weights={weights}
+            guideline={guideline}
+            onOpenSettings={() => onNavigate('settings')}
+          />
 
           <LogCheckWarnings feeds={allFeeds} daily={daily} dismissedKeys={dismissedWarnings} />
 
@@ -466,14 +611,16 @@ export function DashboardPage({
             : toast.kind === 'deleted'
               ? `Deleted ${formatVol(toast.feed.bottleMl, volUnit)} feed`
               : toast.kind === 'deleted_sleep'
-                ? `Deleted ${toast.sleep.kind === 'nap' ? 'nap' : 'sleep entry'}`
-                : toast.kind === 'logged'
-                  ? `Logged ${formatVol(toast.feed.bottleMl, volUnit)} finished`
-                  : toast.kind === 'dumped'
-                    ? `Marked ${formatVol(toast.amountMl, volUnit)} carryover dumped`
-                    : toast.message
+                ? `Deleted ${toast.sleep.kind === 'nap' ? 'nap' : toast.sleep.kind === 'day_wake' ? 'morning wake' : 'sleep entry'}`
+                : toast.kind === 'created_sleep' || toast.kind === 'ended_sleep'
+                  ? toast.message
+                  : toast.kind === 'logged'
+                    ? `Logged ${formatVol(toast.feed.bottleMl, volUnit)} finished`
+                    : toast.kind === 'dumped'
+                      ? `Marked ${formatVol(toast.amountMl, volUnit)} carryover dumped`
+                      : toast.message
         }
-        actionLabel={toast?.kind === 'dumped' || toast?.kind === 'notice' ? 'OK' : 'Undo'}
+        actionLabel={toast?.kind === 'dumped' || toast?.kind === 'notice' ? null : 'Undo'}
         onUndo={handleToastAction}
         onDismiss={() => setToast(null)}
       />

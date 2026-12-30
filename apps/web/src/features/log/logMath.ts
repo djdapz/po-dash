@@ -36,22 +36,18 @@ export function computeDynamicBottlePresets(
     return list;
   }
 
-  const centerMl = Math.max(30, Math.round(defaultBottleMl / 5) * 5);
+  const anchorMl =
+    suggestedBottleMl && suggestedBottleMl > 0
+      ? Math.max(30, Math.round(suggestedBottleMl / 5) * 5)
+      : Math.max(30, Math.round(defaultBottleMl / 5) * 5);
   const set = new Set<number>();
-  for (const delta of [-20, -10, -5, 0, 5, 10]) {
-    const val = centerMl + delta;
+  for (const delta of [-15, -10, -5, 0, 5, 15]) {
+    const val = anchorMl + delta;
     if (val >= 30) set.add(val);
   }
   const list = Array.from(set).sort((a, b) => a - b);
   while (list.length < 6) {
     list.push(list[list.length - 1] + 5);
-  }
-  if (suggestedBottleMl && suggestedBottleMl > 0) {
-    const sugMl = Math.max(30, Math.round(suggestedBottleMl / 5) * 5);
-    if (!list.includes(sugMl)) {
-      list[sugMl > list[list.length - 1] ? list.length - 1 : 0] = sugMl;
-      list.sort((a, b) => a - b);
-    }
   }
   return list.slice(0, 6);
 }
@@ -68,10 +64,11 @@ export const EMESIS_PRESETS: Record<VolUnit, number[]> = {
   oz: [0.1, 0.25, 0.5, 0.75, 1],
 };
 export const TIME_PRESETS: ReadonlyArray<{ label: string; min: number; auto?: boolean }> = [
+  { label: 'Now', min: 0 },
+  { label: '5m', min: 5 },
+  { label: '10m', min: 10 },
   { label: '15m', min: 15 },
-  { label: '20m', min: 20 },
   { label: '30m', min: 30 },
-  { label: '40m', min: 40 },
   { label: '~45m', min: 45, auto: true },
   { label: '1h', min: 60 },
 ];

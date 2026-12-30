@@ -8,6 +8,7 @@ import {
   type DailySummary,
   type IntakeGuideline,
 } from '@po/shared';
+import { getNow } from './clock';
 
 const DAYTIME_END_CYCLE_MIN = 16 * 60; // 11:00 PM (960 min)
 const LATE_NIGHT_PACE_END_MIN = 18 * 60; // 1:00 AM (1080 min)
@@ -116,7 +117,7 @@ export function computeTodayPace(
   daily: DailySummary[],
   child: ChildProfile,
   weightGrams: number,
-  now = new Date()
+  now = getNow()
 ): TodayPace {
   const currentCycleDate = computeCycleDate(now, child.timezone, child.dayStartHour);
   const elapsedMinutes = getCycleMinutes(now, child.timezone, child.dayStartHour);
@@ -204,6 +205,9 @@ export function computeTodayPace(
   if (neededEqMl <= 0.5) {
     statusClass = 'good';
     statusLabel = effectiveMl > guideline.mlMax ? '✓ Above Daily Goal' : '✓ Daily Goal Hit';
+  } else if (digestedMl <= 0 && elapsedMinutes < 240) {
+    statusClass = 'good';
+    statusLabel = 'Day Starting';
   } else if (deltaEqMl >= -guideline.mlMin * 0.04) {
     statusClass = 'good';
     statusLabel = 'On Track · Daily Goal';
@@ -300,7 +304,7 @@ export interface CarryOverExpiry {
   status: 'fresh' | 'soon' | 'expired';
 }
 
-export function computeCarryOverExpiry(feeds: ComputedFeed[], now = new Date()): CarryOverExpiry | null {
+export function computeCarryOverExpiry(feeds: ComputedFeed[], now = getNow()): CarryOverExpiry | null {
   if (!feeds.length) return null;
   const latestIdx = feeds.length - 1;
   const latestFeed = feeds[latestIdx];

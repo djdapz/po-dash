@@ -98,4 +98,58 @@ describe('@po/api sleep endpoints & schedule settings', () => {
     assert.equal(child.scheduleBaseWakeWindowMin, 95);
     assert.equal(child.scheduleWakeCurve, 'flat');
   });
+
+  it('caps forgotten open naps to 90m when auto-closed >3h later and deduplicates day_wake per cycle', async () => {
+    const repo = createInMemoryRepository();
+    const app = createApp({
+      repo,
+      corsOrigins: ['http://localhost:5173'],
+      defaultChildSlug: 'siena',
+      readCacheTtlMs: 0,
+    });
+
+    const napStart = new Date(Date.now() - 11 * 3600_000).toISOString();
+    const napRes = await app.request('/api/sleep', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'nap', startedAt: napStart }),
+    });
+    const { sleepLog: forgottenNap } = (await napRes.json()) as { sleepLog: { id: string } };
+
+    // Logging night sleep 11 hours later caps forgotten nap to 90m instead of 11h
+    const nightStart = new Date().toISOString();
+    await app.request('/api/sleep', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'night', startedAt: nightStart }),
+    });
+    const list1 = (await (await app.request('/api/sleep?days=7')).json()) as {
+      sleepLogs: Array<{ id: string; startedAt: string; endedAt: string | null }>;
+    };
+    const closedNap = list1.sleepLogs.find((s) => s.id === forgottenNap.id);
+    assert.equal(
+      closedNap?.endedAt,
+      new Date(Date.parse(napStart) + 90 * 60_000).toISOString()
+    );
+
+    // Logging a second day_wake on the same cycle deduplicates the first
+    const w1 = new Date(Date.now() - 60 * 60_000).toISOString();
+    const w2 = new Date(Date.now() - 30 * 60_000).toISOString();
+    await app.request('/api/sleep', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'day_wake', startedAt: w1 }),
+    });
+    await app.request('/api/sleep', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'day_wake', startedAt: w2 }),
+    });
+    const list2 = (await (await app.request('/api/sleep?days=7')).json()) as {
+      sleepLogs: Array<{ kind: string; startedAt: string }>;
+    };
+    const dayWakes = list2.sleepLogs.filter((s) => s.kind === 'day_wake');
+    assert.equal(dayWakes.length, 1);
+    assert.equal(dayWakes[0].startedAt, w2);
+  });
 });

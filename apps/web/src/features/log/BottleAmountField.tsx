@@ -254,23 +254,39 @@ export function BottleAmountField({
       )}
 
       {usingCarryOver && pendingCarryOver && (
-        <div className="log-carryover-bar">
-          <span className="log-carryover-chip">
-            <span>↳ {formatVol(pendingCarryOver.amountMl, volUnit)} carried over</span>
-            <button
-              type="button"
-              className="log-carryover-dismiss"
-              aria-label="Remove carried-over milk and use a fresh bottle"
-              onClick={() => {
-                bottleInput.resetDraft();
-                onDismissCarryOver();
-              }}
-            >
-              ×
-            </button>
-          </span>
-          <span className="log-carryover-total">Total: {formatVol(activeTotalBottleMl, volUnit)}</span>
-        </div>
+        <>
+          <div className="log-carryover-bar">
+            <span className="log-carryover-chip">
+              <span>
+                ↳ {formatVol(pendingCarryOver.amountMl, volUnit)} carried over
+                {!pendingCarryOver.isExpired && (
+                  <> · {formatDurationMs(pendingCarryOver.remainingMs)} left</>
+                )}
+              </span>
+              <button
+                type="button"
+                className="log-carryover-dismiss"
+                aria-label="Remove carried-over milk and use a fresh bottle"
+                onClick={() => {
+                  bottleInput.resetDraft();
+                  onDismissCarryOver();
+                }}
+              >
+                ×
+              </button>
+            </span>
+            <span className="log-carryover-total">Total: {formatVol(activeTotalBottleMl, volUnit)}</span>
+          </div>
+          {!pendingCarryOver.isExpired &&
+            pendingCarryOver.remainingMs <= 15 * 60_000 &&
+            addedFreshMl > 0 && (
+              <div className="log-carryover-warn" role="alert">
+                <span>
+                  This carryover expires in {formatDurationMs(pendingCarryOver.remainingMs)}. Mixing fresh milk into it puts the entire bottle on the same 2h limit — consider offering the {formatVol(pendingCarryOver.amountMl, volUnit)} separately first.
+                </span>
+              </div>
+            )}
+        </>
       )}
 
       {usingCarryOver && pendingCarryOver && carryOverExpiredForStart && !expiredConfirmed && (

@@ -40,6 +40,15 @@ export function createInMemorySleepRepository(store: InMemoryStore): SleepReposi
             : null;
       const startMs = Date.parse(startedAtIso);
 
+      const cycleDate = computeCycleDate(new Date(startedAtIso), child.timezone, child.dayStartHour);
+      if (input.kind === 'day_wake') {
+        for (const s of sleepLogs.values()) {
+          if (s.childId === child.id && !s.deletedAt && s.kind === 'day_wake' && s.cycleDate === cycleDate) {
+            s.deletedAt = new Date().toISOString();
+            s.updatedAt = s.deletedAt;
+          }
+        }
+      }
       if (input.kind === 'day_wake' || effectiveEndedAt === null) {
         for (const s of sleepLogs.values()) {
           if (
@@ -49,7 +58,12 @@ export function createInMemorySleepRepository(store: InMemoryStore): SleepReposi
             s.endedAt === null &&
             Date.parse(s.startedAt) <= startMs
           ) {
-            s.endedAt = startedAtIso;
+            const openMs = startMs - Date.parse(s.startedAt);
+            const cappedEndIso =
+              s.kind === 'nap' && openMs > 3 * 3600_000
+                ? new Date(Date.parse(s.startedAt) + 90 * 60_000).toISOString()
+                : startedAtIso;
+            s.endedAt = cappedEndIso;
             s.updatedAt = new Date().toISOString();
           }
         }
@@ -61,7 +75,7 @@ export function createInMemorySleepRepository(store: InMemoryStore): SleepReposi
         id,
         childId: child.id,
         kind: input.kind,
-        cycleDate: computeCycleDate(new Date(startedAtIso), child.timezone, child.dayStartHour),
+        cycleDate,
         startedAt: startedAtIso,
         endedAt: effectiveEndedAt,
         note: input.note ?? null,

@@ -7,6 +7,7 @@ import {
 } from '@po/shared';
 import { useCreateFeed, useUpdateFeed } from '../features/feeds/queries';
 import { generateClientUuid } from '../features/log/logMath';
+import { getNow } from '../lib/clock';
 import { computeCarryOverExpiry } from '../lib/dashboardMath';
 import { formatClockTime, formatDurationMs, formatVol, logOzToMl, type VolUnit } from '../lib/format';
 
@@ -29,9 +30,9 @@ export function CarryOverBanner({
   onQuickLogged,
   onMarkedDumped,
 }: CarryOverBannerProps) {
-  const [now, setNow] = useState(() => new Date());
+  const [now, setNow] = useState(() => getNow());
   const [confirmMode, setConfirmMode] = useState<'finish' | 'dump' | null>(null);
-  const [offsetMin, setOffsetMin] = useState<number>(10);
+  const [offsetMin, setOffsetMin] = useState<number>(0);
   const [emesisMl, setEmesisMl] = useState<number>(0);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -39,7 +40,7 @@ export function CarryOverBanner({
   const updateFeedMut = useUpdateFeed();
 
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 30_000);
+    const id = window.setInterval(() => setNow(getNow()), 30_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -171,7 +172,7 @@ export function CarryOverBanner({
                 className="carryover-action-btn is-primary"
                 onClick={() => {
                   setConfirmMode('finish');
-                  setOffsetMin(10);
+                  setOffsetMin(0);
                   setEmesisMl(0);
                   setActionError(null);
                 }}

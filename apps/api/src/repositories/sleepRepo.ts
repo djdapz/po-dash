@@ -70,11 +70,25 @@ export function createPgSleepRepository(pool: DbPool): SleepRepository {
           }
         }
 
-        // Auto-close any open nap/night sleep when starting a new open timer or marking day_wake
+        // Auto-close any open nap/night sleep when starting a new open timer or marking day_wake;
+        // also deduplicate day_wake per cycle_date so there is never more than one active morning start
         if (input.kind === 'day_wake') {
           await client.query(
             `UPDATE sleep_logs
-             SET ended_at = $2
+             SET deleted_at = NOW()
+             WHERE child_id = $1
+               AND deleted_at IS NULL
+               AND kind = 'day_wake'
+               AND cycle_date = $2`,
+            [child.id, cycleDate]
+          );
+          await client.query(
+            `UPDATE sleep_logs
+             SET ended_at = CASE
+               WHEN kind = 'nap' AND ($2::timestamptz - started_at) > INTERVAL '3 hours'
+                 THEN started_at + INTERVAL '90 minutes'
+               ELSE $2::timestamptz
+             END
              WHERE child_id = $1
                AND deleted_at IS NULL
                AND kind IN ('night', 'nap')
@@ -85,7 +99,11 @@ export function createPgSleepRepository(pool: DbPool): SleepRepository {
         } else if (effectiveEndedAt === null) {
           await client.query(
             `UPDATE sleep_logs
-             SET ended_at = $2
+             SET ended_at = CASE
+               WHEN kind = 'nap' AND ($2::timestamptz - started_at) > INTERVAL '3 hours'
+                 THEN started_at + INTERVAL '90 minutes'
+               ELSE $2::timestamptz
+             END
              WHERE child_id = $1
                AND deleted_at IS NULL
                AND kind IN ('nap', 'night')
