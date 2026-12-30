@@ -9,6 +9,28 @@ export const HOURLY_SMOOTH_SIGMA_HOURS = 1.5;
 export const HOURLY_NEARBY_WINDOW_HOURS = 1.5;
 export const HOURLY_LOOKBACK_DAYS = 7;
 
+export const SNACK_MIN_SAMPLE_COUNT = 3;
+export const SNACK_SMALL_BOTTLE_RATIO = 0.5;
+export const SNACK_SMALL_INTAKE_RATIO = 0.55;
+export const SNACK_SHORT_GAP_MIN = 120;
+export const SNACK_SHORT_GAP_INTAKE_RATIO = 0.65;
+export const SNACK_BRIDGE_GAP_MIN = 135;
+export const SNACK_BRIDGE_BOTTLE_RATIO = 0.72;
+export const SNACK_BRIDGE_INTAKE_RATIO = 0.7;
+export const SNACK_NOTE_MAX_INTAKE_RATIO = 0.8;
+
+export type HourlyExclusionReason = 'carryover' | 'snack';
+
+export interface SnackDetectionContext {
+  gapSincePrevFeedMin: number | null;
+  typicalBottleMl: number | null;
+  typicalIntakeMl: number | null;
+  nonCarryCount: number;
+}
+
+const SNACK_NOTE_POSITIVE_RE = /\b(snack|top[\s-]?off|top[\s-]?up|bridge)\b/i;
+const SNACK_NOTE_NEGATED_RE = /\b(no|not\s+a?)\s+(snack|top[\s-]?off|top[\s-]?up|bridge)\b/i;
+
 export function slotIndexToHour(slotIdx: number, dayStartHour = DAY_START_HOUR): number {
   return (((dayStartHour + slotIdx) % 24) + 24) % 24;
 }
@@ -50,6 +72,59 @@ export function isCarryOverContinuation(
   return feed.carriedInAmount > 0 || feed.parentFeedId !== null || feed.usedCarryover === true;
 }
 
+export function isSnackFeed(
+  feed: Pick<ComputedFeed, 'amountBottle' | 'amountPO' | 'note'>,
+  ctx: SnackDetectionContext
+): boolean {
+  const note = feed.note ?? '';
+  if (note && SNACK_NOTE_POSITIVE_RE.test(note) && !SNACK_NOTE_NEGATED_RE.test(note)) {
+    if (
+      ctx.nonCarryCount < SNACK_MIN_SAMPLE_COUNT ||
+      ctx.typicalIntakeMl === null ||
+      feed.amountPO <= ctx.typicalIntakeMl * SNACK_NOTE_MAX_INTAKE_RATIO
+    ) {
+      return true;
+    }
+  }
+
+  if (
+    ctx.nonCarryCount < SNACK_MIN_SAMPLE_COUNT ||
+    ctx.typicalBottleMl === null ||
+    !(ctx.typicalBottleMl > 0) ||
+    ctx.typicalIntakeMl === null ||
+    !(ctx.typicalIntakeMl > 0)
+  ) {
+    return false;
+  }
+
+  // Rule 2: Small intentional snack/top-off pour (any gap)
+  if (
+    feed.amountBottle <= ctx.typicalBottleMl * SNACK_SMALL_BOTTLE_RATIO &&
+    feed.amountPO <= ctx.typicalIntakeMl * SNACK_SMALL_INTAKE_RATIO
+  ) {
+    return true;
+  }
+
+  // Rule 3: Short-gap snack or borderline bridge bottle
+  if (ctx.gapSincePrevFeedMin !== null && ctx.gapSincePrevFeedMin >= 0) {
+    if (
+      ctx.gapSincePrevFeedMin < SNACK_SHORT_GAP_MIN &&
+      feed.amountPO <= ctx.typicalIntakeMl * SNACK_SHORT_GAP_INTAKE_RATIO
+    ) {
+      return true;
+    }
+    if (
+      ctx.gapSincePrevFeedMin < SNACK_BRIDGE_GAP_MIN &&
+      feed.amountBottle <= ctx.typicalBottleMl * SNACK_BRIDGE_BOTTLE_RATIO &&
+      feed.amountPO <= ctx.typicalIntakeMl * SNACK_BRIDGE_INTAKE_RATIO
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export interface HourlyFeedSample {
   id: string;
   cycleDate: string;
@@ -60,6 +135,8 @@ export interface HourlyFeedSample {
   amountPO: number;
   amountBottle: number;
   isCarryOverContinuation: boolean;
+  isSnack: boolean;
+  exclusionReason: HourlyExclusionReason | null;
 }
 
 export interface HourlyIntakeBucket {
@@ -85,6 +162,8 @@ export interface HourlyIntakeProfile {
   dayCount: number;
   feedCount: number;
   excludedFeedCount: number;
+  excludedCarryOverCount: number;
+  excludedSnackCount: number;
   overallAvgMl: number | null;
   buckets: HourlyIntakeBucket[];
   samples: HourlyFeedSample[];
@@ -113,6 +192,8 @@ export function computeHourlyIntakeProfile(
       dayCount: 0,
       feedCount: 0,
       excludedFeedCount: 0,
+      excludedCarryOverCount: 0,
+      excludedSnackCount: 0,
       overallAvgMl: null,
       buckets: [],
       samples: [],
@@ -120,20 +201,87 @@ export function computeHourlyIntakeProfile(
     };
   }
 
+  // Precompute gap since previous valid PO feed across ALL feeds so Day 1 knows its gap from prior night
+  const gapSincePrevFeedMinById = new Map<string, number | null>();
+  const validChronological = feeds
+    .map((f) => ({
+      f,
+      startMs: Date.parse(f.startedAt),
+      loggedMs: Date.parse(f.loggedAt),
+    }))
+    .filter((entry) => entry.f.amountPO > 0 && Number.isFinite(entry.startMs))
+    .sort((a, b) => {
+      if (a.startMs !== b.startMs) return a.startMs - b.startMs;
+      const logA = Number.isFinite(a.loggedMs) ? a.loggedMs : 0;
+      const logB = Number.isFinite(b.loggedMs) ? b.loggedMs : 0;
+      if (logA !== logB) return logA - logB;
+      return a.f.id.localeCompare(b.f.id);
+    });
+
+  for (let i = 0; i < validChronological.length; i++) {
+    const curr = validChronological[i];
+    if (i === 0) {
+      gapSincePrevFeedMinById.set(curr.f.id, null);
+    } else {
+      const prev = validChronological[i - 1];
+      gapSincePrevFeedMinById.set(curr.f.id, (curr.startMs - prev.startMs) / 60_000);
+    }
+  }
+
   const recentDays = daily.slice(-lookbackDays);
   const allowedCycleDates = new Set(recentDays.map((d) => d.cycleDate));
 
-  const samples: HourlyFeedSample[] = [];
-  const excludedSamples: HourlyFeedSample[] = [];
+  // First pass: collect in-window valid feeds and compute snack-resistant 75th-percentile baselines
+  const inWindowFeeds: Array<{ f: ComputedFeed; dt: Date }> = [];
+  const nonCarryBottles: number[] = [];
+  const nonCarryIntakes: number[] = [];
   for (const f of feeds) {
     if (!allowedCycleDates.has(f.cycleDate)) continue;
     if (!(f.amountPO > 0)) continue;
     const dt = new Date(f.startedAt);
     if (Number.isNaN(dt.getTime())) continue;
+    inWindowFeeds.push({ f, dt });
+    if (!isCarryOverContinuation(f)) {
+      nonCarryBottles.push(f.amountBottle);
+      nonCarryIntakes.push(f.amountPO);
+    }
+  }
+
+  nonCarryBottles.sort((a, b) => a - b);
+  nonCarryIntakes.sort((a, b) => a - b);
+  const nonCarryCount = nonCarryIntakes.length;
+  const typicalBottleMl = nonCarryBottles.length
+    ? percentileSorted(nonCarryBottles, 0.75)
+    : null;
+  const typicalIntakeMl = nonCarryIntakes.length
+    ? percentileSorted(nonCarryIntakes, 0.75)
+    : null;
+
+  // Second pass: partition into included samples vs. excluded carryover/snack samples
+  const samples: HourlyFeedSample[] = [];
+  const excludedSamples: HourlyFeedSample[] = [];
+  let excludedCarryOverCount = 0;
+  let excludedSnackCount = 0;
+
+  for (const { f, dt } of inWindowFeeds) {
     const parts = getLocalTimeParts(dt, timeZone);
     const localHourDecimal = parts.hour + parts.minute / 60;
     const slotX = (((localHourDecimal - dayStartHour) % 24) + 24) % 24;
     const isContinuation = isCarryOverContinuation(f);
+    const snack =
+      !isContinuation &&
+      isSnackFeed(f, {
+        gapSincePrevFeedMin: gapSincePrevFeedMinById.get(f.id) ?? null,
+        typicalBottleMl,
+        typicalIntakeMl,
+        nonCarryCount,
+      });
+    const exclusionReason: HourlyExclusionReason | null = isContinuation
+      ? 'carryover'
+      : snack
+        ? 'snack'
+        : null;
+
     const sample: HourlyFeedSample = {
       id: f.id,
       cycleDate: f.cycleDate,
@@ -144,8 +292,15 @@ export function computeHourlyIntakeProfile(
       amountPO: f.amountPO,
       amountBottle: f.amountBottle,
       isCarryOverContinuation: isContinuation,
+      isSnack: snack,
+      exclusionReason,
     };
-    if (isContinuation) {
+
+    if (exclusionReason === 'carryover') {
+      excludedCarryOverCount += 1;
+      excludedSamples.push(sample);
+    } else if (exclusionReason === 'snack') {
+      excludedSnackCount += 1;
       excludedSamples.push(sample);
     } else {
       samples.push(sample);
@@ -158,6 +313,8 @@ export function computeHourlyIntakeProfile(
       dayCount: recentDays.length,
       feedCount: 0,
       excludedFeedCount: excludedSamples.length,
+      excludedCarryOverCount,
+      excludedSnackCount,
       overallAvgMl: null,
       buckets: [],
       samples: [],
@@ -241,6 +398,8 @@ export function computeHourlyIntakeProfile(
     dayCount: recentDays.length,
     feedCount: samples.length,
     excludedFeedCount: excludedSamples.length,
+    excludedCarryOverCount,
+    excludedSnackCount,
     overallAvgMl: Math.round(overallAvgMl * 10) / 10,
     buckets,
     samples,

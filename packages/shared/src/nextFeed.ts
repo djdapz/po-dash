@@ -334,6 +334,7 @@ export function computeNextFeedRecommendation({
     days: HOURLY_LOOKBACK_DAYS,
     dayStartHour,
   });
+  const excludedFeedIds = new Set(hourlyProfile.excludedSamples.map((s) => s.id));
   const usedHistory = hourlyProfile.buckets.length > 0;
   const hourBucket = usedHistory
     ? hourlyProfile.buckets[hourToSlotIndex(targetHour, dayStartHour)]
@@ -366,7 +367,7 @@ export function computeNextFeedRecommendation({
   for (const f of feeds) {
     if (!recentCycleDates.has(f.cycleDate)) continue;
     if (!(f.amountBottle > 0)) continue;
-    if (isCarryOverContinuation(f)) continue;
+    if (isCarryOverContinuation(f) || excludedFeedIds.has(f.id)) continue;
     const dt = new Date(f.startedAt);
     if (Number.isNaN(dt.getTime())) continue;
     const p = getLocalTimeParts(dt, tz);

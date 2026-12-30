@@ -224,9 +224,14 @@ describe('@po/shared hourly usual-intake profile', () => {
 
     assert.equal(profile.feedCount, expected.feedCount);
     assert.equal(profile.excludedFeedCount, 3);
+    assert.equal(profile.excludedCarryOverCount, 3);
+    assert.equal(profile.excludedSnackCount, 0);
     assert.equal(profile.excludedSamples.length, 3);
     assert.ok(profile.excludedSamples.every((s) => s.isCarryOverContinuation));
+    assert.ok(profile.excludedSamples.every((s) => s.exclusionReason === 'carryover'));
+    assert.ok(profile.excludedSamples.every((s) => !s.isSnack));
     assert.ok(profile.samples.every((s) => !s.isCarryOverContinuation));
+    assert.ok(profile.samples.every((s) => s.exclusionReason === null));
 
     // Parent feed (9:30 AM) and fresh bottle after expired carryover (3:00 PM) remain included
     const sampleIds = new Set(profile.samples.map((s) => s.id));
@@ -250,6 +255,92 @@ describe('@po/shared hourly usual-intake profile', () => {
     assert.equal(baseline.excludedFeedCount, 0);
   });
 
+  it('identifies and excludes snack/top-off/bridge feeds while keeping overnight and low-appetite meals', () => {
+    const baseRaw: FeedRecord[] = [
+      // Normal daytime meals (120 mL bottle, 110–120 mL PO, >= 3h gaps)
+      makeFeed('00000000-0000-4000-8000-000000001001', '2026-12-18T14:00:00.000Z', 120, 0),  // 8 AM CST
+      makeFeed('00000000-0000-4000-8000-000000001002', '2026-12-18T17:00:00.000Z', 120, 5),  // 11 AM CST
+      makeFeed('00000000-0000-4000-8000-000000001003', '2026-12-18T20:00:00.000Z', 120, 10), // 2 PM CST
+      makeFeed('00000000-0000-4000-8000-000000001004', '2026-12-19T14:00:00.000Z', 120, 0),  // 8 AM CST
+      makeFeed('00000000-0000-4000-8000-000000001005', '2026-12-19T17:00:00.000Z', 120, 0),  // 11 AM CST
+      makeFeed('00000000-0000-4000-8000-000000001006', '2026-12-19T20:00:00.000Z', 120, 10), // 2 PM CST
+      // Non-snacks that MUST stay included:
+      // 1) Smaller overnight bottle (80 mL bottle, 80 mL PO, 4h+ gap)
+      makeFeed('00000000-0000-4000-8000-000000001010', '2026-12-19T08:00:00.000Z', 80, 0),   // 2 AM CST
+      // 2) Low-appetite regular-gap feed (120 mL bottle, 70 mL PO, 3h gap)
+      makeFeed('00000000-0000-4000-8000-000000001011', '2026-12-19T23:00:00.000Z', 120, 50), // 5 PM CST
+      // 3) Short-gap full meal (120 mL bottle, 110 mL PO, 90m after 1004)
+      makeFeed('00000000-0000-4000-8000-000000001012', '2026-12-20T14:00:00.000Z', 120, 0),  // 8 AM CST
+      makeFeed('00000000-0000-4000-8000-000000001013', '2026-12-20T15:30:00.000Z', 120, 10), // 9:30 AM CST (90m gap, 110 PO)
+      // 4) Negated snack note (must stay included)
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000001014', '2026-12-20T19:00:00.000Z', 120, 30), // 1 PM CST (3.5h gap, 90 PO)
+        note: 'Not a snack, just sleepy',
+      },
+      // 5) Full-volume feed mentioning snack (must stay included)
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000001015', '2026-12-20T22:30:00.000Z', 120, 0), // 4:30 PM CST (3.5h gap, 120 PO)
+        note: 'Ate full bottle after earlier snack',
+      },
+    ];
+
+    const baselineMetrics = computeFeedAndDailyMetrics(baseRaw);
+    const baseline = computeHourlyIntakeProfile(
+      baselineMetrics.feeds,
+      baselineMetrics.daily,
+      TEST_CHILD.timezone,
+      { days: 7 }
+    );
+    assert.equal(baseline.excludedSnackCount, 0);
+
+    const withSnacks: FeedRecord[] = [
+      ...baseRaw,
+      // Snack 1: Small intentional pour (45 mL bottle, 45 mL PO, long gap)
+      makeFeed('00000000-0000-4000-8000-000000001021', '2026-12-19T02:00:00.000Z', 45, 0),   // 8 PM CST (6h after 2 PM)
+      // Snack 2: Short-gap snack from full-sized bottle (120 mL bottle, 50 mL PO, 75m after 1002)
+      makeFeed('00000000-0000-4000-8000-000000001022', '2026-12-18T18:15:00.000Z', 120, 70), // 12:15 PM CST
+      // Snack 3: Borderline bridge bottle (80 mL bottle, 75 mL PO, 125m after 1005)
+      makeFeed('00000000-0000-4000-8000-000000001023', '2026-12-19T19:05:00.000Z', 80, 5),   // 1:05 PM CST (125m after 11 AM)
+      // Snack 4: Explicit note ('bedtime top off', 80 mL PO, regular gap)
+      {
+        ...makeFeed('00000000-0000-4000-8000-000000001024', '2026-12-21T02:00:00.000Z', 90, 10), // 8 PM CST
+        note: 'bedtime top off',
+      },
+    ];
+
+    const { feeds, daily } = computeFeedAndDailyMetrics(withSnacks);
+    const profile = computeHourlyIntakeProfile(feeds, daily, TEST_CHILD.timezone, { days: 7 });
+
+    assert.equal(profile.feedCount, baseline.feedCount);
+    assert.equal(profile.excludedCarryOverCount, 0);
+    assert.equal(profile.excludedSnackCount, 4);
+    assert.equal(profile.excludedFeedCount, 4);
+
+    const excludedIds = new Set(profile.excludedSamples.map((s) => s.id));
+    assert.ok(excludedIds.has('00000000-0000-4000-8000-000000001021'));
+    assert.ok(excludedIds.has('00000000-0000-4000-8000-000000001022'));
+    assert.ok(excludedIds.has('00000000-0000-4000-8000-000000001023'));
+    assert.ok(excludedIds.has('00000000-0000-4000-8000-000000001024'));
+    assert.ok(profile.excludedSamples.every((s) => s.isSnack && !s.isCarryOverContinuation && s.exclusionReason === 'snack'));
+
+    const sampleIds = new Set(profile.samples.map((s) => s.id));
+    assert.ok(sampleIds.has('00000000-0000-4000-8000-000000001010')); // overnight
+    assert.ok(sampleIds.has('00000000-0000-4000-8000-000000001011')); // low-appetite regular gap
+    assert.ok(sampleIds.has('00000000-0000-4000-8000-000000001013')); // short-gap full meal
+    assert.ok(sampleIds.has('00000000-0000-4000-8000-000000001014')); // negated snack note
+    assert.ok(sampleIds.has('00000000-0000-4000-8000-000000001015')); // full bottle mentioning snack
+
+    // Curve, ranges, and suggested bottle sizes match baseline identically
+    for (let i = 0; i < 24; i++) {
+      assert.equal(profile.buckets[i].smoothMl, baseline.buckets[i].smoothMl);
+      assert.equal(profile.buckets[i].nearbyCount, baseline.buckets[i].nearbyCount);
+      assert.equal(profile.buckets[i].nearbyMinMl, baseline.buckets[i].nearbyMinMl);
+      assert.equal(profile.buckets[i].nearbyMaxMl, baseline.buckets[i].nearbyMaxMl);
+      assert.equal(profile.buckets[i].nearbyP80Ml, baseline.buckets[i].nearbyP80Ml);
+      assert.equal(profile.buckets[i].suggestedPourMl, baseline.buckets[i].suggestedPourMl);
+    }
+  });
+
   it('returns empty buckets with excludedSamples when all feeds are carryover continuations', () => {
     const raw: FeedRecord[] = [
       {
@@ -264,17 +355,23 @@ describe('@po/shared hourly usual-intake profile', () => {
 
     assert.equal(profile.feedCount, 0);
     assert.equal(profile.excludedFeedCount, 1);
+    assert.equal(profile.excludedCarryOverCount, 1);
+    assert.equal(profile.excludedSnackCount, 0);
     assert.equal(profile.overallAvgMl, null);
     assert.equal(profile.buckets.length, 0);
     assert.equal(profile.samples.length, 0);
     assert.equal(profile.excludedSamples.length, 1);
     assert.equal(profile.excludedSamples[0].isCarryOverContinuation, true);
+    assert.equal(profile.excludedSamples[0].isSnack, false);
+    assert.equal(profile.excludedSamples[0].exclusionReason, 'carryover');
   });
 
   it('returns clean empty profile when there are no feeds', () => {
     const empty = computeHourlyIntakeProfile([], [], TEST_CHILD.timezone);
     assert.equal(empty.feedCount, 0);
     assert.equal(empty.excludedFeedCount, 0);
+    assert.equal(empty.excludedCarryOverCount, 0);
+    assert.equal(empty.excludedSnackCount, 0);
     assert.equal(empty.buckets.length, 0);
     assert.equal(empty.overallAvgMl, null);
     assert.deepEqual(empty.samples, []);

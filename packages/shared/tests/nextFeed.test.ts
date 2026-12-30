@@ -371,6 +371,47 @@ describe('@po/shared next feed recommendation', () => {
     assert.equal(rec.offerExtraOzMl, null);
   });
 
+  it('ignores finished snack bottles when computing usual intake, bottle size, and finish rate', () => {
+    const baseRaw: FeedRecord[] = [
+      // Two unfinished regular feeds near 11 AM (100 mL PO of 125 mL)
+      makeFeed('00000000-0000-4000-8000-000000001101', '2026-12-26T11:00:00-06:00', '2026-12-26', 125, 25),
+      makeFeed('00000000-0000-4000-8000-000000001102', '2026-12-27T11:00:00-06:00', '2026-12-27', 125, 25),
+      // Today's earlier feed at 8:00 AM (3h gap to 11:00 AM -> 0 gap nudge)
+      makeFeed('00000000-0000-4000-8000-000000001103', '2026-12-28T08:00:00-06:00', '2026-12-28', 125, 25),
+    ];
+
+    const withSnacks: FeedRecord[] = [
+      ...baseRaw,
+      // Finished small snack bottles near 11 AM — MUST NOT inflate finishCount or lower recommendedMl
+      makeFeed('00000000-0000-4000-8000-000000001111', '2026-12-26T10:00:00-06:00', '2026-12-26', 45, 0),
+      makeFeed('00000000-0000-4000-8000-000000001112', '2026-12-27T10:05:00-06:00', '2026-12-27', 50, 0),
+    ];
+
+    const baselineMetrics = computeFeedAndDailyMetrics(baseRaw);
+    const baseline = computeNextFeedRecommendation({
+      child: CHILD,
+      feeds: baselineMetrics.feeds,
+      daily: baselineMetrics.daily,
+      now: new Date('2026-12-28T11:00:00-06:00'),
+    });
+
+    const snackMetrics = computeFeedAndDailyMetrics(withSnacks);
+    const rec = computeNextFeedRecommendation({
+      child: CHILD,
+      feeds: snackMetrics.feeds,
+      daily: snackMetrics.daily,
+      now: new Date('2026-12-28T11:00:00-06:00'),
+    });
+
+    assert.equal(rec.baseUsualMl, baseline.baseUsualMl);
+    assert.equal(rec.recommendedMl, baseline.recommendedMl);
+    assert.equal(rec.nearbyCount, baseline.nearbyCount);
+    assert.equal(rec.finishCount, baseline.finishCount);
+    assert.equal(rec.finishCount, 0);
+    assert.equal(rec.usuallyFinishesBottle, false);
+    assert.equal(rec.offerExtraOzMl, null);
+  });
+
   it('returns earlyFeed: null when the next feed is already due', () => {
     const raw = [
       makeFeed('00000000-0000-4000-8000-000000000801', '2026-12-28T08:00:00-06:00', '2026-12-28', 120, 0),

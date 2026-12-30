@@ -379,4 +379,43 @@ describe('@po/shared daily schedule GPS', () => {
     assert.equal(at645.phase, 'awake');
     assert.equal(at645.rightNow.isFinalStretch, true);
   });
+
+  it('excludes logged snack bottles from 7-day daily schedule volume projections', () => {
+    const baseRaw: FeedRecord[] = [
+      makeFeed('00000000-0000-4000-8000-000000000070', '2026-12-27T08:00:00-06:00', '2026-12-27', 120, 0),
+      makeFeed('00000000-0000-4000-8000-000000000071', '2026-12-27T11:00:00-06:00', '2026-12-27', 120, 0),
+      makeFeed('00000000-0000-4000-8000-000000000072', '2026-12-28T08:00:00-06:00', '2026-12-28', 120, 0),
+      makeFeed('00000000-0000-4000-8000-000000000073', '2026-12-28T11:00:00-06:00', '2026-12-28', 120, 0),
+      makeFeed('00000000-0000-4000-8000-000000000074', '2026-12-29T08:00:00-06:00', '2026-12-29', 120, 0),
+    ];
+
+    const withSnacks: FeedRecord[] = [
+      ...baseRaw,
+      // Two small snacks that must NOT lower projected bottles in Daily Schedule GPS
+      makeFeed('00000000-0000-4000-8000-000000000080', '2026-12-27T12:30:00-06:00', '2026-12-27', 45, 0),
+      makeFeed('00000000-0000-4000-8000-000000000081', '2026-12-28T12:15:00-06:00', '2026-12-28', 50, 0),
+    ];
+
+    const baseData = computeFeedAndDailyMetrics(baseRaw);
+    const snackData = computeFeedAndDailyMetrics(withSnacks);
+    const now = new Date('2026-12-29T10:30:00-06:00');
+
+    const baseSched = computeDailySchedule({
+      child: CHILD,
+      feeds: baseData.feeds,
+      sleepLogs: [],
+      daily: baseData.daily,
+      now,
+    });
+    const snackSched = computeDailySchedule({
+      child: CHILD,
+      feeds: snackData.feeds,
+      sleepLogs: [],
+      daily: snackData.daily,
+      now,
+    });
+
+    assert.equal(snackSched.nextFeedTargetMl, baseSched.nextFeedTargetMl);
+    assert.equal(snackSched.projectedTotalMl, baseSched.projectedTotalMl);
+  });
 });
