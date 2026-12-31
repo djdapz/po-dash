@@ -104,10 +104,27 @@ test('shows smooth hourly usual-intake chart for last 7 days with scrubbable tim
   // Crucial regression (#9): scrubbing NEVER destroys/re-mounts the Chart.js canvas
   await expect(canvas).toHaveAttribute('data-chart-mounts', mountsBeforeScrub!);
 
-  // Check an hour with sparse/smoothed copy too (5 PM / slot 10)
-  await page.mouse.move(xForSlot(10), yMid);
+  // Check an hour with sparse/smoothed copy that is guaranteed not to be "Now"
+  // (feeds are seeded at 2 PM = slot 7 and 2 AM = slot 19; slots 10/13/3 and their ±1 neighbors are all sparse)
+  const chicagoHour =
+    Number(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Chicago',
+        hour: 'numeric',
+        hour12: false,
+      }).format(new Date())
+    ) % 24;
+  const currentSlot = (chicagoHour - 7 + 24) % 24;
+  const slotDist = (a: number, b: number) => {
+    const d = Math.abs(a - b);
+    return Math.min(d, 24 - d);
+  };
+  const sparseSlot = [10, 13, 3].find((s) => slotDist(s, currentSlot) >= 2) ?? 13;
+
+  await page.mouse.move(xForSlot(sparseSlot), yMid);
   await page.mouse.down();
   await page.mouse.up();
+  await expect(card.getByText(/Smoothed from neighboring hours/)).toBeVisible();
   const afterSparse = await getCanvasOffsetInCard();
   expect(Math.abs(afterSparse.canvasY - yBefore)).toBeLessThan(1);
   expect(Math.abs(afterSparse.offset - before.offset)).toBeLessThan(1);
