@@ -287,14 +287,14 @@ describe('@po/shared daily schedule GPS', () => {
       daily,
       now: new Date('2026-12-30T14:40:00-06:00'),
     });
-    const assumedNap1 = sched.timeline.find((r) => r.status === 'assumed' && r.title === 'Nap 1');
+    const assumedNap1 = sched.timeline.find((r) => r.status === 'assumed' && r.kind === 'sleep');
     const loggedNap2 = sched.timeline.find((r) => r.sleepLog?.id === nap2.id);
     assert.ok(assumedNap1, 'Assumed Nap 1 must remain when Nap 2 is logged');
-    assert.equal(loggedNap2?.title, 'Nap 2');
+    assert.equal(loggedNap2?.title, 'Nap');
     // Round 2 regression: Feed 3 (1:45 PM) must NOT overwrite real logged Nap 2 wake anchor (12:55 PM)!
     assert.equal(sched.rightNow.leftLabel, 'Woke 12:55 PM');
     assert.equal(sched.rightNow.awakeMinutes, 105);
-    assert.equal(sched.rightNow.headline, 'Put down for Nap 3');
+    assert.equal(sched.rightNow.headline, 'Put down for nap');
 
     // Dismissing assumed Night Sleep at 8:40 PM switches cleanly to awake without day_wake
     const dismissed = computeDailySchedule({
@@ -374,8 +374,8 @@ describe('@po/shared daily schedule GPS', () => {
     assert.equal(sched.rightNow.headline, 'Asleep for the night');
 
     const preview = buildIdealDayPreview(CHILD, 120);
-    assert.ok(preview.some((r) => r.label === 'Overnight 1' && r.startMin === 0));
-    assert.ok(preview.some((r) => r.label === 'Overnight 2' && r.startMin === 240));
+    assert.ok(preview.some((r) => r.label === 'Overnight feed' && r.startMin === 0));
+    assert.ok(preview.some((r) => r.label === 'Overnight feed' && r.startMin === 240));
     assert.ok(preview.some((r) => r.label === 'Wake for day' && r.startMin === 480));
     assert.ok(preview.some((r) => r.label === 'Asleep for the night' && r.startMin === 1200));
   });

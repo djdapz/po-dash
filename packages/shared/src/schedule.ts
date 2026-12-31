@@ -332,7 +332,7 @@ export function buildIdealDayPreview(
     rows.push({
       id: 'ideal-on-1',
       kind: 'eat',
-      label: 'Overnight 1',
+      label: 'Overnight feed',
       startMin: settings.nightFeed1Min,
       endMin: null,
       volumeMl: Math.max(60, roundTo5Ml(bottleMl * 0.85)),
@@ -343,7 +343,7 @@ export function buildIdealDayPreview(
     rows.push({
       id: 'ideal-on-2',
       kind: 'eat',
-      label: 'Overnight 2',
+      label: 'Overnight feed',
       startMin: settings.nightFeed2Min,
       endMin: null,
       volumeMl: Math.max(60, roundTo5Ml(bottleMl * 0.85)),
@@ -370,7 +370,7 @@ export function buildIdealDayPreview(
   rows.push({
     id: `ideal-f-${feedNum}`,
     kind: 'eat',
-    label: `Feed ${feedNum}`,
+    label: 'Feed',
     startMin: cursor,
     endMin: null,
     volumeMl: bottleMl,
@@ -393,7 +393,7 @@ export function buildIdealDayPreview(
         rows.push({
           id: `ideal-f-${feedNum}`,
           kind: 'eat',
-          label: `Feed ${feedNum}`,
+          label: 'Feed',
           startMin: midFeed,
           endMin: null,
           volumeMl: bottleMl,
@@ -419,7 +419,7 @@ export function buildIdealDayPreview(
     rows.push({
       id: `ideal-n-${napNum}`,
       kind: 'sleep',
-      label: napWake - napDown <= 45 ? `Nap ${napNum} (Catnap)` : `Nap ${napNum}`,
+      label: napWake - napDown <= 45 ? 'Catnap' : 'Nap',
       startMin: napDown,
       endMin: napWake,
       volumeMl: null,
@@ -430,7 +430,7 @@ export function buildIdealDayPreview(
       rows.push({
         id: `ideal-f-${feedNum}`,
         kind: 'eat',
-        label: `Feed ${feedNum}`,
+        label: 'Feed',
         startMin: napWake,
         endMin: null,
         volumeMl: bottleMl,
@@ -446,7 +446,7 @@ export function buildIdealDayPreview(
   rows.push({
     id: 'ideal-last-feed',
     kind: 'eat',
-    label: `Feed ${feedNum} (Last feed)`,
+    label: 'Last feed',
     startMin: settings.lastFeedMin,
     endMin: null,
     volumeMl: Math.min(180, bottleMl + 10),
@@ -598,7 +598,7 @@ export function computeDailySchedule({
       ? 'Continuation'
       : isNight
         ? 'Night feed'
-        : `Feed ${daytimeFeedCounter}`;
+        : 'Feed';
 
     timeline.push({
       id: `feed-${f.id}`,
@@ -638,7 +638,7 @@ export function computeDailySchedule({
   }
 
   // Logged naps for today
-  todayNaps.forEach((nap, idx) => {
+  todayNaps.forEach((nap) => {
     const sMs = Date.parse(nap.startedAt);
     const eMs = nap.endedAt ? Date.parse(nap.endedAt) : null;
     const isShort = eMs !== null && (eMs - sMs) / 60_000 < 45;
@@ -649,7 +649,7 @@ export function computeDailySchedule({
         status: 'past',
         startIso: nap.startedAt,
         endIso: nap.endedAt!,
-        title: `Nap ${idx + 1}`,
+        title: 'Nap',
         detail: `${formatMinutesShort(localMinOfDay(sMs, tz))}–${formatMinutesShort(localMinOfDay(eMs, tz))}`,
         durationMin: Math.max(1, Math.round((eMs - sMs) / 60_000)),
         isShortNap: isShort,
@@ -755,7 +755,7 @@ export function computeDailySchedule({
             status: 'assumed',
             startIso: new Date(napStart).toISOString(),
             endIso: new Date(napEnd).toISOString(),
-            title: `Nap ${completedDaytimeNaps.length + assumedNapCount}`,
+            title: 'Nap',
             detail: `${formatMinutesShort(localMinOfDay(napStart, tz))}–${formatMinutesShort(localMinOfDay(napEnd, tz))}`,
             durationMin: Math.round((napEnd - napStart) / 60_000),
           });
@@ -782,16 +782,6 @@ export function computeDailySchedule({
       if (recentLoggedNapBeforeFeed?.endedAt && !napAfterFeed) {
         prevAnchorMs = Date.parse(recentLoggedNapBeforeFeed.endedAt);
       }
-    }
-
-    // Re-number past & assumed naps strictly in chronological order
-    let napOrderCounter = 0;
-    const napRows = timeline
-      .filter((r) => r.kind === 'sleep' && !r.isBedtime && !r.id.startsWith('morning-sleep-'))
-      .sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso));
-    for (const r of napRows) {
-      napOrderCounter++;
-      r.title = `Nap ${napOrderCounter}`;
     }
 
     // Ensure prevAnchorMs includes the latest completed logged nap
@@ -837,7 +827,7 @@ export function computeDailySchedule({
         status: 'assumed',
         startIso: new Date(napDownMs).toISOString(),
         endIso: new Date(plannedEndMs).toISOString(),
-        title: `Nap ${napIdx + 1}`,
+        title: 'Nap',
         detail: `${formatMinutesShort(localMinOfDay(napDownMs, tz))}–${formatMinutesShort(localMinOfDay(plannedEndMs, tz))}`,
         durationMin: Math.round((plannedEndMs - napDownMs) / 60_000),
       });
@@ -944,7 +934,7 @@ export function computeDailySchedule({
         status: 'proj',
         startIso: new Date(initialFeed.ms).toISOString(),
         endIso: new Date(initialFeed.ms + 25 * 60_000).toISOString(),
-        title: `Feed ${fNum}`,
+        title: 'Feed',
         detail: initialFeed.detail,
         durationMin: 25,
         projectedMl: initialFeed.ml,
@@ -973,7 +963,7 @@ export function computeDailySchedule({
           status: 'proj',
           startIso: new Date(feedMs).toISOString(),
           endIso: new Date(feedMs + 25 * 60_000).toISOString(),
-          title: `Feed ${fNum}`,
+          title: 'Feed',
           detail: 'Full feed',
           durationMin: 25,
           projectedMl: nextMl,
@@ -1001,14 +991,17 @@ export function computeDailySchedule({
         const playStartMs = Math.max(cursorWakeMs, (currentFeedMs ?? cursorWakeMs) + 25 * 60_000);
         const shouldEmitPlay = !(skipFirstPlayRow && guard === 1);
         if (shouldEmitPlay && bedFeedMs > playStartMs + 10 * 60_000) {
+          const isActiveWindDown = playStartMs <= nowMs && nowMs < bedFeedMs;
           timeline.push({
-            id: `proj-p-bed`,
+            id: isActiveWindDown ? 'now-play' : `proj-p-bed`,
             kind: 'play',
-            status: 'proj',
+            status: isActiveWindDown ? 'now' : 'proj',
             startIso: new Date(playStartMs).toISOString(),
             endIso: new Date(bedFeedMs).toISOString(),
-            title: 'Play · Bedtime stretch',
-            detail: `${formatScheduleDuration((bedFeedMs - cursorWakeMs) / 60_000)} window`,
+            title: 'Wind-down',
+            detail: isActiveWindDown
+              ? `Awake ${formatScheduleDuration(Math.max(0, Math.round((nowMs - cursorWakeMs) / 60_000)))} / ${formatScheduleDuration((bedFeedMs - cursorWakeMs) / 60_000)}`
+              : `${formatScheduleDuration((bedFeedMs - cursorWakeMs) / 60_000)} window`,
             durationMin: Math.max(1, Math.round((bedFeedMs - playStartMs) / 60_000)),
           });
         }
@@ -1029,7 +1022,7 @@ export function computeDailySchedule({
           status: 'proj',
           startIso: new Date(bedFeedMs).toISOString(),
           endIso: new Date(asleepMs).toISOString(),
-          title: `Feed ${fNum} (Last feed)`,
+          title: 'Last feed',
           detail: 'Before bed',
           durationMin: Math.round(asleepOffsetMs / 60_000),
           projectedMl: bedMl,
@@ -1074,15 +1067,15 @@ export function computeDailySchedule({
           status: 'proj',
           startIso: new Date(preNapFeedMs).toISOString(),
           endIso: new Date(preNapFeedMs + 25 * 60_000).toISOString(),
-          title: `Feed ${fNum}`,
-          detail: `Before Nap ${napNum}`,
+          title: 'Feed',
+          detail: 'Before nap',
           durationMin: 25,
           projectedMl: preMl,
         });
         if (!setFirstFeed) {
           nextFeedTargetMs = preNapFeedMs;
           nextFeedTargetMl = preMl;
-          nextFeedNote = `Before Nap ${napNum}`;
+          nextFeedNote = 'Before nap';
           setFirstFeed = true;
         }
         currentFeedMs = preNapFeedMs;
@@ -1129,14 +1122,17 @@ export function computeDailySchedule({
         const playStartMs = Math.max(cursorWakeMs, (currentFeedMs ?? cursorWakeMs) + 25 * 60_000);
         const shouldEmitPlay = !(skipFirstPlayRow && guard === 1);
         if (shouldEmitPlay && bedFeedMs > playStartMs + 10 * 60_000) {
+          const isActiveWindDown = playStartMs <= nowMs && nowMs < bedFeedMs;
           timeline.push({
-            id: `proj-p-earlybed`,
+            id: isActiveWindDown ? 'now-play' : `proj-p-earlybed`,
             kind: 'play',
-            status: 'proj',
+            status: isActiveWindDown ? 'now' : 'proj',
             startIso: new Date(playStartMs).toISOString(),
             endIso: new Date(bedFeedMs).toISOString(),
             title: 'Wind-down · Earlier bedtime',
-            detail: 'Skip catnap',
+            detail: isActiveWindDown
+              ? `Skip catnap · awake ${formatScheduleDuration(Math.max(0, Math.round((nowMs - cursorWakeMs) / 60_000)))}`
+              : 'Skip catnap',
             durationMin: Math.max(1, Math.round((bedFeedMs - playStartMs) / 60_000)),
           });
         }
@@ -1146,7 +1142,7 @@ export function computeDailySchedule({
           status: 'proj',
           startIso: new Date(bedFeedMs).toISOString(),
           endIso: new Date(asleepMs).toISOString(),
-          title: `Feed ${fNum} (Last feed)`,
+          title: 'Last feed',
           detail: 'Before bed',
           durationMin: Math.round(asleepOffsetMs / 60_000),
           projectedMl: bedMl,
@@ -1203,7 +1199,7 @@ export function computeDailySchedule({
         status: 'proj',
         startIso: new Date(napDownMs).toISOString(),
         endIso: new Date(napWakeMs).toISOString(),
-        title: isCatnap ? `Nap ${napNum} (Catnap)` : `Nap ${napNum}`,
+        title: isCatnap ? 'Catnap' : 'Nap',
         detail: `Wake by ${formatMinutesClock(localMinOfDay(binding.ms, tz))} · ${reasonLabel}`,
         durationMin: napLenMin,
         wakeByIso: new Date(binding.ms).toISOString(),
@@ -1223,15 +1219,15 @@ export function computeDailySchedule({
           status: 'proj',
           startIso: new Date(napWakeMs).toISOString(),
           endIso: new Date(napWakeMs + 25 * 60_000).toISOString(),
-          title: `Feed ${fNum}`,
-          detail: `After Nap ${napNum - 1}`,
+          title: 'Feed',
+          detail: 'After nap',
           durationMin: 25,
           projectedMl: nextMl,
         });
         if (!setFirstFeed) {
           nextFeedTargetMs = napWakeMs;
           nextFeedTargetMl = nextMl;
-          nextFeedNote = `After Nap ${napNum - 1}`;
+          nextFeedNote = 'After nap';
           setFirstFeed = true;
         }
         currentFeedMs = napWakeMs;
@@ -1283,14 +1279,14 @@ export function computeDailySchedule({
     if (settings.overnightCount >= 1) {
       plannedNightSlots.push({
         id: 'proj-on-1',
-        title: 'Overnight 1',
+        title: 'Overnight feed',
         ms: wallClockMs(upcomingNightDateKey, settings.nightFeed1Min, tz),
       });
     }
     if (settings.overnightCount >= 2) {
       plannedNightSlots.push({
         id: 'proj-on-2',
-        title: 'Overnight 2',
+        title: 'Overnight feed',
         ms: wallClockMs(upcomingNightDateKey, settings.nightFeed2Min, tz),
       });
     }
@@ -1378,7 +1374,7 @@ export function computeDailySchedule({
       status: openNap ? 'now' : 'assumed',
       startIso: new Date(startMs).toISOString(),
       endIso: new Date(wakeByMs).toISOString(),
-      title: `Nap ${napNum}`,
+      title: 'Nap',
       detail: `Wake by ${formatMinutesClock(localMinOfDay(binding.ms, tz))}`,
       durationMin: asleepMinutes,
       wakeByIso: new Date(binding.ms).toISOString(),
@@ -1393,7 +1389,7 @@ export function computeDailySchedule({
       ? {
           ms: binding.ms,
           ml: projectedBottleForMs(binding.ms, Math.max(2, 5 - daytimeFeedCounter + settings.overnightCount)),
-          detail: `After Nap ${napNum}`,
+          detail: 'After nap',
         }
       : undefined;
 
@@ -1401,7 +1397,7 @@ export function computeDailySchedule({
 
     rightNow = {
       phase: 'napping',
-      phaseLabel: `Nap ${napNum}`,
+      phaseLabel: 'Napping',
       headline: `Wake by ${formatMinutesClock(localMinOfDay(binding.ms, tz))}`,
       subText: `${isNapAssumed ? '~' : ''}Asleep ${formatScheduleDuration(asleepMinutes)} · ${minsLeft > 0 ? `${formatScheduleDuration(minsLeft)} left` : 'Due now'}`,
       progressPct: Math.min(100, Math.max(0, (asleepMinutes / capSpanMin) * 100)),
@@ -1512,8 +1508,8 @@ export function computeDailySchedule({
           ? `Bedtime in ${formatScheduleDuration(effectiveMinsLeft)}`
           : 'Ready for bedtime'
         : effectiveMinsLeft > 0
-          ? `Nap ${nextNapNumber} in ${formatScheduleDuration(effectiveMinsLeft)}`
-          : `Put down for Nap ${nextNapNumber}`,
+          ? `Nap in ${formatScheduleDuration(effectiveMinsLeft)}`
+          : 'Put down for nap',
       subText: `Awake ${formatScheduleDuration(awakeMinutes)} / ${formatScheduleDuration(effectiveWwMin)}`,
       progressPct: Math.min(100, Math.max(0, (awakeMinutes / Math.max(1, effectiveWwMin)) * 100)),
       leftLabel: `Woke ${formatMinutesShort(localMinOfDay(lastWakeMs, tz))}`,

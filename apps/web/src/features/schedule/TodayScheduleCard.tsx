@@ -1080,20 +1080,39 @@ export function TodayScheduleCard({
       {/* Slim proportional Eat / Play / Sleep rhythm strip (true wall-clock positions) */}
       <div className="sched-strip-wrap">
         <div className="sched-strip" aria-hidden="true">
-          {schedule.timeline.map((r) => {
+          {schedule.timeline.flatMap((r) => {
             const s = Math.max(stripStartMs, Date.parse(r.startIso));
             const e = Math.min(stripEndMs, Date.parse(r.endIso));
-            if (e <= s) return null;
+            if (e <= s) return [];
+            // Split active 'now' rows at nowMs so elapsed time is solid and upcoming remainder is translucent
+            if (r.status === 'now' && s < nowMs && e > nowMs) {
+              const leftA = ((s - stripStartMs) / stripSpanMs) * 100;
+              const widthA = ((nowMs - s) / stripSpanMs) * 100;
+              const leftB = ((nowMs - stripStartMs) / stripSpanMs) * 100;
+              const widthB = ((e - nowMs) / stripSpanMs) * 100;
+              return [
+                <div
+                  key={`strip-${r.id}-a`}
+                  className={`sched-strip-seg is-${r.kind}`}
+                  style={{ left: `${leftA.toFixed(2)}%`, width: `${widthA.toFixed(2)}%` }}
+                />,
+                <div
+                  key={`strip-${r.id}-b`}
+                  className={`sched-strip-seg is-${r.kind} is-proj`}
+                  style={{ left: `${leftB.toFixed(2)}%`, width: `${widthB.toFixed(2)}%` }}
+                />,
+              ];
+            }
             const leftPct = ((s - stripStartMs) / stripSpanMs) * 100;
             const widthPct = ((e - s) / stripSpanMs) * 100;
             const projCls = r.status === 'proj' || r.status === 'assumed' ? ' is-proj' : '';
-            return (
+            return [
               <div
                 key={`strip-${r.id}`}
                 className={`sched-strip-seg is-${r.kind}${projCls}`}
                 style={{ left: `${leftPct.toFixed(2)}%`, width: `${widthPct.toFixed(2)}%` }}
-              />
-            );
+              />,
+            ];
           })}
           <div className="sched-strip-now" style={{ left: `${nowPct.toFixed(1)}%` }} />
         </div>

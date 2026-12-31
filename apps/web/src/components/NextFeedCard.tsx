@@ -92,22 +92,14 @@ export function NextFeedCard({
     const nextProjFeed = schedule.timeline.find((r) => r.status === 'proj' && r.kind === 'eat');
     if (schedule.phase === 'night_sleep') {
       if (nextProjFeed && nextProjFeed.isNightFeed) {
-        return `${nextProjFeed.title} (${formatClockTime(nextProjFeed.startIso, child.timezone)})`;
+        return `Overnight (${formatClockTime(nextProjFeed.startIso, child.timezone)})`;
       }
-      return `Morning Feed (${formatClockTime(schedule.nextFeedTargetIso, child.timezone)})`;
+      return `Morning (${formatClockTime(schedule.nextFeedTargetIso, child.timezone)})`;
     }
-    const daytimeFeeds = schedule.timeline.filter(
-      (r) => r.kind === 'eat' && !r.isNightFeed && r.title !== 'Continuation'
-    );
-    const totalDaytime = Math.max(1, daytimeFeeds.length);
-    const nextIdx = daytimeFeeds.findIndex((r) => r.status === 'proj');
-    if (nextIdx >= 0) {
-      const num = nextIdx + 1;
-      return num === totalDaytime
-        ? `Feed ${num} of ${totalDaytime} (Bedtime)`
-        : `Feed ${num} of ${totalDaytime}`;
+    if (nextProjFeed?.title === 'Last feed') {
+      return 'Last feed';
     }
-    return rec.slotTitle;
+    return '';
   }, [schedule, rec.slotTitle, child.timezone]);
 
   // Reset manual tweak whenever the underlying recommendation changes
@@ -197,9 +189,11 @@ export function NextFeedCard({
       <div className="next-feed-head">
         <div className="next-feed-title-row">
           <h2 className="kpi-label">Next Feed</h2>
-          <span className="next-feed-slot-text">
-            · {activeEarly ? 'Early feed' : syncedSlotTitle}
-          </span>
+          {(activeEarly || syncedSlotTitle) && (
+            <span className="next-feed-slot-text">
+              · {activeEarly ? 'Early feed' : syncedSlotTitle}
+            </span>
+          )}
         </div>
         {rec.earlyFeed ? (
           <div className="mini-segmented next-feed-mode-toggle" role="group" aria-label="Feed timing mode">

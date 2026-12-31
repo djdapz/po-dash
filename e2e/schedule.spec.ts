@@ -9,11 +9,20 @@ test('tracks naps with single She Woke Up CTA, auto-surfaces early-wake advice o
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));
 
-  // Seed a recent day_wake and a nap started 30m ago so waking now is a short (30m) early wake
+  // Pin to 1:00 PM Chicago so daytime nap wake-cap & early-wake detection are deterministic at any hour
+  const todayChicago = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Chicago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const onePmMs = Date.parse(`${todayChicago}T13:00:00-06:00`);
+  await page.clock.setFixedTime(new Date(onePmMs));
+
   const wakeRes = await page.request.post('/api/sleep', {
     data: {
       kind: 'day_wake',
-      startedAt: new Date(Date.now() - 120 * 60_000).toISOString(),
+      startedAt: new Date(onePmMs - 120 * 60_000).toISOString(),
     },
   });
   expect(wakeRes.ok()).toBe(true);
@@ -49,7 +58,7 @@ test('tracks naps with single She Woke Up CTA, auto-surfaces early-wake advice o
   await expect(earlyCard).toHaveCount(0);
 
   await page.reload();
-  await expect(page.getByLabel("Today's schedule").getByText('Nap 1')).toBeVisible();
+  await expect(page.getByLabel("Today's schedule").getByText('Nap', { exact: true }).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
 
