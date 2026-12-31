@@ -15,6 +15,7 @@ const API_BASE = (process.env.PO_API_URL || 'https://po-dashboard-api-r7fyqp2eaa
 const REQUEST_TIMEOUT_MS = 15_000;
 const VALID_STATUSES = new Set(['new', 'in_flight', 'pushed', 'verified']);
 const VALID_CATEGORIES = new Set(['bug', 'ui', 'idea']);
+const VALID_PRIORITIES = new Set(['P0', 'P1', 'P2']);
 
 function normalizeStatus(raw) {
   const s = String(raw || '').trim().toLowerCase().replace(/-/g, '_');
@@ -27,6 +28,17 @@ function normalizeCategory(raw) {
   const c = String(raw || 'bug').trim().toLowerCase();
   if (VALID_CATEGORIES.has(c)) return c;
   throw new Error(`Invalid category "${raw}". Expected one of: bug, ui, idea`);
+}
+
+function normalizePriority(raw, fallback = null) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    if (fallback !== null) return fallback;
+    throw new Error('Missing priority. Expected one of: P0, P1, P2');
+  }
+  const cleaned = String(raw).trim().toUpperCase();
+  const normalized = cleaned === '0' || cleaned === '1' || cleaned === '2' ? `P${cleaned}` : cleaned;
+  if (VALID_PRIORITIES.has(normalized)) return normalized;
+  throw new Error(`Invalid priority "${raw}". Expected one of: P0, P1, P2`);
 }
 
 function isArchivedStatus(status) {
@@ -85,7 +97,10 @@ function resolveTargetId(target, allIssues) {
 function formatIssueLine(issue, rankLabel) {
   const shortId = issue.id.slice(0, 8);
   const rankPart = rankLabel ? `${rankLabel} ` : '   ';
-  const lines = [`${rankPart}[${shortId}] [${issue.status}] [${issue.category}] ${issue.title}`];
+  const priority = issue.priority || 'P2';
+  const lines = [
+    `${rankPart}[${shortId}] [${priority}] [${issue.status}] [${issue.category}] ${issue.title}`,
+  ];
   if (issue.details) lines.push(`     details: ${issue.details}`);
   if (issue.pagePath) lines.push(`     page: ${issue.pagePath}`);
   return lines.join('\n');
@@ -107,6 +122,11 @@ const TOOLS = [
           type: 'string',
           enum: ['new', 'in_flight', 'pushed', 'verified'],
           description: 'Filter to a single lifecycle status.',
+        },
+        priority: {
+          type: 'string',
+          enum: ['P0', 'P1', 'P2'],
+          description: 'Filter to a single priority bucket (P0, P1, or P2).',
         },
         format: {
           type: 'string',
@@ -167,6 +187,30 @@ const TOOLS = [
     },
   },
   {
+    name: 'backlog_set_priority',
+    description: 'Set an issue priority bucket (P0 = highest, P1 = next, P2 = default).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: {
+          type: 'string',
+          description: 'Issue UUID, unique UUID prefix, #rank, or rank number.',
+        },
+        priority: {
+          type: 'string',
+          enum: ['P0', 'P1', 'P2'],
+          description: 'New priority bucket (P0, P1, or P2).',
+        },
+      },
+      required: ['target', 'priority'],
+      additionalProperties: false,
+    },
+    annotations: {
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  {
     name: 'backlog_add',
     description: "Create a new backlog issue on Siena's PO Dashboard.",
     inputSchema: {
@@ -184,6 +228,11 @@ const TOOLS = [
           type: 'string',
           enum: ['bug', 'ui', 'idea'],
           description: 'Issue category (defaults to bug).',
+        },
+        priority: {
+          type: 'string',
+          enum: ['P0', 'P1', 'P2'],
+          description: 'Priority bucket (P0, P1, or P2; defaults to P2).',
         },
         page_path: {
           type: 'string',
@@ -243,7 +292,11 @@ async function handleToolCall(name, args = {}) {
   switch (name) {
     case 'backlog_list': {
       const statusFilter = args.status ? normalizeStatus(args.status) : null;
-      const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+      const priorityFilter = args.priority ? normalizePriority(args.priority) : null;
+      const params = new URLSearchParams();
+      if (statusFilter) params.set('status', statusFilter);
+      if (priorityFilter) params.set('priority', priorityFilter);
+      const qs = params.toString() ? `?${params.toString()}` : '';
       const data = await apiFetch(`/api/issues${qs}`);
       let items = data?.issues ?? [];
       if (!args.include_verified && !statusFilter) {
@@ -253,7 +306,13 @@ async function handleToolCall(name, args = {}) {
         return JSON.stringify(items, null, 2);
       }
       if (items.length === 0) {
-        return statusFilter ? `No issues with status "${statusFilter}".` : 'No active backlog issues.';
+        const filters = [
+          statusFilter ? `status "${statusFilter}"` : null,
+          priorityFilter ? `priority "${priorityFilter}"` : null,
+        ].filter(Boolean);
+        return filters.length > 0
+          ? `No issues with ${filters.join(' and ')}.`
+          : 'No active backlog issues.';
       }
       let activeRank = 0;
       return items
@@ -280,15 +339,27 @@ async function handleToolCall(name, args = {}) {
       return `Updated ${formatIssueLine(issue, '')}`;
     }
 
+    case 'backlog_set_priority': {
+      const nextPriority = normalizePriority(args.priority);
+      const { issues } = await apiFetch('/api/issues');
+      const id = resolveTargetId(args.target, issues);
+      const { issue } = await apiFetch(`/api/issues/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ priority: nextPriority }),
+      });
+      return `Updated ${formatIssueLine(issue, '')}`;
+    }
+
     case 'backlog_add': {
       const title = String(args.title || '').trim();
       if (!title) throw new Error('title is required');
       const category = normalizeCategory(args.category);
+      const priority = normalizePriority(args.priority, 'P2');
       const details = args.details ? String(args.details) : null;
       const pagePath = args.page_path ? String(args.page_path) : 'mcp';
       const { issue } = await apiFetch('/api/issues', {
         method: 'POST',
-        body: JSON.stringify({ title, details, category, pagePath }),
+        body: JSON.stringify({ title, details, category, priority, pagePath }),
       });
       return `Created ${formatIssueLine(issue, '')}`;
     }

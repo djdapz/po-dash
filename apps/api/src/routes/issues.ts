@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {
   CreateIssueInputSchema,
+  IssuePrioritySchema,
   IssueStatusSchema,
   ReorderIssuesInputSchema,
   UpdateIssueInputSchema,
@@ -13,8 +14,12 @@ export function createIssuesRoutes({ repo }: RouteContext): Hono {
 
   router.get('/issues', async (c) => {
     const rawStatus = c.req.query('status');
+    const rawPriority = c.req.query('priority');
     const status = rawStatus ? IssueStatusSchema.parse(rawStatus) : undefined;
-    const issues = await repo.listIssues(status);
+    const priority = rawPriority
+      ? IssuePrioritySchema.parse(rawPriority.trim().toUpperCase())
+      : undefined;
+    const issues = await repo.listIssues(status, priority);
     return c.json({ issues });
   });
 

@@ -1,8 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { AppIssue, CreateIssueInput, UpdateIssueInput } from '@po/shared';
+import {
+  ISSUE_PRIORITY_ORDER,
+  type AppIssue,
+  type CreateIssueInput,
+  type UpdateIssueInput,
+} from '@po/shared';
 import { QUERY_KEYS } from '../../lib/http';
 import { readQueryCache, writeQueryCache } from '../../lib/queryCache';
 import { createIssue, deleteIssue, fetchIssues, reorderIssues, updateIssue } from './api';
+
+function sortIssuesList(items: AppIssue[]): AppIssue[] {
+  return [...items].sort((a, b) => {
+    const rankDiff = (a.status === 'verified' ? 1 : 0) - (b.status === 'verified' ? 1 : 0);
+    if (rankDiff !== 0) return rankDiff;
+    const priorityDiff =
+      (ISSUE_PRIORITY_ORDER[a.priority] ?? 2) - (ISSUE_PRIORITY_ORDER[b.priority] ?? 2);
+    if (priorityDiff !== 0) return priorityDiff;
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    const timeDiff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+    if (timeDiff !== 0) return timeDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
 
 export function useIssues() {
   const cacheKey = 'issues';
@@ -35,7 +54,43 @@ export function useUpdateIssue() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: UpdateIssueInput }) => updateIssue(id, patch),
-    onSuccess: () => {
+    onMutate: async ({ id, patch }) => {
+      await qc.cancelQueries({ queryKey: QUERY_KEYS.issues });
+      const prev = qc.getQueryData<{ issues: AppIssue[] }>(QUERY_KEYS.issues);
+      if (prev) {
+        const nextIssues = sortIssuesList(
+          prev.issues.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  ...(patch.title !== undefined ? { title: patch.title } : {}),
+                  ...(patch.details !== undefined ? { details: patch.details } : {}),
+                  ...(patch.category !== undefined ? { category: patch.category } : {}),
+                  ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+                  ...(patch.status !== undefined ? { status: patch.status } : {}),
+                }
+              : item,
+          ),
+        );
+        qc.setQueryData<{ issues: AppIssue[] }>(QUERY_KEYS.issues, { issues: nextIssues });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) {
+        qc.setQueryData(QUERY_KEYS.issues, ctx.prev);
+      }
+    },
+    onSuccess: ({ issue }) => {
+      const prev = qc.getQueryData<{ issues: AppIssue[] }>(QUERY_KEYS.issues);
+      if (prev) {
+        const nextIssues = sortIssuesList(
+          prev.issues.map((item) => (item.id === issue.id ? issue : item)),
+        );
+        qc.setQueryData<{ issues: AppIssue[] }>(QUERY_KEYS.issues, { issues: nextIssues });
+      }
+    },
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: QUERY_KEYS.issues });
     },
   });
@@ -60,18 +115,11 @@ export function useReorderIssues() {
       const prev = qc.getQueryData<{ issues: AppIssue[] }>(QUERY_KEYS.issues);
       if (prev) {
         const orderMap = new Map(issueIds.map((id, idx) => [id, (idx + 1) * 10]));
-        const nextIssues = prev.issues
-          .map((item) =>
-            orderMap.has(item.id) ? { ...item, sortOrder: orderMap.get(item.id)! } : item
-          )
-          .sort((a, b) => {
-            const rankDiff = (a.status === 'verified' ? 1 : 0) - (b.status === 'verified' ? 1 : 0);
-            if (rankDiff !== 0) return rankDiff;
-            if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-            const timeDiff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
-            if (timeDiff !== 0) return timeDiff;
-            return a.id.localeCompare(b.id);
-          });
+        const nextIssues = sortIssuesList(
+          prev.issues.map((item) =>
+            orderMap.has(item.id) ? { ...item, sortOrder: orderMap.get(item.id)! } : item,
+          ),
+        );
         qc.setQueryData<{ issues: AppIssue[] }>(QUERY_KEYS.issues, { issues: nextIssues });
       }
       return { prev };

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import '../styles/modals-toast.css';
-import type { AppIssue, IssueCategory } from '@po/shared';
+import type { AppIssue, IssueCategory, IssuePriority } from '@po/shared';
 import { useCreateIssue } from '../features/backlog/queries';
 
 interface ReportIssueModalProps {
@@ -17,6 +17,12 @@ const CATEGORY_OPTIONS: Array<{ value: IssueCategory; label: string }> = [
   { value: 'idea', label: 'Idea' },
 ];
 
+const PRIORITY_OPTIONS: Array<{ value: IssuePriority; hint: string }> = [
+  { value: 'P0', hint: 'Now' },
+  { value: 'P1', hint: 'Next' },
+  { value: 'P2', hint: 'Later' },
+];
+
 export function ReportIssueModal({
   open,
   onClose,
@@ -28,6 +34,7 @@ export function ReportIssueModal({
   const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   const [category, setCategory] = useState<IssueCategory>('bug');
+  const [priority, setPriority] = useState<IssuePriority>('P2');
   const [title, setTitle] = useState('');
   const [details, setDetails] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -68,10 +75,12 @@ export function ReportIssueModal({
         title: trimmedTitle,
         details: details.trim() || null,
         category,
+        priority,
         pagePath: `${window.location.pathname}${window.location.hash || '#/'}`,
         userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 500) : null,
       });
       setCategory('bug');
+      setPriority('P2');
       setTitle('');
       setDetails('');
       onCreated(res.issue);
@@ -128,6 +137,24 @@ export function ReportIssueModal({
                     </button>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="modal-field">
+              <label>Priority</label>
+              <div className="priority-seg is-full" role="group" aria-label="Issue priority">
+                {PRIORITY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={`priority-seg-btn is-${opt.value.toLowerCase()}`}
+                    aria-pressed={priority === opt.value}
+                    onClick={() => setPriority(opt.value)}
+                  >
+                    <span className="priority-seg-code">{opt.value}</span>
+                    <span className="priority-seg-hint">{opt.hint}</span>
+                  </button>
+                ))}
               </div>
             </div>
 

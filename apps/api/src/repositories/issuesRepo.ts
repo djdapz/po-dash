@@ -2,6 +2,7 @@ import type {
   AppIssue,
   CreateIssueInput,
   IssueCategory,
+  IssuePriority,
   IssueStatus,
   UpdateIssueInput,
 } from '@po/shared';
@@ -14,6 +15,7 @@ function mapIssueRow(row: Record<string, unknown>): AppIssue {
     title: String(row.title),
     details: row.details === null || row.details === undefined ? null : String(row.details),
     category: String(row.category) as IssueCategory,
+    priority: (row.priority ? String(row.priority) : 'P2') as IssuePriority,
     status: String(row.status) as IssueStatus,
     sortOrder: Number(row.sort_order ?? 0),
     pagePath: row.page_path === null || row.page_path === undefined ? null : String(row.page_path),
@@ -28,17 +30,26 @@ function mapIssueRow(row: Record<string, unknown>): AppIssue {
 
 export function createPgIssuesRepository(pool: DbPool): IssuesRepository {
   return {
-    async listIssues(status?: IssueStatus) {
+    async listIssues(status?: IssueStatus, priority?: IssuePriority) {
       const params: unknown[] = [];
       let where = 'WHERE deleted_at IS NULL';
       if (status) {
         params.push(status);
         where += ` AND status = $${params.length}`;
       }
+      if (priority) {
+        params.push(priority);
+        where += ` AND priority = $${params.length}`;
+      }
       const res = await pool.query(
         `SELECT * FROM app_issues
          ${where}
-         ORDER BY CASE WHEN status = 'verified' THEN 1 ELSE 0 END ASC, sort_order ASC, created_at ASC, id ASC`,
+         ORDER BY
+           CASE WHEN status = 'verified' THEN 1 ELSE 0 END ASC,
+           CASE priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 ELSE 2 END ASC,
+           sort_order ASC,
+           created_at ASC,
+           id ASC`,
         params
       );
       return res.rows.map(mapIssueRow);
@@ -49,18 +60,19 @@ export function createPgIssuesRepository(pool: DbPool): IssuesRepository {
       const pagePath = input.pagePath?.trim() ? input.pagePath.trim() : null;
       const userAgent = input.userAgent?.trim() ? input.userAgent.trim() : null;
       const category = input.category ?? 'bug';
+      const priority = input.priority ?? 'P2';
 
       if (input.id) {
         const res = await pool.query(
-          `INSERT INTO app_issues (id, title, details, category, sort_order, page_path, user_agent)
+          `INSERT INTO app_issues (id, title, details, category, priority, sort_order, page_path, user_agent)
            VALUES (
-             $1, $2, $3, $4,
+             $1, $2, $3, $4, $5,
              (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM app_issues WHERE deleted_at IS NULL),
-             $5, $6
+             $6, $7
            )
            ON CONFLICT (id) DO NOTHING
            RETURNING *`,
-          [input.id, input.title, details, category, pagePath, userAgent]
+          [input.id, input.title, details, category, priority, pagePath, userAgent]
         );
         if (res.rows[0]) return mapIssueRow(res.rows[0]);
         const existing = await pool.query('SELECT * FROM app_issues WHERE id = $1 LIMIT 1', [
@@ -71,14 +83,14 @@ export function createPgIssuesRepository(pool: DbPool): IssuesRepository {
       }
 
       const res = await pool.query(
-        `INSERT INTO app_issues (title, details, category, sort_order, page_path, user_agent)
+        `INSERT INTO app_issues (title, details, category, priority, sort_order, page_path, user_agent)
          VALUES (
-           $1, $2, $3,
+           $1, $2, $3, $4,
            (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM app_issues WHERE deleted_at IS NULL),
-           $4, $5
+           $5, $6
          )
          RETURNING *`,
-        [input.title, details, category, pagePath, userAgent]
+        [input.title, details, category, priority, pagePath, userAgent]
       );
       if (!res.rows[0]) throw new HttpError(500, 'Failed to create issue');
       return mapIssueRow(res.rows[0]);
@@ -104,6 +116,7 @@ export function createPgIssuesRepository(pool: DbPool): IssuesRepository {
         add('details', input.details?.trim() ? input.details.trim() : null);
       }
       if (input.category !== undefined) add('category', input.category);
+      if (input.priority !== undefined) add('priority', input.priority);
       if (input.status !== undefined) {
         add('status', input.status);
         if (input.status === 'verified') {
@@ -137,7 +150,12 @@ export function createPgIssuesRepository(pool: DbPool): IssuesRepository {
         const res = await client.query(
           `SELECT * FROM app_issues
            WHERE deleted_at IS NULL
-           ORDER BY CASE WHEN status = 'verified' THEN 1 ELSE 0 END ASC, sort_order ASC, created_at ASC, id ASC`
+           ORDER BY
+             CASE WHEN status = 'verified' THEN 1 ELSE 0 END ASC,
+             CASE priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 ELSE 2 END ASC,
+             sort_order ASC,
+             created_at ASC,
+             id ASC`
         );
         return res.rows.map(mapIssueRow);
       });

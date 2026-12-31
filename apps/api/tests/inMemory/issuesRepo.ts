@@ -1,5 +1,12 @@
 import crypto from 'node:crypto';
-import type { AppIssue, CreateIssueInput, IssueStatus, UpdateIssueInput } from '@po/shared';
+import {
+  ISSUE_PRIORITY_ORDER,
+  type AppIssue,
+  type CreateIssueInput,
+  type IssuePriority,
+  type IssueStatus,
+  type UpdateIssueInput,
+} from '@po/shared';
 import type { IssuesRepository } from '../../src/repositories/types.js';
 import type { InMemoryStore } from './state.js';
 
@@ -8,6 +15,8 @@ function sortIssues(items: AppIssue[]): AppIssue[] {
     .sort((a, b) => {
       const rankDiff = (a.status === 'verified' ? 1 : 0) - (b.status === 'verified' ? 1 : 0);
       if (rankDiff !== 0) return rankDiff;
+      const priorityDiff = ISSUE_PRIORITY_ORDER[a.priority] - ISSUE_PRIORITY_ORDER[b.priority];
+      if (priorityDiff !== 0) return priorityDiff;
       if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
       const timeDiff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
       if (timeDiff !== 0) return timeDiff;
@@ -20,10 +29,13 @@ export function createInMemoryIssuesRepository(store: InMemoryStore): IssuesRepo
   const { issues } = store;
 
   return {
-    async listIssues(status?: IssueStatus) {
+    async listIssues(status?: IssueStatus, priority?: IssuePriority) {
       return sortIssues(
         Array.from(issues.values()).filter(
-          (item) => item.deletedAt === null && (!status || item.status === status)
+          (item) =>
+            item.deletedAt === null &&
+            (!status || item.status === status) &&
+            (!priority || item.priority === priority)
         )
       );
     },
@@ -41,6 +53,7 @@ export function createInMemoryIssuesRepository(store: InMemoryStore): IssuesRepo
         title: input.title,
         details: input.details?.trim() ? input.details.trim() : null,
         category: input.category ?? 'bug',
+        priority: input.priority ?? 'P2',
         status: 'new',
         sortOrder: maxOrder + 10,
         pagePath: input.pagePath?.trim() ? input.pagePath.trim() : null,
@@ -78,6 +91,7 @@ export function createInMemoryIssuesRepository(store: InMemoryStore): IssuesRepo
           ? { details: input.details?.trim() ? input.details.trim() : null }
           : {}),
         ...(input.category !== undefined ? { category: input.category } : {}),
+        ...(input.priority !== undefined ? { priority: input.priority } : {}),
         status: nextStatus,
         resolvedAt:
           input.status === 'verified'

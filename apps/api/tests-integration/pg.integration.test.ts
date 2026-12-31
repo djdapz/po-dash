@@ -558,12 +558,14 @@ describe('Real API -> PostgreSQL stack integration', () => {
         id: string;
         status: string;
         category: string;
+        priority: string;
         updatedAt: string;
         resolvedAt: string | null;
       };
     }).issue;
     assert.equal(created.status, 'new');
     assert.equal(created.category, 'idea');
+    assert.equal(created.priority, 'P2');
     assert.equal(created.resolvedAt, null);
 
     const newList = (await (await fetch(`${baseUrl}/api/issues?status=new`)).json()) as {
@@ -646,6 +648,36 @@ describe('Real API -> PostgreSQL stack integration', () => {
     assert.deepEqual(
       afterReorder.issues.map((i) => i.sortOrder),
       [10, 20, 30]
+    );
+
+    // Priority bucket persistence, sorting (P0 -> P1 -> P2), and ?priority filter
+    const promoteRes = await fetch(`${baseUrl}/api/issues/${second.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ priority: 'P0' }),
+    });
+    assert.equal(promoteRes.status, 200);
+    const promoteP1Res = await fetch(`${baseUrl}/api/issues/${first.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ priority: 'P1' }),
+    });
+    assert.equal(promoteP1Res.status, 200);
+
+    const byPriority = (await (await fetch(`${baseUrl}/api/issues?status=new`)).json()) as {
+      issues: { title: string; priority: string }[];
+    };
+    assert.deepEqual(
+      byPriority.issues.map((i) => `${i.priority}:${i.title}`),
+      ['P0:Priority B', 'P1:Priority A', 'P2:Priority C']
+    );
+
+    const onlyP0 = (await (await fetch(`${baseUrl}/api/issues?priority=P0`)).json()) as {
+      issues: { title: string }[];
+    };
+    assert.deepEqual(
+      onlyP0.issues.map((i) => i.title),
+      ['Priority B']
     );
   });
 

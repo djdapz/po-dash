@@ -1,8 +1,20 @@
-import type { AppIssue, CreateIssueInput, IssueStatus, UpdateIssueInput } from '@po/shared';
+import type {
+  AppIssue,
+  CreateIssueInput,
+  IssuePriority,
+  IssueStatus,
+  UpdateIssueInput,
+} from '@po/shared';
 import { apiJson } from '../../lib/http';
 
-export function fetchIssues(status?: IssueStatus): Promise<{ issues: AppIssue[] }> {
-  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+export function fetchIssues(
+  status?: IssueStatus,
+  priority?: IssuePriority,
+): Promise<{ issues: AppIssue[] }> {
+  const params = new URLSearchParams();
+  if (status) params.set('status', status);
+  if (priority) params.set('priority', priority);
+  const qs = params.toString() ? `?${params.toString()}` : '';
   return apiJson<{ issues: AppIssue[] }>(`/api/issues${qs}`);
 }
 

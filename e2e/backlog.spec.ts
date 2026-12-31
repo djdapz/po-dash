@@ -151,3 +151,79 @@ test('reorders backlog issues top-down via drag-and-drop and nudge controls', as
   await page.reload();
   await expect(titles).toHaveText(['First story', 'Third story', 'Second story']);
 });
+
+test('buckets backlog stories into P0 / P1 / P2 defaulting to P2, with 1-tap re-bucketing and filter', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Report an issue' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Report an issue' });
+  const modalPriorityGroup = dialog.getByRole('group', { name: 'Issue priority' });
+
+  // Defaults to P2 in Report Issue modal
+  await expect(modalPriorityGroup.getByRole('button', { name: /P2/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await dialog.getByLabel('What happened?').fill('Default P2 story');
+  await dialog.getByRole('button', { name: 'Save to Backlog' }).click();
+  await expect(dialog).toBeHidden();
+
+  // Seed a P1 and another default P2 story via API
+  await expect(
+    (await page.request.post('/api/issues', { data: { title: 'Next-up P1 story', priority: 'P1' } })).ok(),
+  ).toBe(true);
+  await expect(
+    (await page.request.post('/api/issues', { data: { title: 'Another P2 story' } })).ok(),
+  ).toBe(true);
+
+  await page.goto('/backlog');
+  const unstartedGroup = page.getByRole('region', { name: 'Unstarted' });
+  const p1Bucket = unstartedGroup.getByRole('group', { name: 'Unstarted P1' });
+  const p2Bucket = unstartedGroup.getByRole('group', { name: 'Unstarted P2' });
+
+  await expect(p1Bucket.locator('.backlog-item-title')).toHaveText(['Next-up P1 story']);
+  await expect(p2Bucket.locator('.backlog-item-title')).toHaveText([
+    'Default P2 story',
+    'Another P2 story',
+  ]);
+  await expect(unstartedGroup.locator('.backlog-item-title')).toHaveText([
+    'Next-up P1 story',
+    'Default P2 story',
+    'Another P2 story',
+  ]);
+
+  // 1-tap re-bucket "Another P2 story" into P0 -> immediately jumps to top P0 bucket
+  const targetCard = p2Bucket.locator('.backlog-item', { hasText: 'Another P2 story' });
+  await targetCard
+    .getByRole('group', { name: 'Priority for Another P2 story' })
+    .getByRole('button', { name: 'P0' })
+    .click();
+
+  const p0Bucket = unstartedGroup.getByRole('group', { name: 'Unstarted P0' });
+  await expect(p0Bucket.locator('.backlog-item-title')).toHaveText(['Another P2 story']);
+  await expect(unstartedGroup.locator('.backlog-item-title')).toHaveText([
+    'Another P2 story',
+    'Next-up P1 story',
+    'Default P2 story',
+  ]);
+
+  // Filter toolbar shows only P0 when P0 is tapped, then restores all
+  const filterBar = page.getByRole('toolbar', { name: 'Filter backlog by priority' });
+  await filterBar.getByRole('button', { name: /^P0/ }).click();
+  await expect(unstartedGroup.locator('.backlog-item-title')).toHaveText(['Another P2 story']);
+  await filterBar.getByRole('button', { name: /^All/ }).click();
+  await expect(unstartedGroup.locator('.backlog-item-title')).toHaveText([
+    'Another P2 story',
+    'Next-up P1 story',
+    'Default P2 story',
+  ]);
+
+  // Persists across reload
+  await page.reload();
+  await expect(unstartedGroup.locator('.backlog-item-title')).toHaveText([
+    'Another P2 story',
+    'Next-up P1 story',
+    'Default P2 story',
+  ]);
+});

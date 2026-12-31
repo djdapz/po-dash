@@ -6,10 +6,11 @@ Zero-dependency stdio MCP server exposing Siena's PO Feeding Dashboard issue bac
 
 | Tool | Purpose |
 | --- | --- |
-| `backlog_list` | List active issues in top-down priority order (supports `include_verified`, `status`, `format: "compact" \| "json"`). |
-| `backlog_show` | Inspect full metadata (`id`, timestamps, `sortOrder`, `pagePath`, `userAgent`) for one issue. |
+| `backlog_list` | List active issues in top-down priority order (supports `include_verified`, `status`, `priority`, `format: "compact" \| "json"`). |
+| `backlog_show` | Inspect full metadata (`id`, `priority`, timestamps, `sortOrder`, `pagePath`, `userAgent`) for one issue. |
 | `backlog_set_status` | Move an issue between `new`, `in_flight`, `pushed`, and `verified`. |
-| `backlog_add` | Create a new issue (`title`, optional `details`, `category`, `page_path`). |
+| `backlog_set_priority` | Bucket an issue into `P0`, `P1`, or `P2`. |
+| `backlog_add` | Create a new issue (`title`, optional `details`, `category`, `priority` defaulting to `P2`, `page_path`). |
 | `backlog_reorder` | Reorder active issues top-down in priority order. |
 | `backlog_delete` | Soft-delete an issue. |
 

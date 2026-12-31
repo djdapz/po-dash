@@ -6,6 +6,7 @@ import type {
   CreateIssueInput,
   CreateWeightInput,
   FeedRecord,
+  IssuePriority,
   IssueStatus,
   ReplaceBottleTaresInput,
   SleepLog,
@@ -69,7 +70,7 @@ export interface ProfileRepository {
 }
 
 export interface IssuesRepository {
-  listIssues(status?: IssueStatus): Promise<AppIssue[]>;
+  listIssues(status?: IssueStatus, priority?: IssuePriority): Promise<AppIssue[]>;
   createIssue(input: CreateIssueInput): Promise<AppIssue>;
   updateIssue(issueId: string, input: UpdateIssueInput): Promise<AppIssue | null>;
   reorderIssues(issueIds: string[]): Promise<AppIssue[]>;

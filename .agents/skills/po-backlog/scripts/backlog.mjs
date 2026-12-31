@@ -11,12 +11,24 @@ const API_BASE = (process.env.PO_API_URL || 'https://po-dashboard-api-r7fyqp2eaa
 
 const VALID_STATUSES = new Set(['new', 'in_flight', 'pushed', 'verified']);
 const VALID_CATEGORIES = new Set(['bug', 'ui', 'idea']);
+const VALID_PRIORITIES = new Set(['P0', 'P1', 'P2']);
 
 function normalizeStatus(raw) {
   const s = String(raw || '').trim().toLowerCase().replace(/-/g, '_');
   if (s === 'in_flight' || s === 'inflight') return 'in_flight';
   if (VALID_STATUSES.has(s)) return s;
   throw new Error(`Invalid status "${raw}". Expected one of: new, in_flight, pushed, verified`);
+}
+
+function normalizePriority(raw, fallback = null) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    if (fallback !== null) return fallback;
+    throw new Error('Missing priority. Expected one of: P0, P1, P2');
+  }
+  const cleaned = String(raw).trim().toUpperCase();
+  const normalized = cleaned === '0' || cleaned === '1' || cleaned === '2' ? `P${cleaned}` : cleaned;
+  if (VALID_PRIORITIES.has(normalized)) return normalized;
+  throw new Error(`Invalid priority "${raw}". Expected one of: P0, P1, P2`);
 }
 
 function isArchivedStatus(status) {
@@ -90,7 +102,10 @@ function parseFlags(args) {
 function formatIssueLine(issue, rankLabel) {
   const shortId = issue.id.slice(0, 8);
   const rankPart = rankLabel ? `${rankLabel} ` : '   ';
-  const lines = [`${rankPart}[${shortId}] [${issue.status}] [${issue.category}] ${issue.title}`];
+  const priority = issue.priority || 'P2';
+  const lines = [
+    `${rankPart}[${shortId}] [${priority}] [${issue.status}] [${issue.category}] ${issue.title}`,
+  ];
   if (issue.details) lines.push(`     details: ${issue.details}`);
   if (issue.pagePath) lines.push(`     page: ${issue.pagePath}`);
   return lines.join('\n');
@@ -105,10 +120,11 @@ async function main() {
       [
         `PO Dashboard Backlog CLI (${API_BASE})`,
         'Usage:',
-        '  backlog.mjs list [--all] [--status <status>] [--json]',
+        '  backlog.mjs list [--all] [--status <status>] [--priority P0|P1|P2] [--json]',
         '  backlog.mjs show <id|prefix|#rank> [--json]',
         '  backlog.mjs status <id|prefix|#rank> <new|in_flight|pushed|verified>',
-        '  backlog.mjs add "<title>" [--details "..."] [--category bug|ui|idea] [--page "..."]',
+        '  backlog.mjs priority <id|prefix|#rank> <P0|P1|P2>',
+        '  backlog.mjs add "<title>" [--details "..."] [--category bug|ui|idea] [--priority P0|P1|P2] [--page "..."]',
         '  backlog.mjs reorder <id|prefix|#rank> <id|prefix|#rank> ...',
         '  backlog.mjs delete <id|prefix|#rank>',
       ].join('\n')
@@ -118,7 +134,11 @@ async function main() {
 
   if (cmd === 'list') {
     const statusFilter = flags.status ? normalizeStatus(flags.status) : null;
-    const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+    const priorityFilter = flags.priority ? normalizePriority(flags.priority) : null;
+    const params = new URLSearchParams();
+    if (statusFilter) params.set('status', statusFilter);
+    if (priorityFilter) params.set('priority', priorityFilter);
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const data = await apiFetch(`/api/issues${qs}`);
     let items = data?.issues ?? [];
     if (!flags.all && !statusFilter) {
@@ -129,7 +149,13 @@ async function main() {
       return;
     }
     if (items.length === 0) {
-      console.log(statusFilter ? `No issues with status "${statusFilter}".` : 'No active backlog issues.');
+      const filters = [
+        statusFilter ? `status "${statusFilter}"` : null,
+        priorityFilter ? `priority "${priorityFilter}"` : null,
+      ].filter(Boolean);
+      console.log(
+        filters.length > 0 ? `No issues with ${filters.join(' and ')}.` : 'No active backlog issues.'
+      );
       return;
     }
     let activeRank = 0;
@@ -153,6 +179,7 @@ async function main() {
     }
     const lines = [
       `id:        ${issue.id}`,
+      `priority:  ${issue.priority || 'P2'}`,
       `status:    ${issue.status}`,
       `category:  ${issue.category}`,
       `sortOrder: ${issue.sortOrder}`,
@@ -184,19 +211,41 @@ async function main() {
     return;
   }
 
+  if (cmd === 'priority') {
+    const [target, rawPriority] = positional;
+    if (!target || !rawPriority) {
+      throw new Error('Usage: backlog.mjs priority <id|prefix|#rank> <P0|P1|P2>');
+    }
+    const nextPriority = normalizePriority(rawPriority);
+    const { issues } = await apiFetch('/api/issues');
+    const id = resolveTargetId(target, issues);
+    const { issue } = await apiFetch(`/api/issues/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ priority: nextPriority }),
+    });
+    console.log(`Updated ${formatIssueLine(issue, '')}`);
+    return;
+  }
+
   if (cmd === 'add') {
     const title = positional.join(' ').trim();
-    if (!title) throw new Error('Usage: backlog.mjs add "<title>" [--details "..."] [--category bug|ui|idea]');
+    if (!title) {
+      throw new Error(
+        'Usage: backlog.mjs add "<title>" [--details "..."] [--category bug|ui|idea] [--priority P0|P1|P2]'
+      );
+    }
     const category = flags.category ? String(flags.category).toLowerCase() : 'bug';
     if (!VALID_CATEGORIES.has(category)) {
       throw new Error(`Invalid category "${category}". Expected one of: bug, ui, idea`);
     }
+    const priority = normalizePriority(flags.priority, 'P2');
     const { issue } = await apiFetch('/api/issues', {
       method: 'POST',
       body: JSON.stringify({
         title,
         details: flags.details || null,
         category,
+        priority,
         pagePath: flags.page || 'cli',
       }),
     });
