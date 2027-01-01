@@ -224,3 +224,40 @@ test('shows simplified Assumed napping? card with Confirm nap and Still awake ac
   await expect(rightNow.getByRole('button', { name: 'She Woke Up', exact: true })).toBeVisible();
   await expect(rightNow.getByText('Assumed', { exact: true })).toHaveCount(0);
 });
+
+test('shows 3 AM safety guardrail on Woke for the Day during night sleep but not at 7:15 AM', async ({ page }) => {
+  const todayChicago = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Chicago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const threeAmMs = Date.parse(`${todayChicago}T03:00:00-06:00`);
+  const nightStartMs = threeAmMs - 7 * 60 * 60_000;
+
+  const sleepRes = await page.request.post('/api/sleep', {
+    data: {
+      kind: 'night',
+      startedAt: new Date(nightStartMs).toISOString(),
+    },
+  });
+  expect(sleepRes.ok()).toBe(true);
+
+  await page.clock.setFixedTime(new Date(threeAmMs));
+  await page.goto('/');
+  const rightNow = page.getByLabel('Right now sleep and wake status');
+  await expect(rightNow.getByRole('button', { name: 'Log Night Feed', exact: true })).toBeVisible();
+  await rightNow.getByRole('button', { name: 'Woke for the Day', exact: true }).click();
+  await expect(rightNow.getByText(/did you mean Log Night Feed\?/)).toBeVisible();
+  await expect(rightNow.getByRole('button', { name: 'End night sleep anyway', exact: true })).toBeVisible();
+  await rightNow.getByRole('button', { name: 'Log Night Feed instead', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
+
+  // At 7:15 AM, normal morning confirmation appears without the middle-of-night warning
+  await page.clock.setFixedTime(new Date(`${todayChicago}T07:15:00-06:00`));
+  await page.goto('/');
+  const morningRightNow = page.getByLabel('Right now sleep and wake status');
+  await morningRightNow.getByRole('button', { name: 'Woke for the Day', exact: true }).click();
+  await expect(morningRightNow.getByText(/did you mean Log Night Feed\?/)).toHaveCount(0);
+  await expect(morningRightNow.getByRole('button', { name: 'Start today’s plan', exact: true })).toBeVisible();
+});

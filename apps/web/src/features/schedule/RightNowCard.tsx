@@ -96,8 +96,12 @@ export function RightNowCard({
 
   const rn = schedule.rightNow;
   const activeSleep = schedule.activeSleepLog;
-  const localHour = getLocalTimeParts(new Date(schedule.nowIso), timeZone).hour;
+  const localParts = getLocalTimeParts(new Date(schedule.nowIso), timeZone);
+  const localHour = localParts.hour;
+  const localMinutes = localParts.hour * 60 + localParts.minute;
   const isNightHours = localHour >= 18 || localHour < 5;
+  const isMiddleOfNight = localMinutes >= 22 * 60 || localMinutes < 5 * 60 + 30;
+  const showNightWakeGuard = tray === 'wake_day' && rn.phase === 'night_sleep' && isMiddleOfNight;
 
   const activeCarry =
     carryOverExpiry && !carryOverExpiry.isExpired && !carryOverExpiry.isStale
@@ -582,6 +586,27 @@ export function RightNowCard({
         </div>
       ) : tray ? (
         <div className="sched-tray">
+          {showNightWakeGuard && (
+            <div className="rn-night-guard-warn" role="alert">
+              <div className="rn-night-guard-title">
+                It’s {formatClockTime(schedule.nowIso, timeZone)} — did you mean Log Night Feed?
+              </div>
+              <p className="rn-night-guard-copy">
+                Starting the day now ends night sleep and resets today’s nap plan.
+              </p>
+              <button
+                type="button"
+                className="sched-btn sched-btn-primary"
+                disabled={isBusy}
+                onClick={() => {
+                  setTray(null);
+                  onStartFeed({ bottleMl: schedule.nextFeedTargetMl });
+                }}
+              >
+                Log Night Feed instead
+              </button>
+            </div>
+          )}
           {tray === 'wake_up' && (activeSleep?.startedAt || rn.assumedSleepStartIso) && (() => {
             const baseStartIso = (activeSleep?.startedAt ?? rn.assumedSleepStartIso)!;
             const endMs = Date.parse(resolvedOffsetIso);
@@ -717,17 +742,17 @@ export function RightNowCard({
             </button>
             <button
               type="button"
-              className={`sched-btn ${trayMeta[tray].btnCls}`}
+              className={`sched-btn ${showNightWakeGuard ? 'sched-btn-danger' : trayMeta[tray].btnCls}`}
               disabled={isBusy}
               onClick={confirmTray}
             >
-              {trayMeta[tray].confirm}
+              {showNightWakeGuard ? 'End night sleep anyway' : trayMeta[tray].confirm}
             </button>
           </div>
         </div>
       ) : (
         <>
-        <div className="rn-actions">
+        <div className={`rn-actions${rn.phase === 'night_sleep' && !rn.isAssumed && isMiddleOfNight ? ' is-night-guard' : ''}`}>
           {rn.phase === 'awake' && (
             <button
               type="button"

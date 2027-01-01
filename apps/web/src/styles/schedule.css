@@ -352,6 +352,33 @@
   flex: 1;
 }
 
+.rn-actions.is-night-guard .sched-btn-sleep,
+.rn-actions.is-night-guard .sched-btn-primary {
+  flex: 1.8;
+}
+
+.rn-night-guard-warn {
+  border-left: 3px solid var(--status-warn);
+  padding: 2px 0 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rn-night-guard-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.rn-night-guard-copy {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
 .rn-assumed-sub-action {
   display: flex;
   justify-content: center;
@@ -407,7 +434,8 @@
 
 .sched-confirm-row .sched-btn-primary,
 .sched-confirm-row .sched-btn-sleep,
-.sched-confirm-row .sched-btn-good {
+.sched-confirm-row .sched-btn-good,
+.sched-confirm-row .sched-btn-danger {
   flex: 1;
 }
 
