@@ -1,5 +1,5 @@
 import { CARRYOVER_WINDOW_MS, type LeftoverAction, type StickyLeftoverAction } from '@po/shared';
-import { formatClockTime, formatVol, formatVolUnitLabel, logOzToMl, type VolUnit } from '../../lib/format';
+import { formatClockTime, formatLogVol, formatVolUnitLabel, logOzToMl, type VolUnit } from '../../lib/format';
 import {
   findAlternateTaresForBelowTare,
   findLeftoverScaleSuggestions,
@@ -140,7 +140,7 @@ export function LeftoverField({
             <span className="log-unit">({scaleMode ? 'g' : unitLabel})</span>
           </label>
           <span className="log-field-badge">
-            of {bottleScalePending ? '—' : formatVol(activeTotalBottleMl, volUnit)}
+            of {bottleScalePending ? '—' : formatLogVol(activeTotalBottleMl, volUnit)}
           </span>
         </div>
         {selectedTare && (
@@ -223,8 +223,8 @@ export function LeftoverField({
             <div className="log-scale-hint-banner is-warn" role="status">
               <span className="log-scale-hint-text">
                 {leftoverSuggestions.length > 0
-                  ? `${formatVol(notFinishedMl, 'ml')} is more than the ${formatVol(activeTotalBottleMl, 'ml')} bottle — weighed on a scale?`
-                  : `${formatVol(notFinishedMl, 'ml')} is more than the ${formatVol(activeTotalBottleMl, 'ml')} bottle.`}
+                  ? `${formatLogVol(notFinishedMl, 'ml')} is more than the ${formatLogVol(activeTotalBottleMl, 'ml')} bottle — weighed on a scale?`
+                  : `${formatLogVol(notFinishedMl, 'ml')} is more than the ${formatLogVol(activeTotalBottleMl, 'ml')} bottle.`}
               </span>
               {leftoverSuggestions.length > 0 && (
                 <div className="log-scale-recovery">
@@ -294,7 +294,7 @@ export function LeftoverField({
                 {scaleWeightG}g − {selectedTare.tareGrams}g {selectedTare.label} ={' '}
                 <strong>
                   {volUnit === 'oz'
-                    ? `${formatVol(scaleResult.ml, 'oz')} (${scaleResult.ml} mL)`
+                    ? `${formatLogVol(scaleResult.ml, 'oz')} (${scaleResult.ml} mL)`
                     : `${scaleResult.ml} mL`}{' '}
                   left
                 </strong>
@@ -322,7 +322,7 @@ export function LeftoverField({
                   onClick={() => onSelectTare(alt.tare.label)}
                 >
                   Switch to {alt.tare.label} ({alt.tare.tareGrams}g) →{' '}
-                  {volUnit === 'oz' ? formatVol(alt.resultMl, 'oz') : `${alt.resultMl} mL`}
+                  {volUnit === 'oz' ? formatLogVol(alt.resultMl, 'oz') : `${alt.resultMl} mL`}
                 </button>
               ))}
               {canUseNfRawAsVol && (
@@ -390,8 +390,8 @@ export function LeftoverField({
           </span>
         ) : (
           <>
-            PO: <strong>{formatVol(previewPO, volUnit)}</strong> • Digested:{' '}
-            <strong>{formatVol(previewDigested, volUnit)}</strong>
+            PO: <strong>{formatLogVol(previewPO, volUnit)}</strong> • Digested:{' '}
+            <strong>{formatLogVol(previewDigested, volUnit)}</strong>
           </>
         )}
       </div>

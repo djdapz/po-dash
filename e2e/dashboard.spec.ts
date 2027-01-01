@@ -430,7 +430,7 @@ test('toggles Hungry now mode in NextFeedCard with waste-conscious early bottle 
   await card.getByRole('button', { name: 'Hungry now' }).click();
   await expect(card.getByText('Feed now')).toBeVisible();
   await expect(card.getByText('Early pour (less waste)')).toBeVisible();
-  await expect(card.locator('.next-feed-meta')).toContainText(/mL left/);
+  await expect(card.locator('.next-feed-meta')).toContainText(/mL left to max/);
   await expect(page.getByText(/Lurie/)).toHaveCount(0);
 
   // Full bottle override switches bottle size up, then Log Early pre-fills Log Feed

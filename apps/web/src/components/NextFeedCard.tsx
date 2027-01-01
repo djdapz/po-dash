@@ -151,7 +151,7 @@ export function NextFeedCard({
   const metaParts: string[] = [];
   if (activeEarly) {
     if (activeEarly.remainingToStretchMl > 0) {
-      metaParts.push(`${formatVol(activeEarly.remainingToStretchMl, volUnit)} left`);
+      metaParts.push(`${formatVol(activeEarly.remainingToStretchMl, volUnit)} left to max`);
     }
     if (activeEarly.historySampleCount >= 2 && activeEarly.historyAvgMl !== null) {
       metaParts.push(`Early avg ${formatVol(activeEarly.historyAvgMl, volUnit)}`);

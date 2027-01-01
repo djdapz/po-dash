@@ -16,6 +16,7 @@ import { UndoToast } from '../../components/UndoToast';
 import { getNow, getNowMs } from '../../lib/clock';
 import { computeCarryOverExpiry } from '../../lib/dashboardMath';
 import {
+  formatLogVol,
   formatVol,
   logOzToMl,
   roundClean,
@@ -400,7 +401,7 @@ export function LogFeedPage({
       });
       setSuccessInfo({
         feedId: res.feed.id,
-        summary: `${formatVol(pendingCarryOver.amountMl, volUnit)} carryover finished`,
+        summary: `${formatLogVol(pendingCarryOver.amountMl, volUnit)} carryover finished`,
       });
       setUsingCarryOver(false);
       setExpiredConfirmed(false);
@@ -484,7 +485,7 @@ export function LogFeedPage({
       const res = await createFeedMut.mutateAsync(payload);
       setSuccessInfo({
         feedId: res.feed.id,
-        summary: `${formatVol(activeTotalBottleMl, volUnit)} bottle · ${formatVol(previewDigested, volUnit)} digested`,
+        summary: `${formatLogVol(activeTotalBottleMl, volUnit)} bottle · ${formatLogVol(previewDigested, volUnit)} digested`,
       });
       const now = getNow();
       setUsingCarryOver(false);
@@ -910,7 +911,7 @@ export function LogFeedPage({
       />
 
       <UndoToast
-        message={undoFeed ? `Deleted ${formatVol(undoFeed.bottleMl, volUnit)} feed` : null}
+        message={undoFeed ? `Deleted ${formatLogVol(undoFeed.bottleMl, volUnit)} feed` : null}
         onUndo={() => {
           if (!undoFeed) return;
           restoreFeedMut.mutate(undoFeed.id, { onSuccess: () => setUndoFeed(null) });

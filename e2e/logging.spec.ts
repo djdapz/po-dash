@@ -439,3 +439,13 @@ test('reconciles expired carryover between Dashboard and Log Feed when back-dati
   await expect(page.getByRole('button', { name: 'Use fresh bottle' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Yes, I used it' })).toBeVisible();
 });
+
+test('keeps volumetric oz conversion consistent across Log Feed input and live preview', async ({ page }) => {
+  await page.goto('/#/log');
+  await page.locator('#input-bottle-ml').fill('150');
+  await page.getByRole('button', { name: 'oz', exact: true }).click();
+  await expect(page.locator('#input-bottle-ml')).toHaveValue('5.07');
+  await expect(page.locator('.log-field-badge')).toContainText('of 5.07 oz');
+  await expect(page.locator('.log-preview')).toContainText('PO: 5.07 oz');
+  await expect(page.locator('.log-preview')).toContainText('Digested: 5.07 oz');
+});

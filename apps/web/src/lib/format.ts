@@ -34,6 +34,13 @@ export function logOzToMl(oz: number): number {
   return Number((oz * VOLUMETRIC_ML_PER_OZ).toFixed(1));
 }
 
+export function formatLogVol(ml: number, unit: VolUnit): string {
+  if (unit === 'oz') {
+    return `${mlToLogOz(ml)} oz`;
+  }
+  return `${Math.round(ml)} mL`;
+}
+
 export function roundClean(val: number, decimals = 1): number {
   const factor = 10 ** decimals;
   return Math.round(val * factor) / factor;

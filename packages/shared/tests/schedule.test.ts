@@ -823,4 +823,34 @@ describe('@po/shared daily schedule GPS', () => {
     assert.equal(weakOverride.eveningBridge?.selected, 'early_bed');
     assert.equal(weakOverride.rightNow.isFinalStretch, true);
   });
+
+  it('keeps Bedtime stretch and active Wind-down timeline wake-window denominators identical', () => {
+    const guideline = computeIntakeGuideline(4805, CHILD.dob, '2026-12-31');
+    const n1 = makeSleep('00000000-0000-4000-8000-000000000611', 'nap', '2026-12-31', '2026-12-31T10:30:00-06:00', '2026-12-31T11:20:00-06:00');
+    const n2 = makeSleep('00000000-0000-4000-8000-000000000612', 'nap', '2026-12-31', '2026-12-31T13:05:00-06:00', '2026-12-31T14:08:00-06:00');
+    const n3 = makeSleep('00000000-0000-4000-8000-000000000613', 'nap', '2026-12-31', '2026-12-31T16:41:00-06:00', '2026-12-31T17:44:00-06:00');
+    const feeds = [
+      makeFeed('00000000-0000-4000-8000-000000000601', '2026-12-31T08:29:00-06:00', '2026-12-31', 120, 22),
+      makeFeed('00000000-0000-4000-8000-000000000602', '2026-12-31T11:40:00-06:00', '2026-12-31', 125, 16),
+      makeFeed('00000000-0000-4000-8000-000000000603', '2026-12-31T14:58:00-06:00', '2026-12-31', 148, 15),
+      makeFeed('00000000-0000-4000-8000-000000000604', '2026-12-31T17:46:00-06:00', '2026-12-31', 148, 33),
+    ];
+    const data = computeFeedAndDailyMetrics(feeds);
+    const sched = computeDailySchedule({
+      child: CHILD,
+      feeds: data.feeds,
+      sleepLogs: [n1, n2, n3],
+      daily: data.daily,
+      guideline,
+      now: new Date('2026-12-31T18:39:00-06:00'),
+      eveningPlan: null,
+    });
+    assert.equal(sched.rightNow.phaseLabel, 'Bedtime stretch');
+    const windDownRow = sched.timeline.find((r) => r.id === 'now-play');
+    assert.ok(windDownRow);
+    const rnDenom = sched.rightNow.subText.split(' / ')[1];
+    const rowDenom = windDownRow.detail.split(' / ')[1];
+    assert.ok(rnDenom && rowDenom, `Expected both denominators in "${sched.rightNow.subText}" and "${windDownRow.detail}"`);
+    assert.equal(rnDenom, rowDenom);
+  });
 });

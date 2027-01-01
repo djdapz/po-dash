@@ -3,7 +3,7 @@ import type { BottleTare, HourlyIntakeBucket } from '@po/shared';
 import type { CarryOverExpiry } from '../../lib/dashboardMath';
 import {
   formatDurationMs,
-  formatVol,
+  formatLogVol,
   formatVolUnitLabel,
   logOzToMl,
   roundClean,
@@ -211,8 +211,8 @@ export function BottleAmountField({
           <div className="log-carryover-restore-head">
             <strong className="log-carryover-restore-title">
               {carryOverExpiredForStart
-                ? `${formatVol(pendingCarryOver.amountMl, volUnit)} carryover expired`
-                : `${formatVol(pendingCarryOver.amountMl, volUnit)} leftover available`}
+                ? `${formatLogVol(pendingCarryOver.amountMl, volUnit)} carryover expired`
+                : `${formatLogVol(pendingCarryOver.amountMl, volUnit)} leftover available`}
             </strong>
             <span className="log-carryover-restore-time">
               {carryOverExpiredForStart
@@ -236,7 +236,7 @@ export function BottleAmountField({
                     setQuickFinishOpen(true);
                   }}
                 >
-                  ✓ Finished {formatVol(pendingCarryOver.amountMl, volUnit)}
+                  ✓ Finished {formatLogVol(pendingCarryOver.amountMl, volUnit)}
                 </button>
               )}
               <button
@@ -257,7 +257,7 @@ export function BottleAmountField({
             !carryOverExpiredForStart && (
               <div className="log-carryover-quick-confirm" role="region" aria-label="Confirm finished carryover">
                 <div className="carryover-confirm-head">
-                  <strong>Polished off all {formatVol(pendingCarryOver.amountMl, volUnit)}?</strong>
+                  <strong>Polished off all {formatLogVol(pendingCarryOver.amountMl, volUnit)}?</strong>
                 </div>
                 <div className="carryover-seg-row">
                   <span className="carryover-seg-label">Started</span>
@@ -295,7 +295,7 @@ export function BottleAmountField({
                   >
                     {quickFinishPending
                       ? 'Saving…'
-                      : `Confirm · Log ${formatVol(pendingCarryOver.amountMl, volUnit)}`}
+                      : `Confirm · Log ${formatLogVol(pendingCarryOver.amountMl, volUnit)}`}
                   </button>
                 </div>
               </div>
@@ -309,7 +309,7 @@ export function BottleAmountField({
           <div className="log-carryover-bar">
             <span className="log-carryover-chip">
               <span>
-                ↳ {formatVol(pendingCarryOver.amountMl, volUnit)} carried over
+                ↳ {formatLogVol(pendingCarryOver.amountMl, volUnit)} carried over
                 {!carryOverExpiredForStart && !pendingCarryOver.isExpired && (
                   <> · {formatDurationMs(pendingCarryOver.remainingMs)} left</>
                 )}
@@ -326,7 +326,7 @@ export function BottleAmountField({
                 ×
               </button>
             </span>
-            <span className="log-carryover-total">Total: {formatVol(activeTotalBottleMl, volUnit)}</span>
+            <span className="log-carryover-total">Total: {formatLogVol(activeTotalBottleMl, volUnit)}</span>
           </div>
           {!carryOverExpiredForStart &&
             !pendingCarryOver.isExpired &&
@@ -334,7 +334,7 @@ export function BottleAmountField({
             addedFreshMl > 0 && (
               <div className="log-carryover-warn" role="alert">
                 <span>
-                  This carryover expires in {formatDurationMs(pendingCarryOver.remainingMs)}. Mixing fresh milk into it puts the entire bottle on the same 2h limit — consider offering the {formatVol(pendingCarryOver.amountMl, volUnit)} separately first.
+                  This carryover expires in {formatDurationMs(pendingCarryOver.remainingMs)}. Mixing fresh milk into it puts the entire bottle on the same 2h limit — consider offering the {formatLogVol(pendingCarryOver.amountMl, volUnit)} separately first.
                 </span>
               </div>
             )}
@@ -431,7 +431,7 @@ export function BottleAmountField({
                 {bottleScaleWeightG}g − {selectedTare.tareGrams}g {selectedTare.label} ={' '}
                 <strong>
                   {volUnit === 'oz'
-                    ? `${formatVol(bottleScaleResult.ml, 'oz')} (${bottleScaleResult.ml} mL)`
+                    ? `${formatLogVol(bottleScaleResult.ml, 'oz')} (${bottleScaleResult.ml} mL)`
                     : `${bottleScaleResult.ml} mL`}{' '}
                   milk
                 </strong>
@@ -458,7 +458,7 @@ export function BottleAmountField({
                   onClick={() => onSelectTare(alt.tare.label)}
                 >
                   Switch to {alt.tare.label} ({alt.tare.tareGrams}g) →{' '}
-                  {volUnit === 'oz' ? formatVol(alt.resultMl, 'oz') : `${alt.resultMl} mL`}
+                  {volUnit === 'oz' ? formatLogVol(alt.resultMl, 'oz') : `${alt.resultMl} mL`}
                 </button>
               ))}
               {canUseBottleRawAsVol && (
@@ -564,8 +564,10 @@ export function BottleAmountField({
       {!usingCarryOver && usualNowHint && (
         <p className="log-usual-hint">
           Around {usualNowHint.label} (7d): usually drinks{' '}
-          <strong>~{formatVol(usualNowHint.smoothMl, volUnit)}</strong> (suggested{' '}
-          {formatVol(usualNowHint.suggestedPourMl, volUnit)})
+          <strong>~{formatLogVol(usualNowHint.smoothMl, volUnit)}</strong>
+          {!(initialBottleMl && initialBottleMl > 0) && (
+            <> (suggested {formatLogVol(usualNowHint.suggestedPourMl, volUnit)})</>
+          )}
         </p>
       )}
     </div>
