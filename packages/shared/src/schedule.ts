@@ -141,6 +141,31 @@ export type SchedulePhase = 'awake' | 'napping' | 'night_sleep';
 export type WakeCapReason = 'feed_cap' | 'max_nap' | 'bedtime_buffer';
 export type EarlyWakeTier = 'too_soon' | 'borderline' | 'safe';
 export type EarlyWakePlan = 'A' | 'B';
+export type EveningPlanChoice = 'early_bed' | 'catnap';
+export type EveningBridgePriority = 'sleep' | 'volume';
+
+export interface EveningBridgeOption {
+  selected: EveningPlanChoice;
+  recommended: EveningPlanChoice;
+  priority: EveningBridgePriority;
+  volumeDeltaMl: number;
+  catnapDurationMin: number;
+  earlyBed: {
+    bedFeedIso: string;
+    bedFeedMl: number;
+    isTopOff: boolean;
+    asleepIso: string;
+    projectedTotalMl: number;
+  };
+  catnap: {
+    napDownIso: string;
+    napWakeIso: string;
+    bedFeedIso: string;
+    bedFeedMl: number;
+    asleepIso: string;
+    projectedTotalMl: number;
+  };
+}
 
 export interface EarlyWakeGuidance {
   tier: EarlyWakeTier;
@@ -305,6 +330,7 @@ export interface ComputedDailySchedule {
   nowIso: string;
   rightNow: ScheduleRightNow;
   earlyWake: EarlyWakeGuidance | null;
+  eveningBridge: EveningBridgeOption | null;
   timeline: ScheduleTimelineRow[];
   projectedTotalMl: number;
   projectedDaytimeMl: number;
@@ -473,6 +499,7 @@ export interface ComputeDailyScheduleParams {
   guideline?: IntakeGuideline | null;
   now?: Date;
   previewEarlyPlan?: EarlyWakePlan;
+  eveningPlan?: EveningPlanChoice | null;
   dismissedAssumedStartIso?: string | null;
 }
 
@@ -484,6 +511,7 @@ export function computeDailySchedule({
   guideline = null,
   now = new Date(),
   previewEarlyPlan = 'A',
+  eveningPlan = null,
   dismissedAssumedStartIso = null,
 }: ComputeDailyScheduleParams): ComputedDailySchedule {
   const settings = resolveScheduleSettings(child);
@@ -706,9 +734,12 @@ export function computeDailySchedule({
 
   // Compute binding wake-cap helper
   const computeWakeCap = (napStartMs: number, referenceFeedMs: number | null) => {
+    const rawBedtimeCapMs = lastFeedTargetMs - wwLast * 60_000;
+    const bedtimeCapMs =
+      rawBedtimeCapMs < napStartMs + 20 * 60_000 ? napStartMs + 20 * 60_000 : rawBedtimeCapMs;
     const candidates: Array<{ ms: number; reason: WakeCapReason }> = [
       { ms: napStartMs + settings.maxNapMin * 60_000, reason: 'max_nap' },
-      { ms: lastFeedTargetMs - wwLast * 60_000, reason: 'bedtime_buffer' },
+      { ms: bedtimeCapMs, reason: 'bedtime_buffer' },
     ];
     if (referenceFeedMs !== null) {
       candidates.push({ ms: referenceFeedMs + settings.maxFeedGapMin * 60_000, reason: 'feed_cap' });
@@ -911,6 +942,178 @@ export function computeDailySchedule({
   let nextFeedTargetMs = nowMs;
   let nextFeedTargetMl = expectedBottleForMs(nowMs);
   let nextFeedNote = 'Synced to schedule';
+  let eveningBridge: EveningBridgeOption | null = null;
+
+  interface FinalBedtimePlan {
+    bedFeedMs: number;
+    asleepMs: number;
+    bedMl: number;
+    fullBedMl: number;
+    isTopOff: boolean;
+    alreadyHadBedFeed: boolean;
+    finalSpanMin: number;
+  }
+
+  let capturedFinalPlan: FinalBedtimePlan | null = null;
+
+  const isRecentCompletedShortCatnap = (wakeMs: number): boolean =>
+    completedDaytimeNaps.some((n) => {
+      if (!n.endedAt) return false;
+      const nStart = Date.parse(n.startedAt);
+      const nEnd = Date.parse(n.endedAt);
+      const durMin = (nEnd - nStart) / 60_000;
+      return (
+        Math.abs(nEnd - wakeMs) <= 5 * 60_000 &&
+        durMin <= 35 &&
+        nStart >= lastFeedTargetMs - 120 * 60_000
+      );
+    });
+
+  const computeFinalBedtimePlan = (
+    cursorWakeMs: number,
+    currentFeedMs: number | null,
+    options?: { isAfterShortCatnap?: boolean }
+  ): FinalBedtimePlan => {
+    const maxAsleepByWwMs = cursorWakeMs + wwLast * 60_000;
+    const maxBedFeedByWwMs = maxAsleepByWwMs - asleepOffsetMs;
+    const isShortCatnap = options?.isAfterShortCatnap ?? isRecentCompletedShortCatnap(cursorWakeMs);
+    const minFinalWwMin = isShortCatnap ? Math.min(wwLast, 75) : Math.min(wwLast, 75);
+    const minBedFeedByWwMs = cursorWakeMs + minFinalWwMin * 60_000 - asleepOffsetMs;
+
+    const feedSpacingPrefMs =
+      currentFeedMs !== null ? currentFeedMs + 120 * 60_000 : lastFeedTargetMs;
+    const preferredBedFeedMs = Math.max(
+      lastFeedTargetMs,
+      Math.min(feedSpacingPrefMs, lastFeedTargetMs + settings.bedtimeFlexMin * 60_000)
+    );
+    // Wake window always takes precedence over the 2-hour feed gap floor
+    const bedFeedMs = roundTo5Min(
+      Math.max(minBedFeedByWwMs, Math.min(preferredBedFeedMs, maxBedFeedByWwMs))
+    );
+    const rawAsleepMs = bedFeedMs + asleepOffsetMs;
+
+    const alreadyHadBedFeed =
+      currentFeedMs !== null &&
+      currentFeedMs >= bedFeedMs - 25 * 60_000 &&
+      rawAsleepMs - currentFeedMs <= 55 * 60_000;
+
+    const asleepMs = alreadyHadBedFeed
+      ? roundTo5Min(Math.min(maxAsleepByWwMs, currentFeedMs! + asleepOffsetMs))
+      : rawAsleepMs;
+
+    const fullBedMl = projectedBottleForMs(bedFeedMs, Math.max(1, settings.overnightCount + 1));
+    const feedGapMin = currentFeedMs !== null ? (bedFeedMs - currentFeedMs) / 60_000 : 180;
+    const lastFeedWasFull =
+      lastFeedStartMs !== currentFeedMs || lastFeedDigestedMl >= fullBedMl * 0.7;
+    const isTopOff = !alreadyHadBedFeed && currentFeedMs !== null && feedGapMin < 110 && lastFeedWasFull;
+    const ratio = isTopOff ? Math.max(0.6, Math.min(0.85, 0.5 + (feedGapMin / 120) * 0.4)) : 1;
+    const bedMl = isTopOff ? roundTo5Ml(fullBedMl * ratio) : fullBedMl;
+
+    const rawFinalSpanMin = Math.round((asleepMs - cursorWakeMs) / 60_000);
+    const finalSpanMin =
+      Math.abs(rawFinalSpanMin - wwLast) <= 5 ? wwLast : Math.max(30, rawFinalSpanMin);
+
+    return {
+      bedFeedMs,
+      asleepMs,
+      bedMl,
+      fullBedMl,
+      isTopOff,
+      alreadyHadBedFeed,
+      finalSpanMin,
+    };
+  };
+
+  const emitBedtimeSection = (
+    cursorWakeMs: number,
+    currentFeedMs: number | null,
+    plan: FinalBedtimePlan,
+    options: {
+      shouldEmitPlay: boolean;
+      skipCatnapTitle?: boolean;
+      setFirstFeed: boolean;
+    }
+  ) => {
+    const playStartMs = Math.max(cursorWakeMs, (currentFeedMs ?? cursorWakeMs) + 25 * 60_000);
+    const playEndMs = plan.alreadyHadBedFeed ? plan.asleepMs : plan.bedFeedMs;
+    if (options.shouldEmitPlay && playEndMs > playStartMs + 10 * 60_000) {
+      const isActiveWindDown = playStartMs <= nowMs && nowMs < playEndMs;
+      const awakeNowMin = Math.max(0, Math.round((nowMs - cursorWakeMs) / 60_000));
+      timeline.push({
+        id: isActiveWindDown ? 'now-play' : options.skipCatnapTitle ? 'proj-p-earlybed' : 'proj-p-bed',
+        kind: 'play',
+        status: isActiveWindDown ? 'now' : 'proj',
+        startIso: new Date(playStartMs).toISOString(),
+        endIso: new Date(playEndMs).toISOString(),
+        title: options.skipCatnapTitle ? 'Wind-down · Earlier bedtime' : 'Wind-down',
+        detail: isActiveWindDown
+          ? options.skipCatnapTitle
+            ? `Skip catnap · awake ${formatScheduleDuration(awakeNowMin)}`
+            : `Awake ${formatScheduleDuration(awakeNowMin)} / ${formatScheduleDuration(plan.finalSpanMin)}`
+          : options.skipCatnapTitle
+            ? 'Skip catnap'
+            : `${formatScheduleDuration(plan.finalSpanMin)} window`,
+        durationMin: Math.max(1, Math.round((playEndMs - playStartMs) / 60_000)),
+      });
+    }
+
+    if (plan.alreadyHadBedFeed) {
+      projectedLastFeedMs = currentFeedMs!;
+      projectedAsleepMs = plan.asleepMs;
+      if (!options.setFirstFeed) {
+        if (settings.overnightCount >= 1) {
+          nextFeedTargetMs = wallClockMs(addDaysToDateKey(cycleDate, 1), settings.nightFeed1Min, tz);
+          nextFeedTargetMl = overnightBottleMl;
+          nextFeedNote = 'Quiet night feed · back to sleep';
+        } else {
+          nextFeedTargetMs = wallClockMs(addDaysToDateKey(cycleDate, 1), settings.wakeMin, tz);
+          nextFeedTargetMl = defaultDayBottleMl;
+          nextFeedNote = 'Morning feed · starts tomorrow’s schedule';
+        }
+      }
+    } else {
+      projectedMl += plan.bedMl;
+      projectedLastFeedMs = plan.bedFeedMs;
+      projectedAsleepMs = plan.asleepMs;
+      if (!options.setFirstFeed) {
+        nextFeedTargetMs = plan.bedFeedMs;
+        nextFeedTargetMl = plan.bedMl;
+        nextFeedNote = plan.isTopOff
+          ? 'Bedtime top-off'
+          : options.skipCatnapTitle
+            ? 'Earlier bedtime (skip catnap)'
+            : 'Last feed';
+      }
+      timeline.push({
+        id: 'proj-f-bed',
+        kind: 'eat',
+        status: 'proj',
+        startIso: new Date(plan.bedFeedMs).toISOString(),
+        endIso: new Date(plan.asleepMs).toISOString(),
+        title: 'Last feed',
+        detail: plan.isTopOff ? 'Top-off before bed' : 'Before bed',
+        durationMin: Math.round(asleepOffsetMs / 60_000),
+        projectedMl: plan.bedMl,
+      });
+    }
+
+    timeline.push({
+      id: 'proj-bedtime',
+      kind: 'sleep',
+      status: 'proj',
+      startIso: new Date(plan.asleepMs).toISOString(),
+      endIso: new Date(plan.asleepMs + 60 * 60_000).toISOString(),
+      title: 'Asleep for the night',
+      detail:
+        settings.overnightCount > 0
+          ? settings.overnightCount === 2
+            ? `Overnight feeds at ${formatMinutesShort(settings.nightFeed1Min)} & ${formatMinutesShort(settings.nightFeed2Min)}`
+            : `Overnight feed at ${formatMinutesShort(settings.nightFeed1Min)}`
+          : 'Quiet mode until morning',
+      durationMin: 60,
+      isBedtime: true,
+    });
+  };
 
   const appendRemainingProjections = (
     projStartWakeMs: number,
@@ -982,66 +1185,11 @@ export function computeDailySchedule({
       const isFinalStretch = remainingMin <= wwLast + 25;
 
       if (isFinalStretch) {
-        const minFromLastFeed = currentFeedMs !== null ? currentFeedMs + 120 * 60_000 : lastFeedTargetMs;
-        const maxSafeAsleepMs = cursorWakeMs + (wwLast + 20) * 60_000;
-        const targetBedFeed = Math.min(lastFeedTargetMs, maxSafeAsleepMs - asleepOffsetMs);
-        const bedFeedMs = roundTo5Min(
-          Math.max(minFromLastFeed, Math.max(lastFeedTargetMs - 60 * 60_000, targetBedFeed))
-        );
-        const playStartMs = Math.max(cursorWakeMs, (currentFeedMs ?? cursorWakeMs) + 25 * 60_000);
-        const shouldEmitPlay = !(skipFirstPlayRow && guard === 1);
-        if (shouldEmitPlay && bedFeedMs > playStartMs + 10 * 60_000) {
-          const isActiveWindDown = playStartMs <= nowMs && nowMs < bedFeedMs;
-          timeline.push({
-            id: isActiveWindDown ? 'now-play' : `proj-p-bed`,
-            kind: 'play',
-            status: isActiveWindDown ? 'now' : 'proj',
-            startIso: new Date(playStartMs).toISOString(),
-            endIso: new Date(bedFeedMs).toISOString(),
-            title: 'Wind-down',
-            detail: isActiveWindDown
-              ? `Awake ${formatScheduleDuration(Math.max(0, Math.round((nowMs - cursorWakeMs) / 60_000)))} / ${formatScheduleDuration((bedFeedMs - cursorWakeMs) / 60_000)}`
-              : `${formatScheduleDuration((bedFeedMs - cursorWakeMs) / 60_000)} window`,
-            durationMin: Math.max(1, Math.round((bedFeedMs - playStartMs) / 60_000)),
-          });
-        }
-        const bedMl = projectedBottleForMs(bedFeedMs, Math.max(1, settings.overnightCount + 1));
-        projectedMl += bedMl;
-        const asleepMs = bedFeedMs + asleepOffsetMs;
-        projectedLastFeedMs = bedFeedMs;
-        projectedAsleepMs = asleepMs;
-        if (!setFirstFeed) {
-          nextFeedTargetMs = bedFeedMs;
-          nextFeedTargetMl = bedMl;
-          nextFeedNote = 'Last feed';
-          setFirstFeed = true;
-        }
-        timeline.push({
-          id: `proj-f-bed`,
-          kind: 'eat',
-          status: 'proj',
-          startIso: new Date(bedFeedMs).toISOString(),
-          endIso: new Date(asleepMs).toISOString(),
-          title: 'Last feed',
-          detail: 'Before bed',
-          durationMin: Math.round(asleepOffsetMs / 60_000),
-          projectedMl: bedMl,
-        });
-        timeline.push({
-          id: `proj-bedtime`,
-          kind: 'sleep',
-          status: 'proj',
-          startIso: new Date(asleepMs).toISOString(),
-          endIso: new Date(asleepMs + 60 * 60_000).toISOString(),
-          title: 'Asleep for the night',
-          detail:
-            settings.overnightCount > 0
-              ? settings.overnightCount === 2
-                ? `Overnight feeds at ${formatMinutesShort(settings.nightFeed1Min)} & ${formatMinutesShort(settings.nightFeed2Min)}`
-                : `Overnight feed at ${formatMinutesShort(settings.nightFeed1Min)}`
-              : 'Quiet mode until morning',
-          durationMin: 60,
-          isBedtime: true,
+        const plan = computeFinalBedtimePlan(cursorWakeMs, currentFeedMs);
+        capturedFinalPlan = plan;
+        emitBedtimeSection(cursorWakeMs, currentFeedMs, plan, {
+          shouldEmitPlay: !(skipFirstPlayRow && guard === 1),
+          setFirstFeed,
         });
         return;
       }
@@ -1103,65 +1251,12 @@ export function computeDailySchedule({
 
       // Avoid micro-nap (<20m) right before bedtime -> pull bedtime genuinely earlier (respecting wwLast!)
       if ((binding.ms - napDownMs) / 60_000 < 20) {
-        const maxSafeAsleepMs = cursorWakeMs + (wwLast + 15) * 60_000;
-        const earlyFloor = lastFeedTargetMs - Math.max(settings.bedtimeFlexMin, 75) * 60_000;
-        const minGapMs = currentFeedMs !== null ? currentFeedMs + 110 * 60_000 : earlyFloor;
-        const desiredBedFeed = Math.min(lastFeedTargetMs - 15 * 60_000, maxSafeAsleepMs - asleepOffsetMs);
-        const bedFeedMs = roundTo5Min(Math.max(minGapMs, Math.max(earlyFloor, desiredBedFeed)));
-        const bedMl = projectedBottleForMs(bedFeedMs, Math.max(1, settings.overnightCount + 1));
-        projectedMl += bedMl;
-        const asleepMs = bedFeedMs + asleepOffsetMs;
-        projectedLastFeedMs = bedFeedMs;
-        projectedAsleepMs = asleepMs;
-        if (!setFirstFeed) {
-          nextFeedTargetMs = bedFeedMs;
-          nextFeedTargetMl = bedMl;
-          nextFeedNote = 'Earlier bedtime (skip catnap)';
-          setFirstFeed = true;
-        }
-        const playStartMs = Math.max(cursorWakeMs, (currentFeedMs ?? cursorWakeMs) + 25 * 60_000);
-        const shouldEmitPlay = !(skipFirstPlayRow && guard === 1);
-        if (shouldEmitPlay && bedFeedMs > playStartMs + 10 * 60_000) {
-          const isActiveWindDown = playStartMs <= nowMs && nowMs < bedFeedMs;
-          timeline.push({
-            id: isActiveWindDown ? 'now-play' : `proj-p-earlybed`,
-            kind: 'play',
-            status: isActiveWindDown ? 'now' : 'proj',
-            startIso: new Date(playStartMs).toISOString(),
-            endIso: new Date(bedFeedMs).toISOString(),
-            title: 'Wind-down · Earlier bedtime',
-            detail: isActiveWindDown
-              ? `Skip catnap · awake ${formatScheduleDuration(Math.max(0, Math.round((nowMs - cursorWakeMs) / 60_000)))}`
-              : 'Skip catnap',
-            durationMin: Math.max(1, Math.round((bedFeedMs - playStartMs) / 60_000)),
-          });
-        }
-        timeline.push({
-          id: `proj-f-bed`,
-          kind: 'eat',
-          status: 'proj',
-          startIso: new Date(bedFeedMs).toISOString(),
-          endIso: new Date(asleepMs).toISOString(),
-          title: 'Last feed',
-          detail: 'Before bed',
-          durationMin: Math.round(asleepOffsetMs / 60_000),
-          projectedMl: bedMl,
-        });
-        timeline.push({
-          id: `proj-bedtime`,
-          kind: 'sleep',
-          status: 'proj',
-          startIso: new Date(asleepMs).toISOString(),
-          endIso: new Date(asleepMs + 60 * 60_000).toISOString(),
-          title: 'Asleep for the night',
-          detail:
-            settings.overnightCount > 0
-              ? settings.overnightCount === 2
-                ? `Overnight feeds at ${formatMinutesShort(settings.nightFeed1Min)} & ${formatMinutesShort(settings.nightFeed2Min)}`
-                : `Overnight feed at ${formatMinutesShort(settings.nightFeed1Min)}`
-              : 'Quiet mode until morning',
-          durationMin: 60,
-          isBedtime: true,
+        const plan = computeFinalBedtimePlan(cursorWakeMs, currentFeedMs);
+        capturedFinalPlan = plan;
+        emitBedtimeSection(cursorWakeMs, currentFeedMs, plan, {
+          shouldEmitPlay: !(skipFirstPlayRow && guard === 1),
+          skipCatnapTitle: true,
+          setFirstFeed,
         });
         return;
       }
@@ -1462,6 +1557,7 @@ export function computeDailySchedule({
           : undefined;
 
     const isFeedActiveNow = Boolean(initFeed && initFeed.ms <= nowMs + 5 * 60_000);
+    const preProjLen = timeline.length;
 
     if (!isFinalStretch && !isFeedActiveNow) {
       const playStart = Math.max(lastWakeMs, lastFeedStartMs !== null ? lastFeedStartMs + 25 * 60_000 : lastWakeMs);
@@ -1491,43 +1587,206 @@ export function computeDailySchedule({
       (r) => r.status === 'proj' && r.kind === 'sleep' && !r.isBedtime
     );
     const effectiveFinalStretch = !nextProjNap;
-    const rawPutDownMs = lastWakeMs + targetWwMin * 60_000;
-    const effectivePutDownMs = nextProjNap
-      ? rawPutDownMs <= nowMs
-        ? rawPutDownMs
-        : Date.parse(nextProjNap.startIso)
-      : projectedAsleepMs;
-    const effectiveMinsLeft = Math.round((effectivePutDownMs - nowMs) / 60_000);
-    const effectiveWwMin = effectiveFinalStretch
-      ? Math.max(30, Math.round((effectivePutDownMs - lastWakeMs) / 60_000))
-      : targetWwMin;
 
-    rightNow = {
-      phase: 'awake',
-      phaseLabel: effectiveFinalStretch ? 'Bedtime stretch' : 'Awake',
-      headline: effectiveFinalStretch
-        ? effectiveMinsLeft > 0
-          ? `Bedtime in ${formatScheduleDuration(effectiveMinsLeft)}`
-          : 'Ready for bedtime'
-        : effectiveMinsLeft > 0
-          ? `Nap in ${formatScheduleDuration(effectiveMinsLeft)}`
-          : 'Put down for nap',
-      subText: `Awake ${formatScheduleDuration(awakeMinutes)} / ${formatScheduleDuration(effectiveWwMin)}`,
-      progressPct: Math.min(100, Math.max(0, (awakeMinutes / Math.max(1, effectiveWwMin)) * 100)),
-      leftLabel: `Woke ${formatMinutesShort(localMinOfDay(lastWakeMs, tz))}`,
-      rightLabel: `${effectiveFinalStretch ? 'Bed' : 'Down'} ${formatMinutesShort(localMinOfDay(effectivePutDownMs, tz))}`,
-      windDown: effectiveMinsLeft <= 20,
-      nextNapNumber,
-      isFinalStretch: effectiveFinalStretch,
-      putDownIso: new Date(effectivePutDownMs).toISOString(),
-      wakeByIso: null,
-      wakeCapReason: null,
-      awakeMinutes,
-      targetWakeWindowMin: effectiveWwMin,
-      asleepMinutes: 0,
-      isAssumed: false,
-      assumedSleepStartIso: null,
-    };
+    // Evaluate conditional Evening Bridge (`Early bed | 20m catnap`) only when awake in the evening tension zone
+    const CATNAP_DURATION_MIN = 20;
+    const MAX_CATNAP_ASLEEP_FLEX_MIN = Math.max(settings.bedtimeFlexMin + 15, 45);
+    const loggedShortCatnapToday = completedDaytimeNaps.some((n) => {
+      if (!n.endedAt) return false;
+      const durMin = (Date.parse(n.endedAt) - Date.parse(n.startedAt)) / 60_000;
+      return durMin <= 35 && Date.parse(n.endedAt) >= lastFeedTargetMs - 90 * 60_000;
+    });
+
+    const earlyPlan = capturedFinalPlan as FinalBedtimePlan | null;
+    let eveningCatnapRightNow: ScheduleRightNow | null = null;
+    if (
+      effectiveFinalStretch &&
+      !isFeedOverdueNow &&
+      earlyPlan &&
+      !earlyPlan.alreadyHadBedFeed &&
+      !loggedShortCatnapToday
+    ) {
+      const hasEveningTension =
+        earlyPlan.asleepMs <= asleepTargetMs - 15 * 60_000 || earlyPlan.isTopOff;
+      if (hasEveningTension && nowMs < earlyPlan.asleepMs - 15 * 60_000) {
+        const catnapDownMs = roundTo5Min(Math.max(nowMs, lastWakeMs + 60 * 60_000));
+        const catnapWakeMs = catnapDownMs + CATNAP_DURATION_MIN * 60_000;
+        const catnapPlan = computeFinalBedtimePlan(catnapWakeMs, lastFeedStartMs, {
+          isAfterShortCatnap: true,
+        });
+        const withinAsleepCeiling =
+          catnapPlan.asleepMs <= asleepTargetMs + MAX_CATNAP_ASLEEP_FLEX_MIN * 60_000;
+        const meaningfullyLater = catnapPlan.asleepMs >= earlyPlan.asleepMs + 15 * 60_000;
+        const safeFeedGap =
+          lastFeedStartMs === null ||
+          catnapPlan.bedFeedMs - lastFeedStartMs <= (settings.maxFeedGapMin + 15) * 60_000;
+
+        if (withinAsleepCeiling && meaningfullyLater && safeFeedGap) {
+          const loggedNightCount = todayFeeds.filter(
+            (f) => isSnoozeOrNightFeed(f) && !isCarryOverContinuation(f)
+          ).length;
+          const expectedOvernightTotalMl =
+            overnightEatenMl + Math.max(0, settings.overnightCount - loggedNightCount) * overnightBottleMl;
+          const earlyProjectedTotalMl = Math.round(projectedMl + expectedOvernightTotalMl);
+          const catnapProjectedDaytimeMl = daytimeEatenMl + catnapPlan.bedMl;
+          const catnapProjectedTotalMl = Math.round(catnapProjectedDaytimeMl + expectedOvernightTotalMl);
+          const volumeDeltaMl = Math.max(0, catnapPlan.bedMl - earlyPlan.bedMl);
+
+          const todaySummary = daily.find((d) => d.cycleDate === cycleDate) ?? null;
+          const todayEffectiveAlreadyMl = todaySummary
+            ? todaySummary.totalDigested + todaySummary.totalFortBonusMl
+            : daytimeEatenMl + overnightEatenMl;
+          const nowLocalMin = localMinOfDay(nowMs, tz);
+          const elapsedCycleMin = ((nowLocalMin - dayStartHour * 60) + 1440) % 1440;
+          const daytimeShare = 1 - settings.overnightCount * 0.125;
+          const weightedFraction = Math.min(1, elapsedCycleMin / (16 * 60)) * daytimeShare;
+          const paceTargetEqMl = guideline ? guideline.mlMin * weightedFraction : 0;
+
+          const earlyTightOrBelowMin =
+            guideline !== null && earlyProjectedTotalMl < guideline.mlMin + 40;
+          const behindDaytimePace =
+            guideline !== null && todayEffectiveAlreadyMl < paceTargetEqMl - 20;
+          const prioritizeVolume =
+            guideline !== null &&
+            volumeDeltaMl >= 10 &&
+            (earlyTightOrBelowMin || behindDaytimePace);
+          const priority: EveningBridgePriority = prioritizeVolume ? 'volume' : 'sleep';
+          const recommended: EveningPlanChoice = prioritizeVolume ? 'catnap' : 'early_bed';
+          const selected: EveningPlanChoice =
+            eveningPlan === 'catnap' || eveningPlan === 'early_bed' ? eveningPlan : recommended;
+
+          eveningBridge = {
+            selected,
+            recommended,
+            priority,
+            volumeDeltaMl,
+            catnapDurationMin: CATNAP_DURATION_MIN,
+            earlyBed: {
+              bedFeedIso: new Date(earlyPlan.bedFeedMs).toISOString(),
+              bedFeedMl: earlyPlan.bedMl,
+              isTopOff: earlyPlan.isTopOff,
+              asleepIso: new Date(earlyPlan.asleepMs).toISOString(),
+              projectedTotalMl: earlyProjectedTotalMl,
+            },
+            catnap: {
+              napDownIso: new Date(catnapDownMs).toISOString(),
+              napWakeIso: new Date(catnapWakeMs).toISOString(),
+              bedFeedIso: new Date(catnapPlan.bedFeedMs).toISOString(),
+              bedFeedMl: catnapPlan.bedMl,
+              asleepIso: new Date(catnapPlan.asleepMs).toISOString(),
+              projectedTotalMl: catnapProjectedTotalMl,
+            },
+          };
+
+          if (selected === 'catnap') {
+            timeline.length = preProjLen;
+            if (catnapDownMs > nowMs + 5 * 60_000) {
+              const playStart = Math.max(
+                lastWakeMs,
+                lastFeedStartMs !== null ? lastFeedStartMs + 25 * 60_000 : lastWakeMs
+              );
+              timeline.push({
+                id: 'now-play',
+                kind: 'play',
+                status: 'now',
+                startIso: new Date(Math.min(playStart, nowMs)).toISOString(),
+                endIso: new Date(catnapDownMs).toISOString(),
+                title: 'Play',
+                detail: `Awake ${formatScheduleDuration(awakeMinutes)} · catnap at ${formatMinutesShort(localMinOfDay(catnapDownMs, tz))}`,
+                durationMin: Math.max(1, Math.round((catnapDownMs - playStart) / 60_000)),
+              });
+            }
+            timeline.push({
+              id: 'proj-n-catnap',
+              kind: 'sleep',
+              status: 'proj',
+              startIso: new Date(catnapDownMs).toISOString(),
+              endIso: new Date(catnapWakeMs).toISOString(),
+              title: 'Catnap',
+              detail: `Wake by ${formatMinutesClock(localMinOfDay(catnapWakeMs, tz))} for ~${formatMinutesShort(localMinOfDay(catnapPlan.asleepMs, tz))} bed`,
+              durationMin: CATNAP_DURATION_MIN,
+              wakeByIso: new Date(catnapWakeMs).toISOString(),
+              wakeCapReason: 'bedtime_buffer',
+            });
+            projectedMl = daytimeEatenMl;
+            emitBedtimeSection(catnapWakeMs, lastFeedStartMs, catnapPlan, {
+              shouldEmitPlay: true,
+              setFirstFeed: false,
+            });
+            const minsLeft = Math.round((catnapDownMs - nowMs) / 60_000);
+            const preNapSpanMin = Math.max(1, (catnapDownMs - lastWakeMs) / 60_000);
+            eveningCatnapRightNow = {
+              phase: 'awake',
+              phaseLabel: 'Evening catnap',
+              headline:
+                minsLeft > 0
+                  ? `Catnap in ${formatScheduleDuration(minsLeft)}`
+                  : 'Put down for catnap',
+              subText: `Awake ${formatScheduleDuration(awakeMinutes)} · ${CATNAP_DURATION_MIN}m cap (wake by ${formatMinutesShort(localMinOfDay(catnapWakeMs, tz))})`,
+              progressPct: Math.min(100, Math.max(0, (awakeMinutes / preNapSpanMin) * 100)),
+              leftLabel: `Woke ${formatMinutesShort(localMinOfDay(lastWakeMs, tz))}`,
+              rightLabel: `Down ${formatMinutesShort(localMinOfDay(catnapDownMs, tz))}`,
+              windDown: minsLeft <= 20,
+              nextNapNumber,
+              isFinalStretch: false,
+              putDownIso: new Date(catnapDownMs).toISOString(),
+              wakeByIso: null,
+              wakeCapReason: null,
+              awakeMinutes,
+              targetWakeWindowMin: Math.round(preNapSpanMin),
+              asleepMinutes: 0,
+              isAssumed: false,
+              assumedSleepStartIso: null,
+            };
+          }
+        }
+      }
+    }
+
+    if (eveningCatnapRightNow) {
+      rightNow = eveningCatnapRightNow;
+    } else {
+      const rawPutDownMs = lastWakeMs + targetWwMin * 60_000;
+      const effectivePutDownMs = nextProjNap
+        ? rawPutDownMs <= nowMs
+          ? rawPutDownMs
+          : Date.parse(nextProjNap.startIso)
+        : projectedAsleepMs;
+      const effectiveMinsLeft = Math.round((effectivePutDownMs - nowMs) / 60_000);
+      const rawWwSpan = Math.max(30, Math.round((effectivePutDownMs - lastWakeMs) / 60_000));
+      const effectiveWwMin = effectiveFinalStretch
+        ? Math.abs(rawWwSpan - targetWwMin) <= 5
+          ? targetWwMin
+          : rawWwSpan
+        : targetWwMin;
+
+      rightNow = {
+        phase: 'awake',
+        phaseLabel: effectiveFinalStretch ? 'Bedtime stretch' : 'Awake',
+        headline: effectiveFinalStretch
+          ? effectiveMinsLeft > 0
+            ? `Bedtime in ${formatScheduleDuration(effectiveMinsLeft)}`
+            : 'Ready for bedtime'
+          : effectiveMinsLeft > 0
+            ? `Nap in ${formatScheduleDuration(effectiveMinsLeft)}`
+            : 'Put down for nap',
+        subText: `Awake ${formatScheduleDuration(awakeMinutes)} / ${formatScheduleDuration(effectiveWwMin)}`,
+        progressPct: Math.min(100, Math.max(0, (awakeMinutes / Math.max(1, effectiveWwMin)) * 100)),
+        leftLabel: `Woke ${formatMinutesShort(localMinOfDay(lastWakeMs, tz))}`,
+        rightLabel: `${effectiveFinalStretch ? 'Bed' : 'Down'} ${formatMinutesShort(localMinOfDay(effectivePutDownMs, tz))}`,
+        windDown: effectiveMinsLeft <= 20,
+        nextNapNumber,
+        isFinalStretch: effectiveFinalStretch,
+        putDownIso: new Date(effectivePutDownMs).toISOString(),
+        wakeByIso: null,
+        wakeCapReason: null,
+        awakeMinutes,
+        targetWakeWindowMin: effectiveWwMin,
+        asleepMinutes: 0,
+        isAssumed: false,
+        assumedSleepStartIso: null,
+      };
+    }
   }
 
   // Add projected remaining overnight feeds cleanly without double-counting already-logged night feeds
@@ -1657,6 +1916,7 @@ export function computeDailySchedule({
     nowIso: now.toISOString(),
     rightNow,
     earlyWake,
+    eveningBridge,
     timeline,
     projectedTotalMl: Math.round(projectedMl + projectedOvernightMl),
     projectedDaytimeMl: Math.round(projectedMl),

@@ -928,6 +928,38 @@
   color: var(--text-secondary);
 }
 
+.rn-evening-plan {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rn-evening-hint {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.rn-evening-hint.is-good {
+  color: var(--status-good);
+  font-family: var(--font-sans);
+  font-weight: 500;
+}
+
+.rn-evening-hint.is-warn {
+  color: var(--status-warn);
+  font-family: var(--font-sans);
+  font-weight: 500;
+}
+
+.rn-evening-seg .sched-seg-btn {
+  gap: 4px;
+  padding: 0 6px;
+}
+
 .ew-wake-strip {
   display: flex;
   align-items: center;
@@ -996,5 +1028,6 @@
   }
   .sched-seg-btn {
     min-height: 42px;
+    padding: 0 4px;
   }
 }

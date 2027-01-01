@@ -6,6 +6,7 @@ import {
   computeIntakeGuideline,
   type ComputedFeed,
   type EarlyWakePlan,
+  type EveningPlanChoice,
   type FeedRecord,
   type SleepLog,
 } from '@po/shared';
@@ -97,6 +98,7 @@ export function DashboardPage({
   const [toast, setToast] = useState<ToastState>(null);
   const [earlyWakeOpen, setEarlyWakeOpen] = useState(false);
   const [previewEarlyPlan, setPreviewEarlyPlan] = useState<EarlyWakePlan>('A');
+  const [eveningPlan, setEveningPlan] = useState<EveningPlanChoice | null>(null);
   const [catchUpOpen, setCatchUpOpen] = useState(false);
   const [dismissedAssumedIso, setDismissedAssumedIso] = useState<string | null>(() =>
     readDismissedAssumed()
@@ -147,10 +149,11 @@ export function DashboardPage({
             guideline,
             now: getNow(),
             previewEarlyPlan,
+            eveningPlan,
             dismissedAssumedStartIso: dismissedAssumedIso,
           })
         : null,
-    [child, allFeeds, sleepLogs, daily, guideline, previewEarlyPlan, dismissedAssumedIso]
+    [child, allFeeds, sleepLogs, daily, guideline, previewEarlyPlan, eveningPlan, dismissedAssumedIso]
   );
 
   const carryOverExpiry = useMemo(
@@ -264,6 +267,7 @@ export function DashboardPage({
   ) => {
     writeDismissedAssumed(null);
     setDismissedAssumedIso(null);
+    setEveningPlan(null);
     createSleepMut.mutate(
       { kind, startedAt, endedAt: endedAt ?? null },
       {
@@ -288,6 +292,7 @@ export function DashboardPage({
     openEarlyIfShort: boolean,
     startedAt?: string
   ) => {
+    setEveningPlan(null);
     const prevEndedAt = sleepLogs.find((s) => s.id === sleepId)?.endedAt ?? null;
     const patch: { startedAt?: string; endedAt: string } = { endedAt };
     if (startedAt) patch.startedAt = startedAt;
@@ -318,6 +323,7 @@ export function DashboardPage({
   ) => {
     writeDismissedAssumed(null);
     setDismissedAssumedIso(null);
+    setEveningPlan(null);
     createSleepMut.mutate(
       { kind: 'nap', startedAt, endedAt },
       {
@@ -441,6 +447,7 @@ export function DashboardPage({
               isBusy={isSleepBusy}
               onChangeEarlyWakeOpen={setEarlyWakeOpen}
               onChangePreviewPlan={setPreviewEarlyPlan}
+              onChangeEveningPlan={setEveningPlan}
               onCreateSleep={handleCreateSleep}
               onEndSleep={handleEndSleep}
               onCompleteAssumedNap={handleCompleteAssumedNap}

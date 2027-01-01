@@ -38,8 +38,8 @@ test('tracks naps with single She Woke Up CTA, auto-surfaces early-wake advice o
   await expect(scheduleCard.getByRole('button', { name: 'Full Day' })).toBeVisible();
   await expect(scheduleCard.getByRole('button', { name: 'Feeds Only' })).toBeVisible();
 
-  // Start Nap 30m ago via Catch up
-  await scheduleCard.getByRole('button', { name: 'Catch up' }).click();
+  // Start Nap 30m ago via Log sleep
+  await scheduleCard.getByRole('button', { name: 'Log sleep' }).click();
   await scheduleCard.getByRole('button', { name: 'Started nap', exact: true }).click();
   await scheduleCard.getByRole('button', { name: '30m', exact: true }).click();
   await scheduleCard.getByRole('button', { name: 'Save', exact: true }).click();

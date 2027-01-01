@@ -868,7 +868,7 @@ export function TodayScheduleCard({
                 onToggleCatchUp(true);
               }}
             >
-              Catch up
+              Log past sleep
             </button>
           </div>
         </div>
@@ -908,7 +908,7 @@ export function TodayScheduleCard({
               onToggleCatchUp(!catchUpOpen);
             }}
           >
-            Catch up
+            Log sleep
           </button>
           <button
             type="button"
@@ -921,8 +921,8 @@ export function TodayScheduleCard({
       </div>
 
       {catchUpOpen && (
-        <div ref={catchUpRef} className="sched-tray" aria-label="Catch up schedule">
-          <div className="sched-seg" role="group" aria-label="Catch up state">
+        <div ref={catchUpRef} className="sched-tray" aria-label="Log sleep">
+          <div className="sched-seg" role="group" aria-label="Sleep event type">
             <button
               type="button"
               className={`sched-seg-btn${catchUpMode === 'napping' ? ' is-active' : ''}`}
@@ -990,7 +990,7 @@ export function TodayScheduleCard({
               </button>
             </div>
           </div>
-          <div className="sched-seg is-subtle" role="group" aria-label="Catch up time presets">
+          <div className="sched-seg is-subtle" role="group" aria-label="Sleep time presets">
             {CATCHUP_OFFSETS.map((o) => (
               <button
                 key={o}

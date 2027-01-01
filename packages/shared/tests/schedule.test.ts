@@ -5,6 +5,7 @@ import {
   computeDailySchedule,
   computeEarlyWakeGuidance,
   computeFeedAndDailyMetrics,
+  computeIntakeGuideline,
   computeWakeWindowMin,
   resolveScheduleSettings,
   type ChildProfile,
@@ -607,5 +608,219 @@ describe('@po/shared daily schedule GPS', () => {
     const pastPlays = sched.timeline.filter((r) => r.kind === 'play' && r.status === 'past');
     assert.equal(pastPlays.length, 0, `Expected no spurious 7:45 AM Play row, got ${pastPlays.length}`);
     assert.equal(sched.timeline[0].id, `feed-${f1.id}`);
+  });
+
+  it('caps final-stretch bedtime to wwLast and offers clean early_bed vs 20m catnap evening bridge', () => {
+    // Live scenario: 5:44 PM wake + 5:46 PM feed, checked at 6:39 PM
+    const f1 = makeFeed('00000000-0000-4000-8000-000000000401', '2026-12-31T08:29:00-06:00', '2026-12-31', 120, 22);
+    const f2 = makeFeed('00000000-0000-4000-8000-000000000402', '2026-12-31T11:40:00-06:00', '2026-12-31', 125, 16);
+    const f3 = makeFeed('00000000-0000-4000-8000-000000000403', '2026-12-31T14:58:00-06:00', '2026-12-31', 148, 15);
+    const f4 = makeFeed('00000000-0000-4000-8000-000000000404', '2026-12-31T17:46:00-06:00', '2026-12-31', 148, 33);
+    const n1 = makeSleep('00000000-0000-4000-8000-000000000411', 'nap', '2026-12-31', '2026-12-31T10:30:00-06:00', '2026-12-31T11:20:00-06:00');
+    const n2 = makeSleep('00000000-0000-4000-8000-000000000412', 'nap', '2026-12-31', '2026-12-31T13:05:00-06:00', '2026-12-31T14:08:00-06:00');
+    const n3 = makeSleep('00000000-0000-4000-8000-000000000413', 'nap', '2026-12-31', '2026-12-31T16:41:00-06:00', '2026-12-31T17:44:00-06:00');
+    const { feeds, daily } = computeFeedAndDailyMetrics([f1, f2, f3, f4]);
+    const now = new Date('2026-12-31T18:39:00-06:00');
+
+    const early = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [n1, n2, n3],
+      daily,
+      now,
+      eveningPlan: 'early_bed',
+    });
+
+    assert.equal(early.phase, 'awake');
+    assert.equal(early.rightNow.isFinalStretch, true);
+    assert.equal(early.rightNow.targetWakeWindowMin, 105);
+    assert.match(early.rightNow.subText, /1h 45m/);
+    assert.equal(early.projectedLastFeedIso, new Date('2026-12-31T19:00:00-06:00').toISOString());
+    assert.equal(early.projectedAsleepIso, new Date('2026-12-31T19:30:00-06:00').toISOString());
+    assert.equal(early.nextFeedNote, 'Bedtime top-off');
+    const windDown = early.timeline.find((r) => r.id === 'now-play');
+    assert.ok(windDown?.detail.includes('1h 45m'), `Expected Wind-down denominator 1h 45m, got ${windDown?.detail}`);
+
+    assert.ok(early.eveningBridge, 'Expected eveningBridge option in tension zone');
+    assert.equal(early.eveningBridge.selected, 'early_bed');
+    assert.equal(early.eveningBridge.earlyBed.isTopOff, true);
+    assert.equal(early.eveningBridge.earlyBed.asleepIso, new Date('2026-12-31T19:30:00-06:00').toISOString());
+    assert.equal(early.eveningBridge.catnap.napDownIso, new Date('2026-12-31T18:45:00-06:00').toISOString());
+    assert.equal(early.eveningBridge.catnap.napWakeIso, new Date('2026-12-31T19:05:00-06:00').toISOString());
+    assert.equal(early.eveningBridge.catnap.bedFeedIso, new Date('2026-12-31T19:50:00-06:00').toISOString());
+    assert.equal(early.eveningBridge.catnap.asleepIso, new Date('2026-12-31T20:20:00-06:00').toISOString());
+    assert.ok(
+      early.eveningBridge.catnap.bedFeedMl > early.eveningBridge.earlyBed.bedFeedMl,
+      'Expected full catnap bedtime bottle to exceed early top-off bottle'
+    );
+
+    const catnap = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [n1, n2, n3],
+      daily,
+      now,
+      eveningPlan: 'catnap',
+    });
+
+    assert.equal(catnap.eveningBridge?.selected, 'catnap');
+    assert.equal(catnap.rightNow.isFinalStretch, false);
+    assert.equal(catnap.rightNow.phaseLabel, 'Evening catnap');
+    assert.equal(catnap.projectedLastFeedIso, new Date('2026-12-31T19:50:00-06:00').toISOString());
+    assert.equal(catnap.projectedAsleepIso, new Date('2026-12-31T20:20:00-06:00').toISOString());
+    assert.equal(catnap.nextFeedTargetIso, new Date('2026-12-31T19:50:00-06:00').toISOString());
+    assert.equal(catnap.nextFeedTargetMl, catnap.eveningBridge?.catnap.bedFeedMl);
+    const projCatnapRow = catnap.timeline.find((r) => r.id === 'proj-n-catnap');
+    assert.ok(projCatnapRow, 'Expected projected Catnap row');
+    assert.equal(projCatnapRow.durationMin, 20);
+    assert.equal(projCatnapRow.startIso, new Date('2026-12-31T18:45:00-06:00').toISOString());
+    assert.equal(projCatnapRow.endIso, new Date('2026-12-31T19:05:00-06:00').toISOString());
+    assert.equal(projCatnapRow.detail, 'Wake by 7:05 PM for ~8:20 PM bed');
+  });
+
+  it('gives late bridge catnap a real 20m wake-by cap and routes post-catnap wake cleanly without chaining', () => {
+    const f4 = makeFeed('00000000-0000-4000-8000-000000000421', '2026-12-31T17:46:00-06:00', '2026-12-31', 148, 33);
+    const n3 = makeSleep('00000000-0000-4000-8000-000000000422', 'nap', '2026-12-31', '2026-12-31T16:41:00-06:00', '2026-12-31T17:44:00-06:00');
+    const openCatnap = makeSleep('00000000-0000-4000-8000-000000000423', 'nap', '2026-12-31', '2026-12-31T18:45:00-06:00', null);
+    const { feeds, daily } = computeFeedAndDailyMetrics([f4]);
+
+    const napping = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [n3, openCatnap],
+      daily,
+      now: new Date('2026-12-31T18:50:00-06:00'),
+    });
+    assert.equal(napping.phase, 'napping');
+    assert.equal(napping.rightNow.wakeCapReason, 'bedtime_buffer');
+    assert.equal(napping.rightNow.wakeByIso, new Date('2026-12-31T19:05:00-06:00').toISOString());
+
+    const doneCatnap = { ...openCatnap, endedAt: '2026-12-31T19:05:00-06:00' };
+    const afterCatnap = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [n3, doneCatnap],
+      daily,
+      now: new Date('2026-12-31T19:10:00-06:00'),
+    });
+    assert.equal(afterCatnap.eveningBridge, null);
+    assert.equal(afterCatnap.projectedLastFeedIso, new Date('2026-12-31T19:50:00-06:00').toISOString());
+    assert.equal(afterCatnap.projectedAsleepIso, new Date('2026-12-31T20:20:00-06:00').toISOString());
+  });
+
+  it('hides eveningBridge when too late, on a normal evening, or after the bedtime bottle is logged', () => {
+    const f4 = makeFeed('00000000-0000-4000-8000-000000000431', '2026-12-31T17:46:00-06:00', '2026-12-31', 148, 33);
+    const n3 = makeSleep('00000000-0000-4000-8000-000000000432', 'nap', '2026-12-31', '2026-12-31T16:41:00-06:00', '2026-12-31T17:44:00-06:00');
+    const dataEarly = computeFeedAndDailyMetrics([f4]);
+
+    // Too late (7:15 PM, early bedtime is 7:30 PM -> <= 15m left)
+    const tooLate = computeDailySchedule({
+      child: CHILD,
+      feeds: dataEarly.feeds,
+      sleepLogs: [n3],
+      daily: dataEarly.daily,
+      now: new Date('2026-12-31T19:15:00-06:00'),
+    });
+    assert.equal(tooLate.eveningBridge, null);
+
+    // Normal evening (6:15 PM wake, 5:00 PM feed -> 7:30 PM full bottle, 8:00 PM bed)
+    const fNorm = makeFeed('00000000-0000-4000-8000-000000000433', '2026-12-31T17:00:00-06:00', '2026-12-31', 130, 0);
+    const nNorm = makeSleep('00000000-0000-4000-8000-000000000434', 'nap', '2026-12-31', '2026-12-31T17:15:00-06:00', '2026-12-31T18:15:00-06:00');
+    const dataNorm = computeFeedAndDailyMetrics([fNorm]);
+    const normalEve = computeDailySchedule({
+      child: CHILD,
+      feeds: dataNorm.feeds,
+      sleepLogs: [nNorm],
+      daily: dataNorm.daily,
+      now: new Date('2026-12-31T18:45:00-06:00'),
+    });
+    assert.equal(normalEve.eveningBridge, null);
+    assert.equal(normalEve.projectedLastFeedIso, new Date('2026-12-31T19:30:00-06:00').toISOString());
+    assert.equal(normalEve.projectedAsleepIso, new Date('2026-12-31T20:00:00-06:00').toISOString());
+
+    // Already had bedtime bottle (7:00 PM feed logged after 5:44 PM wake, checked at 7:10 PM)
+    const fBed = makeFeed('00000000-0000-4000-8000-000000000435', '2026-12-31T19:00:00-06:00', '2026-12-31', 100, 0);
+    const dataFed = computeFeedAndDailyMetrics([f4, fBed]);
+    const alreadyFed = computeDailySchedule({
+      child: CHILD,
+      feeds: dataFed.feeds,
+      sleepLogs: [n3],
+      daily: dataFed.daily,
+      now: new Date('2026-12-31T19:10:00-06:00'),
+    });
+    assert.equal(alreadyFed.eveningBridge, null);
+    assert.equal(alreadyFed.timeline.filter((r) => r.id === 'proj-f-bed').length, 0);
+    assert.equal(alreadyFed.projectedAsleepIso, new Date('2026-12-31T19:30:00-06:00').toISOString());
+  });
+
+  it('prioritizes sleep on strong volume days and catnap/volume on struggling volume days', () => {
+    const guideline = computeIntakeGuideline(4805, CHILD.dob, '2026-12-31');
+    const now = new Date('2026-12-31T18:39:00-06:00');
+    const n1 = makeSleep('00000000-0000-4000-8000-000000000511', 'nap', '2026-12-31', '2026-12-31T10:30:00-06:00', '2026-12-31T11:20:00-06:00');
+    const n2 = makeSleep('00000000-0000-4000-8000-000000000512', 'nap', '2026-12-31', '2026-12-31T13:05:00-06:00', '2026-12-31T14:08:00-06:00');
+    const n3 = makeSleep('00000000-0000-4000-8000-000000000513', 'nap', '2026-12-31', '2026-12-31T16:41:00-06:00', '2026-12-31T17:44:00-06:00');
+
+    // Strong volume day (455 mL digested by 6:39 PM) -> prioritizes sleep (early_bed)
+    const strongFeeds = [
+      makeFeed('00000000-0000-4000-8000-000000000501', '2026-12-31T08:29:00-06:00', '2026-12-31', 120, 22),
+      makeFeed('00000000-0000-4000-8000-000000000502', '2026-12-31T11:40:00-06:00', '2026-12-31', 125, 16),
+      makeFeed('00000000-0000-4000-8000-000000000503', '2026-12-31T14:58:00-06:00', '2026-12-31', 148, 15),
+      makeFeed('00000000-0000-4000-8000-000000000504', '2026-12-31T17:46:00-06:00', '2026-12-31', 148, 33),
+    ];
+    const strongData = computeFeedAndDailyMetrics(strongFeeds);
+    const strongSched = computeDailySchedule({
+      child: CHILD,
+      feeds: strongData.feeds,
+      sleepLogs: [n1, n2, n3],
+      daily: strongData.daily,
+      guideline,
+      now,
+      eveningPlan: null,
+    });
+    assert.ok(strongSched.eveningBridge);
+    assert.equal(strongSched.eveningBridge.priority, 'sleep');
+    assert.equal(strongSched.eveningBridge.recommended, 'early_bed');
+    assert.equal(strongSched.eveningBridge.selected, 'early_bed');
+    assert.equal(strongSched.rightNow.isFinalStretch, true);
+
+    // Struggling volume day (275 mL digested across 4 small feeds by 6:39 PM) -> auto-prioritizes volume (catnap)
+    const weakFeeds = [
+      makeFeed('00000000-0000-4000-8000-000000000521', '2026-12-31T08:29:00-06:00', '2026-12-31', 120, 50),
+      makeFeed('00000000-0000-4000-8000-000000000522', '2026-12-31T11:40:00-06:00', '2026-12-31', 120, 55),
+      makeFeed('00000000-0000-4000-8000-000000000523', '2026-12-31T14:58:00-06:00', '2026-12-31', 120, 60),
+      makeFeed('00000000-0000-4000-8000-000000000524', '2026-12-31T17:46:00-06:00', '2026-12-31', 120, 40),
+    ];
+    const weakData = computeFeedAndDailyMetrics(weakFeeds);
+    const weakAuto = computeDailySchedule({
+      child: CHILD,
+      feeds: weakData.feeds,
+      sleepLogs: [n1, n2, n3],
+      daily: weakData.daily,
+      guideline,
+      now,
+      eveningPlan: null,
+    });
+    assert.ok(weakAuto.eveningBridge);
+    assert.equal(weakAuto.eveningBridge.priority, 'volume');
+    assert.equal(weakAuto.eveningBridge.recommended, 'catnap');
+    assert.equal(weakAuto.eveningBridge.selected, 'catnap');
+    assert.ok(weakAuto.eveningBridge.volumeDeltaMl >= 10, `Expected >= 10 mL delta, got ${weakAuto.eveningBridge.volumeDeltaMl}`);
+    assert.equal(weakAuto.rightNow.phaseLabel, 'Evening catnap');
+    assert.equal(weakAuto.rightNow.isFinalStretch, false);
+
+    // Explicit override still works while keeping the volume recommendation visible
+    const weakOverride = computeDailySchedule({
+      child: CHILD,
+      feeds: weakData.feeds,
+      sleepLogs: [n1, n2, n3],
+      daily: weakData.daily,
+      guideline,
+      now,
+      eveningPlan: 'early_bed',
+    });
+    assert.equal(weakOverride.eveningBridge?.priority, 'volume');
+    assert.equal(weakOverride.eveningBridge?.recommended, 'catnap');
+    assert.equal(weakOverride.eveningBridge?.selected, 'early_bed');
+    assert.equal(weakOverride.rightNow.isFinalStretch, true);
   });
 });
