@@ -78,8 +78,15 @@ test('supports 2-tap Finished action on Dashboard carryover banner', async ({ pa
   await page.goto('/');
   const banner = page.getByLabel('Carry-over milk expiration');
   await expect(banner).toBeVisible();
+  await expect(banner.locator('.carryover-expiry-headline')).toHaveText('25 mL carryover');
+  await expect(banner.locator('.carryover-expiry-sub')).toContainText(/Good until /);
   await banner.getByRole('button', { name: '✓ Finished 25 mL' }).click();
   await expect(banner.getByText('Polished off all 25 mL?')).toBeVisible();
+  await expect(banner.locator('.carryover-seg-label', { hasText: 'When' })).toBeVisible();
+  await expect(banner.getByRole('button', { name: 'None', exact: true })).toBeVisible();
+  await expect(banner.getByRole('button', { name: '+5 mL', exact: true })).toBeVisible();
+  await expect(banner.getByRole('button', { name: '+10 mL', exact: true })).toBeVisible();
+  await expect(banner.getByRole('button', { name: '+15 mL', exact: true })).toBeVisible();
   await banner.getByRole('button', { name: 'Confirm · Log 25 mL' }).click();
   await expect(page.getByLabel('Carry-over milk expiration')).toHaveCount(0);
   await expect(page.getByText('100 mL combined', { exact: true })).toBeVisible();

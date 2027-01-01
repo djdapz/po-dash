@@ -805,17 +805,16 @@ h2 {
 }
 
 .carryover-action-btn.is-quiet {
-  background: transparent;
-  border-color: transparent;
-  color: var(--text-muted);
-  margin-left: auto;
-  padding: 0 10px;
+  background: var(--bg-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+  padding: 0 12px;
 }
 
 .carryover-action-btn.is-quiet:hover:not(:disabled) {
   color: var(--status-danger);
   background: var(--status-danger-soft);
-  border-color: transparent;
+  border-color: var(--status-danger-border);
 }
 
 .carryover-action-btn.is-flex-fill {
@@ -920,11 +919,13 @@ h2 {
 
 @media (max-width: 520px) {
   .carryover-expiry-actions .carryover-action-btn:not(.is-quiet) {
-    flex: 1 1 auto;
+    flex: 1 1 0;
   }
   .carryover-expiry-actions .carryover-action-btn.is-quiet {
+    flex: 1 0 100%;
     margin-left: 0;
-  }}
+  }
+}
 
 @media (max-width: 390px) {
   .carryover-seg-row {

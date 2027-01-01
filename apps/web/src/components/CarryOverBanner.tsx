@@ -73,15 +73,15 @@ export function CarryOverBanner({
   const emesisOptions =
     volUnit === 'oz'
       ? [
-          { label: 'No spit-up', ml: 0 },
-          { label: '0.25 oz', ml: logOzToMl(0.25) },
-          { label: '0.5 oz', ml: logOzToMl(0.5) },
+          { label: 'None', ml: 0 },
+          { label: '+0.25 oz', ml: logOzToMl(0.25) },
+          { label: '+0.5 oz', ml: logOzToMl(0.5) },
         ]
       : [
-          { label: 'No spit-up', ml: 0 },
-          { label: '+5', ml: 5 },
-          { label: '+10', ml: 10 },
-          { label: '+15', ml: 15 },
+          { label: 'None', ml: 0 },
+          { label: '+5 mL', ml: 5 },
+          { label: '+10 mL', ml: 10 },
+          { label: '+15 mL', ml: 15 },
         ];
 
   const handleConfirmFinish = async () => {
@@ -128,21 +128,18 @@ export function CarryOverBanner({
     }
   };
 
-  let headline: string;
+  const headline = `${volText} carryover`;
   let sub: string;
   let pill: string;
   if (expiry.isExpired) {
     const agoStr = expiry.expiredAgoMs < 60_000 ? 'just now' : `${formatDurationMs(expiry.expiredAgoMs)} ago`;
-    headline = `${volText} carryover · Expired at ${expClock}`;
-    sub = `${startPrefix} ${startClock}${approxNote} · Past 2h limit — discard leftover`;
+    sub = `Expired at ${expClock} · ${startPrefix} ${startClock}${approxNote}`;
     pill = expiry.expiredAgoMs < 60_000 ? 'Expired' : `Expired ${agoStr}`;
   } else if (expiry.status === 'soon') {
-    headline = `${volText} carryover · Expires ${expClock}`;
-    sub = `${startPrefix} ${startClock}${approxNote} · Use soon (2h limit)`;
+    sub = `Expires ${expClock} · ${startPrefix} ${startClock}${approxNote}`;
     pill = `${formatDurationMs(expiry.remainingMs)} left`;
   } else {
-    headline = `${volText} carryover · Good until ${expClock}`;
-    sub = `${startPrefix} ${startClock}${approxNote} · 2h limit`;
+    sub = `Good until ${expClock} · ${startPrefix} ${startClock}${approxNote}`;
     pill = `${formatDurationMs(expiry.remainingMs)} left`;
   }
 
@@ -230,7 +227,7 @@ export function CarryOverBanner({
             </span>
           </div>
           <div className="carryover-seg-row">
-            <span className="carryover-seg-label">Started</span>
+            <span className="carryover-seg-label">When</span>
             <div className="carryover-seg-group" role="group" aria-label="When she started">
               {validOffsets.map((m) => (
                 <button
