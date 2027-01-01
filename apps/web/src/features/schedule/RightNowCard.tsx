@@ -172,7 +172,7 @@ export function RightNowCard({
           : 'sched-tag-good';
     const tagText =
       ew.tier === 'too_soon'
-        ? 'Too soon'
+        ? 'Short nap'
         : ew.tier === 'borderline'
           ? 'Borderline'
           : 'Safe to feed';
@@ -215,7 +215,7 @@ export function RightNowCard({
             <div className="ew-option-cta">
               <button
                 type="button"
-                className="sched-btn sched-btn-primary"
+                className="sched-btn sched-btn-secondary"
                 onClick={() =>
                   onStartFeed({
                     attachCarryOver: true,
@@ -435,15 +435,6 @@ export function RightNowCard({
           </strong>
           <span className="rn-next-feed-when">{nextFeedWhen}</span>
         </div>
-        {!(rn.phase === 'night_sleep' && !rn.isAssumed && isNightHours) && (
-          <button
-            type="button"
-            className="sched-btn sched-btn-secondary sched-btn-compact"
-            onClick={() => onStartFeed({ bottleMl: schedule.nextFeedTargetMl })}
-          >
-            Log
-          </button>
-        )}
       </div>
 
       {schedule.eveningBridge && !tray && (() => {

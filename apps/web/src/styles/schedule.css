@@ -973,15 +973,18 @@
 
 .ew-carry-alert {
   border-top: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--status-warn);
-  padding: 10px 0 2px 10px;
+  padding: 10px 0 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.ew-carry-alert.is-urgent {
-  border-left-color: var(--status-danger);
+.ew-carry-alert .ew-option-title {
+  color: var(--status-warn);
+}
+
+.ew-carry-alert.is-urgent .ew-option-title {
+  color: var(--status-danger);
 }
 
 .ew-compare-meta {

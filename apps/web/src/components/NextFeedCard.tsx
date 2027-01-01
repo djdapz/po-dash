@@ -330,7 +330,7 @@ export function NextFeedCard({
         <span className="next-feed-meta">{metaParts.join(' · ')}</span>
         <button
           type="button"
-          className="btn-primary next-feed-cta"
+          className={`${syncedIsDueNow || activeEarly ? 'btn-primary' : 'btn-secondary'} next-feed-cta`}
           onClick={() => {
             if (useCarryOverOnlyCta) {
               onStartFeed({ attachCarryOver: true, addedFreshMl: 0 });
