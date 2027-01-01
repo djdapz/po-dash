@@ -121,15 +121,16 @@
 
 .kpi-cal-marker.is-yesterday-cal {
   height: 13px;
-  background: var(--status-warn, #d97706);
-  z-index: 3;
+  background: var(--accent-secondary);
+  box-shadow: 0 0 0 1.5px var(--bg-surface);
+  z-index: 4;
 }
 
 .kpi-cal-swatch.is-yesterday-cal {
   width: 2.5px;
   height: 11px;
   border-radius: 2px;
-  background: var(--status-warn, #d97706);
+  background: var(--accent-secondary);
 }
 
 /* Weight & Growth Chart Card */

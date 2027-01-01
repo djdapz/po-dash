@@ -70,18 +70,28 @@ export function HeroIntakeCard({
 
         <div className={actualMet ? 'kpi-hero-need is-met' : 'kpi-hero-need is-need'}>
           {actualMet ? (
-            <>
-              <span className="kpi-need-kicker">Daily Min Reached</span>
-              <span className="kpi-need-val">
-                ✓ {formatVolNum(guideline.mlMin, volUnit)}+ {volUnitLabel} ({guideline.kcalMin}+ kcal)
-              </span>
-              {pace.eqMlToMax > 0 && (
-                <span className="kpi-need-sub">
+            pace.eqMlToMax > 0 ? (
+              <>
+                <span className="kpi-need-kicker">Room to Daily Max</span>
+                <span className="kpi-need-val">
                   +{formatVol(Math.ceil(pace.pourMlToMax), volUnit)}
-                  {pace.meanFortKcal > 20.05 ? ` @ ${pace.meanFortLabel}` : ''} to max
+                  {pace.meanFortKcal > 20.05 ? ` @ ${pace.meanFortLabel}` : ''}
                 </span>
-              )}
-            </>
+                <span className="kpi-need-sub">
+                  ✓ Min {formatVolNum(guideline.mlMin, volUnit)} {volUnitLabel} ({guideline.kcalMin} kcal) met
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="kpi-need-kicker">Daily Max Reached</span>
+                <span className="kpi-need-val">
+                  ✓ {formatVolNum(guideline.mlMax, volUnit)}+ {volUnitLabel}
+                </span>
+                <span className="kpi-need-sub">
+                  ✓ Min {formatVolNum(guideline.mlMin, volUnit)} {volUnitLabel} ({guideline.kcalMin} kcal) met
+                </span>
+              </>
+            )
           ) : (
             <>
               <span className="kpi-need-kicker">Left to Daily Min</span>
@@ -109,6 +119,11 @@ export function HeroIntakeCard({
             {pace.densityLabel ? ` · ${pace.densityLabel}` : ''}
           </span>
         </div>
+        {pace.meanFortKcal > 20.05 && (
+          <div className="kpi-hero-goal-sub">
+            ~{formatVol(Math.round(guideline.mlMin * (20 / pace.meanFortKcal)), volUnit)} actual @ {pace.meanFortLabel} reaches min
+          </div>
+        )}
       </div>
     </article>
   );

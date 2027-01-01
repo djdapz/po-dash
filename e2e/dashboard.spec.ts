@@ -82,6 +82,7 @@ test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggle
   await expect(page.getByText(/Fort\. bonus:/)).toBeVisible();
   await expect(page.getByText(/\+10 mL eq/)).toBeVisible();
   await expect(page.getByText(/21\.0 kcal\/oz avg \(20 & 22\)/)).toBeVisible();
+  await expect(page.locator('.kpi-hero-goal-sub')).toContainText(/actual @ 21 cal reaches min/);
   await expect(page.locator('.kpi-need-val')).toContainText(/@ 21 cal/);
   await expect(page.locator('#next-feed-card .next-feed-meta')).toContainText(/left to min/);
 
@@ -90,6 +91,26 @@ test('stacks fortification bonus on constant 2-2.5 oz/lb goal bar without toggle
   await expect(page.locator('.kpi-hero-value')).toHaveText('6.7 oz');
   await expect(page.locator('.kpi-hero-adjusted')).toContainText('7.0 oz');
   await expect(page.locator('.kpi-hero-adjusted')).toContainText('adj (20 cal eq)');
+});
+
+test('shows Room to Daily Max without duplicate Daily Min Reached copy once daily goal is met', async ({ page }) => {
+  const now = Date.now();
+  const r = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(now - 10 * 60 * 1000).toISOString(),
+      bottleMl: 620,
+      notFinishedMl: 0,
+      leftoverAction: 'discarded',
+      fortificationKcal: 20,
+    },
+  });
+  expect(r.ok()).toBe(true);
+
+  await page.goto('/');
+  const hero = page.locator('.kpi-hero');
+  await expect(hero.locator('.kpi-need-kicker')).toHaveText('Room to Daily Max');
+  await expect(hero.getByText('Daily Min Reached')).toHaveCount(0);
+  await expect(hero.locator('.kpi-need-sub')).toContainText(/Min 612 mL \(414 kcal\) met/);
 });
 
 test('hides discarded and past carry-over chips on feed rows while keeping active pending chip', async ({ page }) => {
