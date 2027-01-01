@@ -34,7 +34,6 @@ import {
 import { useBootstrap, useReplaceBottleTares } from '../profile/queries';
 import { AdditionsNoteField } from './AdditionsNoteField';
 import { BottleAmountField } from './BottleAmountField';
-import { BottleMaterialBar } from './BottleMaterialBar';
 import { CurrentSettingsCard } from './CurrentSettingsCard';
 import { EmesisField } from './EmesisField';
 import { LeftoverField } from './LeftoverField';
@@ -128,7 +127,7 @@ export function LogFeedPage({
   const [selectedTareLabel, setSelectedTareLabel] = useState<string | null>(() =>
     safeLocalStorageGet(LOG_BOTTLE_MATERIAL_KEY) || null
   );
-  const [editingTares, setEditingTares] = useState(false);
+  const [editingTaresField, setEditingTaresField] = useState<'bottle' | 'leftover' | null>(null);
   const [draftGlassG, setDraftGlassG] = useState('160');
   const [draftPlasticG, setDraftPlasticG] = useState('54.54');
   const lastNfRawRef = useRef('');
@@ -259,8 +258,9 @@ export function LogFeedPage({
       emesisMl
   );
 
-  const handleToggleBottleScaleMode = () => {
-    if (!bottleScaleMode) {
+  const handleSetBottleScaleMode = (next: boolean) => {
+    if (next === bottleScaleMode) return;
+    if (next) {
       const raw = lastBottleRawRef.current.trim();
       const parsed = Number(raw);
       if (
@@ -279,13 +279,15 @@ export function LogFeedPage({
     bottleEditedWhileOffRef.current = false;
     if (bottleScaleResult?.status === 'ok') {
       setBottleMl(bottleScaleResult.ml);
-      lastBottleRawRef.current = String(bottleScaleResult.ml);
+      lastBottleRawRef.current = formatLogInputVal(bottleScaleResult.ml, volUnit);
     }
+    setEditingTaresField((cur) => (cur === 'bottle' ? null : cur));
     setBottleScaleMode(false);
   };
 
-  const handleToggleScaleMode = () => {
-    if (!scaleMode) {
+  const handleSetScaleMode = (next: boolean) => {
+    if (next === scaleMode) return;
+    if (next) {
       const raw = lastNfRawRef.current.trim();
       const parsed = Number(raw);
       if (nfEditedWhileOffRef.current && raw && Number.isFinite(parsed) && parsed > 0) {
@@ -297,9 +299,59 @@ export function LogFeedPage({
     nfEditedWhileOffRef.current = false;
     if (scaleResult?.status === 'ok') {
       setNotFinishedMl(scaleResult.ml);
-      lastNfRawRef.current = String(scaleResult.ml);
+      lastNfRawRef.current = formatLogInputVal(scaleResult.ml, volUnit);
     }
+    setEditingTaresField((cur) => (cur === 'leftover' ? null : cur));
     setScaleMode(false);
+  };
+
+  const handleApplyBottleScaleSuggestion = (tareLabel: string, grossWeightG: string) => {
+    handleSelectTare(tareLabel);
+    setBottleScaleWeightG(grossWeightG);
+    setBottleScaleMode(true);
+    clearSubmittedLock();
+  };
+
+  const handleUseBottleRawAsVolume = (raw: string) => {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      const ml = volUnit === 'oz' ? logOzToMl(parsed) : parsed;
+      setBottleMl(Math.max(1, ml));
+      lastBottleRawRef.current = raw;
+    }
+    bottleEditedWhileOffRef.current = false;
+    setEditingTaresField((cur) => (cur === 'bottle' ? null : cur));
+    setBottleScaleMode(false);
+    clearSubmittedLock();
+  };
+
+  const handleApplyLeftoverScaleSuggestion = (tareLabel: string, grossWeightG: string) => {
+    handleSelectTare(tareLabel);
+    setScaleWeightG(grossWeightG);
+    setScaleMode(true);
+    clearSubmittedLock();
+  };
+
+  const handleUseLeftoverRawAsVolume = (raw: string) => {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      const ml = volUnit === 'oz' ? logOzToMl(parsed) : parsed;
+      setNotFinishedMl(Math.max(0, ml));
+      lastNfRawRef.current = raw;
+    }
+    nfEditedWhileOffRef.current = false;
+    setEditingTaresField((cur) => (cur === 'leftover' ? null : cur));
+    setScaleMode(false);
+    clearSubmittedLock();
+  };
+
+  const handleResetDefaultTares = () => {
+    setDraftGlassG('160');
+    setDraftPlasticG('54.54');
+    void replaceTaresMut.mutateAsync([
+      { label: 'Glass', tareGrams: 160, sortOrder: 1 },
+      { label: 'Plastic', tareGrams: 54.54, sortOrder: 2 },
+    ]);
   };
 
   const handleSaveTares = async () => {
@@ -313,7 +365,7 @@ export function LogFeedPage({
       { label: 'Glass', tareGrams: g, sortOrder: 1 },
       { label: 'Plastic', tareGrams: p, sortOrder: 2 },
     ]);
-    setEditingTares(false);
+    setEditingTaresField(null);
   };
 
   const handleQuickFinishCarryOver = async (offsetMin: number) => {
@@ -444,7 +496,7 @@ export function LogFeedPage({
       setNote('');
       setExtrasOpen(false);
       setSettingsOpen(false);
-      setEditingTares(false);
+      setEditingTaresField(null);
       setBottleScaleMode(false);
       setBottleScaleWeightG('');
       lastBottleRawRef.current = '';
@@ -594,28 +646,6 @@ export function LogFeedPage({
           onChange={clearSubmittedLock}
           onClick={clearSubmittedLock}
         >
-          <BottleMaterialBar
-            bottleTares={bottleTares}
-            selectedTare={selectedTare}
-            editingTares={editingTares}
-            draftGlassG={draftGlassG}
-            draftPlasticG={draftPlasticG}
-            savingTares={replaceTaresMut.isPending}
-            onToggleEditingTares={() => setEditingTares((v) => !v)}
-            onSelectTare={handleSelectTare}
-            onChangeDraftGlassG={setDraftGlassG}
-            onChangeDraftPlasticG={setDraftPlasticG}
-            onSaveTares={() => void handleSaveTares()}
-            onResetDefaultTares={() => {
-              setDraftGlassG('160');
-              setDraftPlasticG('54.54');
-              void replaceTaresMut.mutateAsync([
-                { label: 'Glass', tareGrams: 160, sortOrder: 1 },
-                { label: 'Plastic', tareGrams: 54.54, sortOrder: 2 },
-              ]);
-            }}
-          />
-
           <BottleAmountField
             volUnit={volUnit}
             bottleMl={bottleMl}
@@ -630,14 +660,30 @@ export function LogFeedPage({
             carryOverExpiredForStart={carryOverExpiredForStart}
             expiredConfirmed={expiredConfirmed}
             quickFinishPending={createFeedMut.isPending}
+            bottleTares={bottleTares}
             selectedTare={selectedTare}
+            editingTares={editingTaresField === 'bottle'}
+            draftGlassG={draftGlassG}
+            draftPlasticG={draftPlasticG}
+            savingTares={replaceTaresMut.isPending}
+            onToggleEditingTares={() =>
+              setEditingTaresField((cur) => (cur === 'bottle' ? null : 'bottle'))
+            }
+            onSelectTare={handleSelectTare}
+            onChangeDraftGlassG={setDraftGlassG}
+            onChangeDraftPlasticG={setDraftPlasticG}
+            onSaveTares={() => void handleSaveTares()}
+            onResetDefaultTares={handleResetDefaultTares}
             bottleScaleMode={bottleScaleMode}
             bottleScaleWeightG={bottleScaleWeightG}
             bottleScaleResult={bottleScaleResult}
             usualNowHint={usualNowHint}
-            onToggleBottleScaleMode={handleToggleBottleScaleMode}
+            onSetBottleScaleMode={handleSetBottleScaleMode}
+            onApplyScaleSuggestion={handleApplyBottleScaleSuggestion}
+            onUseRawAsVolume={handleUseBottleRawAsVolume}
             onOptInCarryOver={() => {
               setBottleScaleMode(false);
+              setEditingTaresField((cur) => (cur === 'bottle' ? null : cur));
               setUsingCarryOver(true);
               setAddedFreshMl(0);
               setExpiredConfirmed(false);
@@ -649,7 +695,12 @@ export function LogFeedPage({
             }}
             onConfirmExpiredCarryOver={() => setExpiredConfirmed(true)}
             onStepBottleScaleG={(deltaG) =>
-              setBottleScaleWeightG((v) => String(Math.max(0, (Number(v) || 0) + deltaG)))
+              setBottleScaleWeightG((v) => {
+                if (!v.trim()) {
+                  return String(Math.ceil(selectedTare?.tareGrams ?? 160) + Math.max(0, deltaG));
+                }
+                return String(Math.max(0, (Number(v) || 0) + deltaG));
+              })
             }
             onChangeBottleScaleWeightG={setBottleScaleWeightG}
             onStepAddedFreshMl={(deltaMl) =>
@@ -690,15 +741,35 @@ export function LogFeedPage({
             timeZone={child?.timezone}
             previewPO={previewPO}
             previewDigested={previewDigested}
+            bottleTares={bottleTares}
             selectedTare={selectedTare}
+            editingTares={editingTaresField === 'leftover'}
+            draftGlassG={draftGlassG}
+            draftPlasticG={draftPlasticG}
+            savingTares={replaceTaresMut.isPending}
+            onToggleEditingTares={() =>
+              setEditingTaresField((cur) => (cur === 'leftover' ? null : 'leftover'))
+            }
+            onSelectTare={handleSelectTare}
+            onChangeDraftGlassG={setDraftGlassG}
+            onChangeDraftPlasticG={setDraftPlasticG}
+            onSaveTares={() => void handleSaveTares()}
+            onResetDefaultTares={handleResetDefaultTares}
             bottleScalePending={Boolean(bottleScaleMode && !usingCarryOver && bottleScaleResult?.status !== 'ok')}
             bottleTareGrams={selectedTare?.tareGrams ?? null}
             scaleMode={scaleMode}
             scaleWeightG={scaleWeightG}
             scaleResult={scaleResult}
-            onToggleScaleMode={handleToggleScaleMode}
+            onSetScaleMode={handleSetScaleMode}
+            onApplyScaleSuggestion={handleApplyLeftoverScaleSuggestion}
+            onUseRawAsVolume={handleUseLeftoverRawAsVolume}
             onStepScaleG={(deltaG) =>
-              setScaleWeightG((v) => String(Math.max(0, (Number(v) || 0) + deltaG)))
+              setScaleWeightG((v) => {
+                if (!v.trim()) {
+                  return String(Math.ceil(selectedTare?.tareGrams ?? 160) + Math.max(0, deltaG));
+                }
+                return String(Math.max(0, (Number(v) || 0) + deltaG));
+              })
             }
             onChangeScaleWeightG={setScaleWeightG}
             onStepNotFinishedMl={(deltaMl) =>

@@ -11,13 +11,16 @@ import {
 } from '../../lib/format';
 import {
   computeDynamicBottlePresets,
+  findAlternateTaresForBelowTare,
+  findBottleScaleSuggestions,
   formatLogInputVal,
   TOPUP_PRESETS,
   useClearOnTypeInput,
   type TareDiffResult,
 } from './logMath';
+import { ScaleTarePanel, type ScaleTarePanelProps } from './BottleMaterialBar';
 
-interface BottleAmountFieldProps {
+interface BottleAmountFieldProps extends ScaleTarePanelProps {
   volUnit: VolUnit;
   bottleMl: number;
   addedFreshMl: number;
@@ -31,12 +34,13 @@ interface BottleAmountFieldProps {
   carryOverExpiredForStart: boolean;
   expiredConfirmed: boolean;
   quickFinishPending?: boolean;
-  selectedTare: BottleTare | null;
   bottleScaleMode: boolean;
   bottleScaleWeightG: string;
   bottleScaleResult: TareDiffResult | null;
   usualNowHint: HourlyIntakeBucket | null;
-  onToggleBottleScaleMode: () => void;
+  onSetBottleScaleMode: (enabled: boolean) => void;
+  onApplyScaleSuggestion: (tareLabel: string, grossWeightG: string) => void;
+  onUseRawAsVolume: (raw: string) => void;
   onOptInCarryOver: () => void;
   onQuickFinishCarryOver: (offsetMin: number) => void;
   onDismissCarryOver: () => void;
@@ -64,12 +68,25 @@ export function BottleAmountField({
   carryOverExpiredForStart,
   expiredConfirmed,
   quickFinishPending = false,
+  bottleTares,
   selectedTare,
+  editingTares,
+  draftGlassG,
+  draftPlasticG,
+  savingTares,
+  onToggleEditingTares,
+  onSelectTare,
+  onChangeDraftGlassG,
+  onChangeDraftPlasticG,
+  onSaveTares,
+  onResetDefaultTares,
   bottleScaleMode,
   bottleScaleWeightG,
   bottleScaleResult,
   usualNowHint,
-  onToggleBottleScaleMode,
+  onSetBottleScaleMode,
+  onApplyScaleSuggestion,
+  onUseRawAsVolume,
   onOptInCarryOver,
   onQuickFinishCarryOver,
   onDismissCarryOver,
@@ -123,44 +140,70 @@ export function BottleAmountField({
     fallbackPlaceholder
   );
 
+  const unitLabel = formatVolUnitLabel(volUnit);
+  const altTares =
+    bottleScaleMode && !usingCarryOver && bottleScaleResult?.status === 'below_tare'
+      ? findAlternateTaresForBelowTare(bottleScaleWeightG, selectedTare?.label ?? null, bottleTares)
+      : [];
+  const bottleSuggestions =
+    !bottleScaleMode && !usingCarryOver && volUnit === 'ml'
+      ? findBottleScaleSuggestions(bottleMl, defaultBottleMl, bottleTares, selectedTare?.label)
+      : [];
+  const rawBottleNum = Number(bottleScaleWeightG);
+  const canUseBottleRawAsVol = bottleScaleWeightG.trim() !== '' && Number.isFinite(rawBottleNum) && rawBottleNum > 0;
+
   return (
     <div className="log-field">
       <div className="log-field-head">
-        <label className="log-label" htmlFor="input-bottle-ml">
-          <span>
-            {usingCarryOver
-              ? 'Fresh Milk Added'
-              : bottleScaleMode
-                ? `Amount in Bottle + ${selectedTare?.label ?? 'Bottle'}`
-                : 'Amount in Bottle'}
-          </span>{' '}
-          <span className="log-unit">
-            ({bottleScaleMode && !usingCarryOver ? 'g' : formatVolUnitLabel(volUnit)})
-          </span>
-        </label>
-        <div className="log-nf-head-right">
+        <div className="log-field-head-left">
+          <label className="log-label" htmlFor="input-bottle-ml">
+            <span>
+              {usingCarryOver
+                ? 'Fresh Milk Added'
+                : bottleScaleMode
+                  ? 'Bottle on scale'
+                  : 'Amount in Bottle'}
+            </span>{' '}
+            <span className="log-unit">
+              ({bottleScaleMode && !usingCarryOver ? 'g' : unitLabel})
+            </span>
+          </label>
           <span className="log-sticky-badge">
             {usingCarryOver
               ? 'Top-up'
               : initialBottleMl && initialBottleMl > 0
-                ? `Suggested ${formatLogInputVal(initialBottleMl, volUnit)} ${formatVolUnitLabel(volUnit)}`
-                : `Default ${formatLogInputVal(defaultBottleMl, volUnit)} ${formatVolUnitLabel(volUnit)}`}
+                ? `Suggested ${formatLogInputVal(initialBottleMl, volUnit)} ${unitLabel}`
+                : `Default ${formatLogInputVal(defaultBottleMl, volUnit)} ${unitLabel}`}
           </span>
-          {!usingCarryOver && selectedTare && (
+        </div>
+        {!usingCarryOver && selectedTare && (
+          <div className="log-mode-seg" role="group" aria-label="Amount in Bottle input mode">
             <button
               type="button"
-              className={bottleScaleMode ? 'log-scale-toggle active' : 'log-scale-toggle'}
-              aria-pressed={bottleScaleMode}
-              aria-label="Include bottle weight in Amount in Bottle"
+              className={!bottleScaleMode ? 'log-mode-seg-btn active' : 'log-mode-seg-btn'}
+              aria-pressed={!bottleScaleMode}
               onClick={() => {
+                if (!bottleScaleMode) return;
                 bottleInput.resetDraft();
-                onToggleBottleScaleMode();
+                onSetBottleScaleMode(false);
               }}
             >
-              {bottleScaleMode ? `Incl. ${selectedTare.label} (g) ×` : '+ Bottle (g)'}
+              {unitLabel}
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              className={bottleScaleMode ? 'log-mode-seg-btn active' : 'log-mode-seg-btn'}
+              aria-pressed={bottleScaleMode}
+              onClick={() => {
+                if (bottleScaleMode) return;
+                bottleInput.resetDraft();
+                onSetBottleScaleMode(true);
+              }}
+            >
+              Scale (g)
+            </button>
+          </div>
+        )}
       </div>
 
       {hasOfferableCarryOver && pendingCarryOver && !usingCarryOver && (
@@ -372,19 +415,105 @@ export function BottleAmountField({
       </div>
 
       {bottleScaleMode && !usingCarryOver ? (
-        <div className="log-scale-bar">
-          <div className="log-scale-meta">
-            <span className="log-scale-readout">
-              {bottleScaleResult?.status === 'ok'
-                ? `${bottleScaleWeightG}g − ${selectedTare?.tareGrams}g = ${bottleScaleResult.ml} mL milk`
+        <div className="log-scale-panel">
+          <div
+            className={
+              bottleScaleResult?.status === 'ok'
+                ? 'log-scale-readout is-ok'
                 : bottleScaleResult?.status === 'below_tare'
-                  ? `Weight is below empty ${selectedTare?.label ?? 'bottle'} tare (${selectedTare?.tareGrams}g)`
-                  : `Enter gross scale weight (g) incl. ${selectedTare?.label ?? 'bottle'}`}
-            </span>
+                  ? 'log-scale-readout is-error'
+                  : 'log-scale-readout'
+            }
+            aria-live="polite"
+          >
+            {bottleScaleResult?.status === 'ok' && selectedTare ? (
+              <>
+                {bottleScaleWeightG}g − {selectedTare.tareGrams}g {selectedTare.label} ={' '}
+                <strong>
+                  {volUnit === 'oz'
+                    ? `${formatVol(bottleScaleResult.ml, 'oz')} (${bottleScaleResult.ml} mL)`
+                    : `${bottleScaleResult.ml} mL`}{' '}
+                  milk
+                </strong>
+              </>
+            ) : bottleScaleResult?.status === 'below_tare' && selectedTare ? (
+              <>
+                {bottleScaleWeightG}g is less than an empty {selectedTare.label} bottle (
+                {selectedTare.tareGrams}g).
+              </>
+            ) : selectedTare ? (
+              <>
+                Place full {selectedTare.label} bottle on scale (empty = {selectedTare.tareGrams}g)
+              </>
+            ) : null}
           </div>
+
+          {bottleScaleResult?.status === 'below_tare' && (altTares.length > 0 || canUseBottleRawAsVol) && (
+            <div className="log-scale-recovery">
+              {altTares.map((alt) => (
+                <button
+                  key={alt.tare.id}
+                  type="button"
+                  className="log-scale-recovery-btn"
+                  onClick={() => onSelectTare(alt.tare.label)}
+                >
+                  Switch to {alt.tare.label} ({alt.tare.tareGrams}g) →{' '}
+                  {volUnit === 'oz' ? formatVol(alt.resultMl, 'oz') : `${alt.resultMl} mL`}
+                </button>
+              ))}
+              {canUseBottleRawAsVol && (
+                <button
+                  type="button"
+                  className="log-scale-recovery-btn"
+                  onClick={() => {
+                    bottleInput.resetDraft();
+                    onUseRawAsVolume(bottleScaleWeightG);
+                  }}
+                >
+                  Use {bottleScaleWeightG} {unitLabel} as milk instead
+                </button>
+              )}
+            </div>
+          )}
+
+          <ScaleTarePanel
+            bottleTares={bottleTares}
+            selectedTare={selectedTare}
+            editingTares={editingTares}
+            draftGlassG={draftGlassG}
+            draftPlasticG={draftPlasticG}
+            savingTares={savingTares}
+            onToggleEditingTares={onToggleEditingTares}
+            onSelectTare={onSelectTare}
+            onChangeDraftGlassG={onChangeDraftGlassG}
+            onChangeDraftPlasticG={onChangeDraftPlasticG}
+            onSaveTares={onSaveTares}
+            onResetDefaultTares={onResetDefaultTares}
+          />
         </div>
       ) : (
-        <div className="log-chips log-chips-tight">
+        <>
+          {bottleSuggestions.length > 0 && (
+            <div className="log-scale-hint-banner" role="status">
+              <span className="log-scale-hint-text">Weighed in a bottle?</span>
+              <div className="log-scale-recovery">
+                {bottleSuggestions.map((s) => (
+                  <button
+                    key={s.tare.id}
+                    type="button"
+                    className="log-scale-recovery-btn"
+                    onClick={() => {
+                      bottleInput.resetDraft();
+                      onApplyScaleSuggestion(s.tare.label, String(bottleMl));
+                    }}
+                  >
+                    Subtract {s.tare.label} ({s.tare.tareGrams}g) → {s.resultMl} mL milk
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="log-chips log-chips-tight">
           {(usingCarryOver
             ? TOPUP_PRESETS[volUnit]
             : computeDynamicBottlePresets(
@@ -429,7 +558,8 @@ export function BottleAmountField({
                 Top to {formatLogInputVal(defaultBottleMl, volUnit)}
               </button>
             )}
-        </div>
+          </div>
+        </>
       )}
       {!usingCarryOver && usualNowHint && (
         <p className="log-usual-hint">

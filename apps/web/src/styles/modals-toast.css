@@ -99,23 +99,12 @@
   flex-wrap: wrap;
 }
 
-.modal-field-head .log-scale-toggle {
-  min-height: 36px;
-}
-
 .modal-body .log-divider {
   margin: 2px 0;
 }
 
-.modal-body .log-bottle-material-bar {
-  gap: 8px;
-}
-
-.modal-body .log-scale-bar,
-.modal-body .log-scale-bar.is-warn {
-  padding: 2px 0 0;
-  background: transparent;
-  border: none;
+.modal-body .log-scale-panel {
+  margin-top: 2px;
 }
 
 .modal-input {
@@ -146,11 +135,6 @@
 }
 
 @media (pointer: coarse), (max-width: 640px) {
-  .modal-field-head .log-scale-toggle,
-  .modal-body .log-bottle-material-seg .log-seg-btn,
-  .modal-body .log-scale-edit-btn {
-    min-height: 40px;
-  }
   .modal-actions-right .btn-secondary,
   .modal-actions-right .btn-primary {
     min-height: 44px;

@@ -1,8 +1,16 @@
-import { CARRYOVER_WINDOW_MS, type BottleTare, type LeftoverAction, type StickyLeftoverAction } from '@po/shared';
+import { CARRYOVER_WINDOW_MS, type LeftoverAction, type StickyLeftoverAction } from '@po/shared';
 import { formatClockTime, formatVol, formatVolUnitLabel, logOzToMl, type VolUnit } from '../../lib/format';
-import { formatLogInputVal, NF_PRESETS, useClearOnTypeInput, type TareDiffResult } from './logMath';
+import {
+  findAlternateTaresForBelowTare,
+  findLeftoverScaleSuggestions,
+  formatLogInputVal,
+  NF_PRESETS,
+  useClearOnTypeInput,
+  type TareDiffResult,
+} from './logMath';
+import { ScaleTarePanel, type ScaleTarePanelProps } from './BottleMaterialBar';
 
-interface LeftoverFieldProps {
+interface LeftoverFieldProps extends ScaleTarePanelProps {
   volUnit: VolUnit;
   activeTotalBottleMl: number;
   notFinishedMl: number;
@@ -14,13 +22,14 @@ interface LeftoverFieldProps {
   timeZone?: string;
   previewPO: number;
   previewDigested: number;
-  selectedTare: BottleTare | null;
   bottleScalePending?: boolean;
   bottleTareGrams?: number | null;
   scaleMode: boolean;
   scaleWeightG: string;
   scaleResult: TareDiffResult | null;
-  onToggleScaleMode: () => void;
+  onSetScaleMode: (enabled: boolean) => void;
+  onApplyScaleSuggestion: (tareLabel: string, grossWeightG: string) => void;
+  onUseRawAsVolume: (raw: string) => void;
   onStepScaleG: (deltaG: number) => void;
   onChangeScaleWeightG: (raw: string) => void;
   onStepNotFinishedMl: (deltaMl: number) => void;
@@ -41,13 +50,26 @@ export function LeftoverField({
   timeZone,
   previewPO,
   previewDigested,
+  bottleTares,
   selectedTare,
+  editingTares,
+  draftGlassG,
+  draftPlasticG,
+  savingTares,
+  onToggleEditingTares,
+  onSelectTare,
+  onChangeDraftGlassG,
+  onChangeDraftPlasticG,
+  onSaveTares,
+  onResetDefaultTares,
   bottleScalePending = false,
   bottleTareGrams = null,
   scaleMode,
   scaleWeightG,
   scaleResult,
-  onToggleScaleMode,
+  onSetScaleMode,
+  onApplyScaleSuggestion,
+  onUseRawAsVolume,
   onStepScaleG,
   onChangeScaleWeightG,
   onStepNotFinishedMl,
@@ -93,39 +115,62 @@ export function LeftoverField({
         onChangeNotFinishedFromInput(0, '0');
       }
     },
-    '0'
+    scaleMode ? `e.g. ${Math.round((selectedTare?.tareGrams ?? 160) + 20)}` : '0'
   );
+
+  const unitLabel = formatVolUnitLabel(volUnit);
+  const altTares =
+    scaleMode && scaleResult?.status === 'below_tare'
+      ? findAlternateTaresForBelowTare(scaleWeightG, selectedTare?.label ?? null, bottleTares)
+      : [];
+  const rawNfNum = Number(scaleWeightG);
+  const canUseNfRawAsVol = scaleWeightG.trim() !== '' && Number.isFinite(rawNfNum) && rawNfNum >= 0;
+  const leftoverExceedsBottle =
+    !scaleMode && volUnit === 'ml' && activeTotalBottleMl > 0 && notFinishedMl > activeTotalBottleMl + 0.5;
+  const leftoverSuggestions = leftoverExceedsBottle
+    ? findLeftoverScaleSuggestions(notFinishedMl, activeTotalBottleMl, bottleTares, selectedTare?.label)
+    : [];
 
   return (
     <div className="log-field">
       <div className="log-field-head">
-        <label className="log-label" htmlFor="input-not-finished">
-          <span>
-            {scaleMode
-              ? `Amount Not Finished + ${selectedTare?.label ?? 'Bottle'}`
-              : 'Amount Not Finished'}
-          </span>{' '}
-          <span className="log-unit">({scaleMode ? 'g' : formatVolUnitLabel(volUnit)})</span>
-        </label>
-        <div className="log-nf-head-right">
+        <div className="log-field-head-left">
+          <label className="log-label" htmlFor="input-not-finished">
+            <span>{scaleMode ? 'Leftover bottle on scale' : 'Amount Not Finished'}</span>{' '}
+            <span className="log-unit">({scaleMode ? 'g' : unitLabel})</span>
+          </label>
           <span className="log-field-badge">
             of {bottleScalePending ? '—' : formatVol(activeTotalBottleMl, volUnit)}
           </span>
-          {selectedTare && (
+        </div>
+        {selectedTare && (
+          <div className="log-mode-seg" role="group" aria-label="Amount Not Finished input mode">
             <button
               type="button"
-              className={scaleMode ? 'log-scale-toggle active' : 'log-scale-toggle'}
-              aria-pressed={scaleMode}
-              aria-label="Include bottle weight in Amount Not Finished"
+              className={!scaleMode ? 'log-mode-seg-btn active' : 'log-mode-seg-btn'}
+              aria-pressed={!scaleMode}
               onClick={() => {
+                if (!scaleMode) return;
                 nfInput.resetDraft();
-                onToggleScaleMode();
+                onSetScaleMode(false);
               }}
             >
-              {scaleMode ? `Incl. ${selectedTare.label} (g) ×` : '+ Bottle (g)'}
+              {unitLabel}
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              className={scaleMode ? 'log-mode-seg-btn active' : 'log-mode-seg-btn'}
+              aria-pressed={scaleMode}
+              onClick={() => {
+                if (scaleMode) return;
+                nfInput.resetDraft();
+                onSetScaleMode(true);
+              }}
+            >
+              Scale (g)
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="log-num-row">
@@ -173,48 +218,142 @@ export function LeftoverField({
       </div>
 
       {!scaleMode ? (
-        <div className="log-chips">
-          {NF_PRESETS[volUnit]
-            .filter((preset) => {
-              if (preset === 0) return true;
-              const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
-              return activeTotalBottleMl <= 0 || ml <= activeTotalBottleMl + 0.5;
-            })
-            .map((preset) => {
-            const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
-            const active = Math.abs(notFinishedMl - ml) < 0.2;
-            return (
-              <button
-                key={preset}
-                type="button"
-                className={[
-                  'log-chip',
-                  preset === 0 ? 'log-chip-good' : '',
-                  active ? 'active' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                onClick={() => {
-                  nfInput.resetDraft();
-                  onSelectNotFinishedPreset(ml, preset);
-                }}
-              >
-                {preset === 0 ? '0 · All Finished' : preset}
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="log-scale-bar">
-          <div className="log-scale-meta">
-            <span className="log-scale-readout">
-              {scaleResult?.status === 'ok'
-                ? `${scaleWeightG}g − ${selectedTare?.tareGrams}g = ${scaleResult.ml} mL left`
-                : scaleResult?.status === 'below_tare'
-                  ? `Weight is below empty ${selectedTare?.label ?? 'bottle'} tare (${selectedTare?.tareGrams}g)`
-                  : `Enter gross scale weight (g) incl. ${selectedTare?.label ?? 'bottle'}`}
-            </span>
+        <>
+          {leftoverExceedsBottle && (
+            <div className="log-scale-hint-banner is-warn" role="status">
+              <span className="log-scale-hint-text">
+                {leftoverSuggestions.length > 0
+                  ? `${formatVol(notFinishedMl, 'ml')} is more than the ${formatVol(activeTotalBottleMl, 'ml')} bottle — weighed on a scale?`
+                  : `${formatVol(notFinishedMl, 'ml')} is more than the ${formatVol(activeTotalBottleMl, 'ml')} bottle.`}
+              </span>
+              {leftoverSuggestions.length > 0 && (
+                <div className="log-scale-recovery">
+                  {leftoverSuggestions.map((s) => (
+                    <button
+                      key={s.tare.id}
+                      type="button"
+                      className="log-scale-recovery-btn"
+                      onClick={() => {
+                        nfInput.resetDraft();
+                        onApplyScaleSuggestion(s.tare.label, String(notFinishedMl));
+                      }}
+                    >
+                      Subtract {s.tare.label} ({s.tare.tareGrams}g) → {s.resultMl} mL left
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <div className="log-chips">
+            {NF_PRESETS[volUnit]
+              .filter((preset) => {
+                if (preset === 0) return true;
+                const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
+                return activeTotalBottleMl <= 0 || ml <= activeTotalBottleMl + 0.5;
+              })
+              .map((preset) => {
+                const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
+                const active = Math.abs(notFinishedMl - ml) < 0.2;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={[
+                      'log-chip',
+                      preset === 0 ? 'log-chip-good' : '',
+                      active ? 'active' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    onClick={() => {
+                      nfInput.resetDraft();
+                      onSelectNotFinishedPreset(ml, preset);
+                    }}
+                  >
+                    {preset === 0 ? '0 · All Finished' : preset}
+                  </button>
+                );
+              })}
           </div>
+        </>
+      ) : (
+        <div className="log-scale-panel">
+          <div
+            className={
+              scaleResult?.status === 'ok'
+                ? 'log-scale-readout is-ok'
+                : scaleResult?.status === 'below_tare'
+                  ? 'log-scale-readout is-error'
+                  : 'log-scale-readout'
+            }
+            aria-live="polite"
+          >
+            {scaleResult?.status === 'ok' && selectedTare ? (
+              <>
+                {scaleWeightG}g − {selectedTare.tareGrams}g {selectedTare.label} ={' '}
+                <strong>
+                  {volUnit === 'oz'
+                    ? `${formatVol(scaleResult.ml, 'oz')} (${scaleResult.ml} mL)`
+                    : `${scaleResult.ml} mL`}{' '}
+                  left
+                </strong>
+                {scaleResult.ml === 0 && rawNfNum < selectedTare.tareGrams ? ' (empty bottle)' : ''}
+              </>
+            ) : scaleResult?.status === 'below_tare' && selectedTare ? (
+              <>
+                {scaleWeightG}g is less than an empty {selectedTare.label} bottle (
+                {selectedTare.tareGrams}g).
+              </>
+            ) : selectedTare ? (
+              <>
+                Place leftover {selectedTare.label} bottle on scale (empty = {selectedTare.tareGrams}g)
+              </>
+            ) : null}
+          </div>
+
+          {scaleResult?.status === 'below_tare' && (altTares.length > 0 || canUseNfRawAsVol) && (
+            <div className="log-scale-recovery">
+              {altTares.map((alt) => (
+                <button
+                  key={alt.tare.id}
+                  type="button"
+                  className="log-scale-recovery-btn"
+                  onClick={() => onSelectTare(alt.tare.label)}
+                >
+                  Switch to {alt.tare.label} ({alt.tare.tareGrams}g) →{' '}
+                  {volUnit === 'oz' ? formatVol(alt.resultMl, 'oz') : `${alt.resultMl} mL`}
+                </button>
+              ))}
+              {canUseNfRawAsVol && (
+                <button
+                  type="button"
+                  className="log-scale-recovery-btn"
+                  onClick={() => {
+                    nfInput.resetDraft();
+                    onUseRawAsVolume(scaleWeightG);
+                  }}
+                >
+                  Use {scaleWeightG} {unitLabel} as milk instead
+                </button>
+              )}
+            </div>
+          )}
+
+          <ScaleTarePanel
+            bottleTares={bottleTares}
+            selectedTare={selectedTare}
+            editingTares={editingTares}
+            draftGlassG={draftGlassG}
+            draftPlasticG={draftPlasticG}
+            savingTares={savingTares}
+            onToggleEditingTares={onToggleEditingTares}
+            onSelectTare={onSelectTare}
+            onChangeDraftGlassG={onChangeDraftGlassG}
+            onChangeDraftPlasticG={onChangeDraftPlasticG}
+            onSaveTares={onSaveTares}
+            onResetDefaultTares={onResetDefaultTares}
+          />
         </div>
       )}
 

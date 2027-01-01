@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState, type ChangeEvent } from 'react';
+import type { BottleTare } from '@po/shared';
 import {
   formatClockTime,
   formatDurationMs,
@@ -111,6 +112,83 @@ export function computeTareDiff(
   }
   const clampedMl = diff <= 0 ? 0 : roundClean(diff, 1);
   return { status: 'ok', ml: clampedMl };
+}
+
+export interface ScaleWeightSuggestion {
+  tare: BottleTare;
+  resultMl: number;
+}
+
+export function findLeftoverScaleSuggestions(
+  enteredMl: number,
+  totalBottleMl: number,
+  tares: BottleTare[],
+  preferredLabel?: string | null
+): ScaleWeightSuggestion[] {
+  if (!Number.isFinite(enteredMl) || totalBottleMl <= 0 || enteredMl <= totalBottleMl + 0.5) {
+    return [];
+  }
+  const matches: ScaleWeightSuggestion[] = [];
+  for (const tare of tares) {
+    if (enteredMl < tare.tareGrams - SCALE_EMPTY_TOLERANCE_G) continue;
+    const resultMl = enteredMl <= tare.tareGrams ? 0 : roundClean(enteredMl - tare.tareGrams, 1);
+    if (resultMl <= totalBottleMl + 0.5) {
+      matches.push({ tare, resultMl });
+    }
+  }
+  matches.sort((a, b) => {
+    const aPref = a.tare.label === preferredLabel ? 0 : 1;
+    const bPref = b.tare.label === preferredLabel ? 0 : 1;
+    if (aPref !== bPref) return aPref - bPref;
+    return a.resultMl - b.resultMl;
+  });
+  return matches;
+}
+
+export function findBottleScaleSuggestions(
+  enteredMl: number,
+  defaultBottleMl: number,
+  tares: BottleTare[],
+  preferredLabel?: string | null
+): ScaleWeightSuggestion[] {
+  if (!Number.isFinite(enteredMl) || enteredMl < Math.max(defaultBottleMl * 1.6, 185)) {
+    return [];
+  }
+  const matches: ScaleWeightSuggestion[] = [];
+  for (const tare of tares) {
+    if (tare.tareGrams < 100) continue;
+    if (enteredMl < tare.tareGrams + 30) continue;
+    const resultMl = roundClean(enteredMl - tare.tareGrams, 1);
+    if (resultMl >= 20 && resultMl <= 240) {
+      matches.push({ tare, resultMl });
+    }
+  }
+  matches.sort((a, b) => {
+    const aPref = a.tare.label === preferredLabel ? 0 : 1;
+    const bPref = b.tare.label === preferredLabel ? 0 : 1;
+    if (aPref !== bPref) return aPref - bPref;
+    return a.resultMl - b.resultMl;
+  });
+  return matches;
+}
+
+export function findAlternateTaresForBelowTare(
+  rawWeight: string,
+  currentTareLabel: string | null,
+  tares: BottleTare[]
+): ScaleWeightSuggestion[] {
+  if (!rawWeight.trim()) return [];
+  const gross = Number(rawWeight);
+  if (!Number.isFinite(gross)) return [];
+  const matches: ScaleWeightSuggestion[] = [];
+  for (const tare of tares) {
+    if (tare.label === currentTareLabel) continue;
+    if (gross < tare.tareGrams - SCALE_EMPTY_TOLERANCE_G) continue;
+    const resultMl = gross <= tare.tareGrams ? 0 : roundClean(gross - tare.tareGrams, 1);
+    matches.push({ tare, resultMl });
+  }
+  matches.sort((a, b) => a.resultMl - b.resultMl);
+  return matches;
 }
 
 export function resolveFeedStart(

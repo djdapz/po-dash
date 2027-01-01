@@ -140,32 +140,39 @@ test('shows resolved time preview, preserves entered scale weight, and wraps cha
   await page.getByRole('button', { name: '30m', exact: true }).click();
   await expect(page.locator('.log-time-preview')).toContainText(/\d{1,2}:\d{2}\s[AP]M \(30m ago(?: · [A-Z][a-z]{2}\s\d{1,2})?\)/);
 
-  // First-class Glass/Plastic selector + 1-click bottle weight on BOTH fields
-  const materialGroup = page.getByRole('group', { name: 'Bottle material' });
-  await expect(materialGroup.getByRole('button', { name: /Glass · 160g/ })).toBeVisible();
-  await expect(materialGroup.getByRole('button', { name: /Plastic · 54.54g/ })).toBeVisible();
+  // Zero scale clutter by default: no top-level Bottle material bar
+  await expect(page.getByRole('group', { name: 'Bottle material' })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Empty bottle weight' })).toHaveCount(0);
+
+  const bottleMode = page.getByRole('group', { name: 'Amount in Bottle input mode' });
+  const nfMode = page.getByRole('group', { name: 'Amount Not Finished input mode' });
 
   const bottleInput = page.locator('#input-bottle-ml');
   await bottleInput.fill('280');
-  await page.getByRole('button', { name: 'Include bottle weight in Amount in Bottle' }).click();
+  await bottleMode.getByRole('button', { name: 'Scale (g)' }).click();
   await expect(bottleInput).toHaveValue('280');
-  await expect(page.getByText('280g − 160g = 120 mL milk')).toBeVisible();
+  await expect(page.getByText('280g − 160g Glass = 120 mL milk')).toBeVisible();
 
-  // Typing 178 before toggling leftover bottle weight preserves 178 and toggling off/on retains it
+  // Inline empty bottle picker appears only when Scale (g) is active
+  const materialGroup = page.getByRole('group', { name: 'Empty bottle weight' }).first();
+  await expect(materialGroup.getByRole('button', { name: /Glass · 160g/ })).toBeVisible();
+  await expect(materialGroup.getByRole('button', { name: /Plastic · 54.54g/ })).toBeVisible();
+
+  // Typing 178 before switching leftover to Scale (g) preserves 178 and toggling off/on retains it
   const nfInput = page.locator('#input-not-finished');
   await nfInput.fill('178');
-  await page.getByRole('button', { name: 'Include bottle weight in Amount Not Finished' }).click();
+  await nfMode.getByRole('button', { name: 'Scale (g)' }).click();
   await expect(nfInput).toHaveValue('178');
-  await expect(page.getByText('178g − 160g = 18 mL left')).toBeVisible();
-  await page.getByRole('button', { name: 'Include bottle weight in Amount Not Finished' }).click();
+  await expect(page.getByText('178g − 160g Glass = 18 mL left')).toBeVisible();
+  await nfMode.getByRole('button', { name: 'mL' }).click();
   await expect(nfInput).toHaveValue('18');
-  await page.getByRole('button', { name: 'Include bottle weight in Amount Not Finished' }).click();
+  await nfMode.getByRole('button', { name: 'Scale (g)' }).click();
   await expect(nfInput).toHaveValue('178');
 
   // Switching bottle material recalculates both fields live
   await materialGroup.getByRole('button', { name: /Plastic/ }).click();
-  await expect(page.getByText('280g − 54.54g = 225.5 mL milk')).toBeVisible();
-  await expect(page.getByText('178g − 54.54g = 123.5 mL left')).toBeVisible();
+  await expect(page.getByText('280g − 54.54g Plastic = 225.5 mL milk')).toBeVisible();
+  await expect(page.getByText('178g − 54.54g Plastic = 123.5 mL left')).toBeVisible();
   await materialGroup.getByRole('button', { name: /Glass/ }).click();
 
   // Log the feed (120 mL - 18 mL = 102 mL digested) and confirm Dashboard renders scroller
@@ -256,22 +263,23 @@ test('uses >= 16px input font-size on 390px mobile and supports scale tare in Ed
     expect(px, `${selector} font-size`).toBeGreaterThanOrEqual(16);
   }
 
-  const materialGroup = dialog.getByRole('group', { name: 'Bottle material' });
-  await expect(materialGroup.getByRole('button', { name: /Glass · 160g/ })).toBeVisible();
-  await materialGroup.getByRole('button', { name: /Glass/ }).click();
+  // No top-level Bottle material bar inside Edit Feed modal before enabling Scale (g)
+  await expect(dialog.getByRole('group', { name: 'Bottle material' })).toHaveCount(0);
+  await expect(dialog.getByRole('group', { name: 'Empty bottle weight' })).toHaveCount(0);
 
-  // Type gross weights and toggle bottle weight on both Bottle and Not Finished
+  // Type gross weights and switch to Scale (g) on both Bottle and Not Finished
   const editBottle = dialog.locator('#edit-bottle-ml');
   await editBottle.fill('280');
-  await dialog.getByRole('button', { name: 'Include bottle weight in Bottle' }).click();
+  await dialog.getByRole('group', { name: 'Bottle input mode' }).getByRole('button', { name: 'Scale (g)' }).click();
   await expect(editBottle).toHaveValue('280');
-  await expect(dialog.getByText('280g − 160g = 120 mL milk')).toBeVisible();
+  await expect(dialog.getByText('280g − 160g Glass = 120 mL milk')).toBeVisible();
+  await expect(dialog.getByRole('group', { name: 'Empty bottle weight' }).first().getByRole('button', { name: /Glass · 160g/ })).toBeVisible();
 
   const editLeftover = dialog.locator('#edit-leftover-ml');
   await editLeftover.fill('178');
-  await dialog.getByRole('button', { name: 'Include bottle weight in Not Finished' }).click();
+  await dialog.getByRole('group', { name: 'Not Finished input mode' }).getByRole('button', { name: 'Scale (g)' }).click();
   await expect(editLeftover).toHaveValue('178');
-  await expect(dialog.getByText('178g − 160g = 18 mL left')).toBeVisible();
+  await expect(dialog.getByText('178g − 160g Glass = 18 mL left')).toBeVisible();
 
   // Save and verify Dashboard shows 120 - 18 = 102 mL digested
   await dialog.getByRole('button', { name: 'Save changes' }).click();
@@ -316,9 +324,9 @@ test('prefills bottle scale gross weight from active volume and shows honest pen
   await expect(bottleInput).toHaveValue('100');
   await expect(page.locator('.log-preview')).toContainText('PO: 100 mL');
 
-  await page.getByRole('button', { name: 'Include bottle weight in Amount in Bottle' }).click();
+  await page.getByRole('group', { name: 'Amount in Bottle input mode' }).getByRole('button', { name: 'Scale (g)' }).click();
   await expect(bottleInput).toHaveValue('260');
-  await expect(page.getByText('260g − 160g = 100 mL milk')).toBeVisible();
+  await expect(page.getByText('260g − 160g Glass = 100 mL milk')).toBeVisible();
   await expect(page.locator('.log-preview')).toContainText('PO: 100 mL');
   await expect(page.locator('.log-preview')).toContainText('Digested: 100 mL');
 
@@ -326,6 +334,64 @@ test('prefills bottle scale gross weight from active volume and shows honest pen
   await bottleInput.fill('120');
   await expect(page.locator('.log-field-badge')).toHaveText('of —');
   await expect(page.locator('.log-preview')).toContainText('Enter bottle gross weight (> 160g) to calculate PO & Digested');
+  await expect(page.getByText('120g is less than an empty Glass bottle (160g).')).toBeVisible();
+});
+
+test('recovers in 1 tap from forgotten scale mode, wrong bottle material, and volume typed in scale mode', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/log');
+
+  const bottleInput = page.locator('#input-bottle-ml');
+  const nfInput = page.locator('#input-not-finished');
+  await expect(bottleInput).toHaveValue('100');
+
+  // 1. Forgot to switch to Scale (g) on leftover: type 182 in mL mode
+  await nfInput.fill('182');
+  await expect(page.getByText('182 mL is more than the 100 mL bottle — weighed on a scale?')).toBeVisible();
+  const scrollWidthWarn = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(scrollWidthWarn).toBeLessThanOrEqual(390);
+  await page.getByRole('button', { name: 'Subtract Glass (160g) → 22 mL left' }).click();
+  await expect(page.getByText('182g − 160g Glass = 22 mL left')).toBeVisible();
+  await expect(page.locator('.log-preview')).toContainText('PO: 78 mL');
+
+  // 2. Wrong bottle material in Scale (g): type 78 with Glass (160g) selected -> switch to Plastic
+  await nfInput.fill('78');
+  await expect(page.getByText('78g is less than an empty Glass bottle (160g).')).toBeVisible();
+  const scrollWidthScale = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(scrollWidthScale).toBeLessThanOrEqual(390);
+  await page.getByRole('button', { name: 'Switch to Plastic (54.54g) → 23.5 mL' }).click();
+  await expect(page.getByText('78g − 54.54g Plastic = 23.5 mL left')).toBeVisible();
+
+  // Switch back to Glass for next check
+  await page.getByRole('group', { name: 'Empty bottle weight' }).first().getByRole('button', { name: /Glass/ }).click();
+
+  // 3. Volume typed while in Scale (g): type 20 -> Use 20 mL as milk instead
+  await nfInput.fill('20');
+  await expect(page.getByText('20g is less than an empty Glass bottle (160g).')).toBeVisible();
+  await page.getByRole('button', { name: 'Use 20 mL as milk instead' }).click();
+  await expect(nfInput).toHaveValue('20');
+  await expect(page.locator('.log-preview')).toContainText('PO: 80 mL');
+  await expect(page.getByRole('group', { name: 'Empty bottle weight' })).toHaveCount(0);
+
+  // 4. Forgot to switch to Scale (g) on bottle amount: type 280 in mL mode
+  await bottleInput.fill('280');
+  await expect(page.getByText('Weighed in a bottle?')).toBeVisible();
+  await page.getByRole('button', { name: 'Subtract Glass (160g) → 120 mL milk' }).click();
+  await expect(page.getByText('280g − 160g Glass = 120 mL milk')).toBeVisible();
+  await expect(page.locator('.log-preview')).toContainText('PO: 100 mL');
+});
+
+test('uses smart empty-scale placeholder and starts +1 stepper near tare', async ({ page }) => {
+  await page.goto('/#/log');
+  await page.getByRole('group', { name: 'Amount Not Finished input mode' }).getByRole('button', { name: 'Scale (g)' }).click();
+  const nfInput = page.locator('#input-not-finished');
+  await expect(nfInput).toHaveAttribute('placeholder', 'e.g. 180');
+  await expect(nfInput).toHaveValue('');
+
+  // Tapping +1 from empty starts at ceil(160) + 1 = 161g instead of 1g
+  await nfInput.locator('xpath=following-sibling::button').click();
+  await expect(nfInput).toHaveValue('161');
+  await expect(page.getByText('161g − 160g Glass = 1 mL left')).toBeVisible();
 });
 
 test('reconciles expired carryover between Dashboard and Log Feed when back-dating Time Started', async ({ page }) => {
