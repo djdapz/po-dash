@@ -198,16 +198,25 @@ export function CarryOverBanner({
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              className="carryover-action-btn"
-              onClick={() => {
-                setConfirmMode('dump');
-                setActionError(null);
-              }}
-            >
-              Mark dumped
-            </button>
+            <>
+              <button
+                type="button"
+                className="carryover-action-btn"
+                onClick={() => {
+                  setConfirmMode('dump');
+                  setActionError(null);
+                }}
+              >
+                Mark dumped
+              </button>
+              <button
+                type="button"
+                className="carryover-action-btn"
+                onClick={onPartialCarryOver}
+              >
+                Drank earlier →
+              </button>
+            </>
           )}
         </div>
       )}

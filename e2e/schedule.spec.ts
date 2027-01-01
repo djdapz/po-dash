@@ -140,3 +140,55 @@ test('confirms assumed Night Sleep as open bedtime with editable time (never cre
   expect(sleepLogs[0].kind).toBe('night');
   expect(sleepLogs[0].endedAt).toBeNull();
 });
+
+test('leads wake-up with active Feed row before projected Play when feeding time is due', async ({ page }) => {
+  const todayChicago = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Chicago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const onePm = new Date(`${todayChicago}T13:00:00-06:00`);
+  await page.clock.setFixedTime(onePm);
+
+  const wakeRes = await page.request.post('/api/sleep', {
+    data: {
+      kind: 'day_wake',
+      startedAt: new Date(`${todayChicago}T08:00:00-06:00`).toISOString(),
+    },
+  });
+  expect(wakeRes.ok()).toBe(true);
+
+  const feedRes = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(`${todayChicago}T10:00:00-06:00`).toISOString(),
+      bottleMl: 120,
+      notFinishedMl: 0,
+    },
+  });
+  expect(feedRes.ok()).toBe(true);
+
+  const napRes = await page.request.post('/api/sleep', {
+    data: {
+      kind: 'nap',
+      startedAt: new Date(`${todayChicago}T11:30:00-06:00`).toISOString(),
+      endedAt: new Date(`${todayChicago}T12:55:00-06:00`).toISOString(),
+    },
+  });
+  expect(napRes.ok()).toBe(true);
+
+  await page.goto('/');
+  const scheduleCard = page.getByLabel("Today's schedule");
+  await expect(scheduleCard).toBeVisible();
+  await expect(scheduleCard.locator('.sched-tl-row').filter({ hasText: /Due now/ })).toBeVisible();
+
+  // No active "now-play" row ("Awake X of Y") should precede the overdue feed
+  await expect(scheduleCard.locator('.sched-tl-row').filter({ hasText: 'Awake ' })).toHaveCount(0);
+
+  const rows = await scheduleCard.locator('.sched-tl-row').allTextContents();
+  const feedIdx = rows.findIndex((t) => t.includes('Feed') && t.includes('1:00 PM') && /Due now/.test(t));
+  expect(feedIdx).toBeGreaterThanOrEqual(0);
+  const nextRow = rows[feedIdx + 1] ?? '';
+  expect(nextRow).toContain('Play');
+  expect(nextRow).toContain('~1:25 PM');
+});

@@ -270,6 +270,8 @@ export function LogFeedPage({
         parsed > (selectedTare?.tareGrams ?? 0)
       ) {
         setBottleScaleWeightG(raw);
+      } else if (selectedTare && bottleMl > 0) {
+        setBottleScaleWeightG(String(roundClean(bottleMl + selectedTare.tareGrams, 1)));
       }
       setBottleScaleMode(true);
       return;
@@ -336,7 +338,7 @@ export function LogFeedPage({
         parentFeedId: pendingCarryOver.latestFeed.id,
         usedCarryover: true,
         carryoverUsedMl: pendingCarryOver.amountMl,
-        carryoverExpiredOverride: pendingCarryOver.isExpired,
+        carryoverExpiredOverride: carryOverExpiredForStart,
         fortificationKcal: pendingCarryOver.latestFeed.fortificationKcal ?? child.defaultFortificationKcal,
         bottleType: pendingCarryOver.latestFeed.bottleType ?? child.defaultBottleType,
         nippleType: pendingCarryOver.latestFeed.nippleType ?? child.defaultNippleType,
@@ -530,9 +532,14 @@ export function LogFeedPage({
 
       {successInfo && (
         <section className="log-banner log-banner-success" role="status" aria-live="polite">
-          <div className="log-banner-main">
-            <strong>Feed logged!</strong>
-            <span>{successInfo.summary} — saved.</span>
+          <div className="log-banner-head">
+            <div className="log-banner-main">
+              <strong>Feed logged!</strong>
+              <span>{successInfo.summary} — saved.</span>
+            </div>
+            <button type="button" className="log-banner-dismiss" aria-label="Dismiss" onClick={() => setSuccessInfo(null)}>
+              ×
+            </button>
           </div>
           <div className="log-banner-actions">
             <button
@@ -556,7 +563,7 @@ export function LogFeedPage({
               Log Another
             </button>
             <a
-              className="log-banner-link"
+              className="feed-action-btn log-banner-link"
               href="#/"
               onClick={(e) => {
                 e.preventDefault();
@@ -565,9 +572,6 @@ export function LogFeedPage({
             >
               View Dashboard →
             </a>
-            <button type="button" className="log-banner-dismiss" aria-label="Dismiss" onClick={() => setSuccessInfo(null)}>
-              ×
-            </button>
           </div>
         </section>
       )}
@@ -687,6 +691,8 @@ export function LogFeedPage({
             previewPO={previewPO}
             previewDigested={previewDigested}
             selectedTare={selectedTare}
+            bottleScalePending={Boolean(bottleScaleMode && !usingCarryOver && bottleScaleResult?.status !== 'ok')}
+            bottleTareGrams={selectedTare?.tareGrams ?? null}
             scaleMode={scaleMode}
             scaleWeightG={scaleWeightG}
             scaleResult={scaleResult}
@@ -767,19 +773,17 @@ export function LogFeedPage({
 
         <div className="log-submit-wrap">
           {justSubmitted ? (
-            <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+            <div className="log-submit-row">
               <button
                 type="submit"
-                className="log-submit-btn"
-                style={{ flex: '0 0 auto', padding: '0 14px' }}
+                className="log-submit-btn log-submit-btn-compact"
                 disabled
               >
                 <span>Feed Logged ✓</span>
               </button>
               <button
                 type="button"
-                className="log-submit-btn"
-                style={{ flex: 1 }}
+                className="log-submit-btn log-submit-btn-fill"
                 onClick={() => onNavigate('dashboard')}
               >
                 <span>Back to Dashboard →</span>

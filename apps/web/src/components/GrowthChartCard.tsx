@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import '../styles/hero-charts.css';
 import type { ChartConfiguration, LegendItem, TooltipItem } from 'chart.js';
 import {
@@ -89,10 +89,8 @@ export function GrowthChartCard({
   const [editingOrigDateKey, setEditingOrigDateKey] = useState<string | null>(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const loggerRef = useRef<HTMLFormElement | null>(null);
 
-  // Logger form state
-  const [inputUnit, setInputUnit] = useState<WeightDisplayUnit>(weightUnit);
+  // Logger / inline edit form state (unit follows header weightUnit)
   const [gramsStr, setGramsStr] = useState('');
   const [lbsStr, setLbsStr] = useState('');
   const [ozStr, setOzStr] = useState('');
@@ -116,6 +114,24 @@ export function GrowthChartCard({
   const currentCycleDate = computeCycleDate(getNow(), child.timezone, child.dayStartHour);
 
   const handleChangeDisplayUnit = (next: WeightDisplayUnit) => {
+    if (next === weightUnit) return;
+    if (loggerOpen) {
+      if (next === 'lb') {
+        const g = Number(gramsStr);
+        if (Number.isFinite(g) && g > 0) {
+          const { lbs, oz } = gramsToLbsOz(g);
+          setLbsStr(String(lbs));
+          setOzStr(oz.toFixed(1));
+        }
+      } else {
+        const lbs = Number(lbsStr);
+        const oz = Number(ozStr || '0');
+        if (Number.isFinite(lbs) && Number.isFinite(oz) && (lbs > 0 || oz > 0)) {
+          setGramsStr(String(lbsOzToGrams(lbs, oz)));
+        }
+      }
+      setFormError(null);
+    }
     setWeightUnit(next);
     safeLocalStorageSet(WEIGHT_UNIT_KEY, next);
   };
@@ -127,9 +143,9 @@ export function GrowthChartCard({
     }
     const baseGrams = latest?.weightGrams ?? 4624;
     const { lbs, oz } = gramsToLbsOz(baseGrams);
+    setConfirmDeleteId(null);
     setEditingWeightId(null);
     setEditingOrigDateKey(null);
-    setInputUnit(weightUnit);
     setGramsStr(String(baseGrams));
     setLbsStr(String(lbs));
     setOzStr(oz.toFixed(1));
@@ -144,9 +160,9 @@ export function GrowthChartCard({
     const { lbs, oz } = gramsToLbsOz(pt.weightGrams);
     const normalizedSource: WeightSource =
       pt.source === 'clinic' || pt.source === 'nicu' ? pt.source : 'home_scale';
+    setConfirmDeleteId(null);
     setEditingWeightId(pt.id);
     setEditingOrigDateKey(pt.dateKey);
-    setInputUnit(weightUnit);
     setGramsStr(String(pt.weightGrams));
     setLbsStr(String(lbs));
     setOzStr(oz.toFixed(1));
@@ -155,33 +171,10 @@ export function GrowthChartCard({
     setNote(pt.note ?? '');
     setFormError(null);
     setLoggerOpen(true);
-    window.requestAnimationFrame(() => {
-      loggerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    });
-  };
-
-  const handleSwitchInputUnit = (next: WeightDisplayUnit) => {
-    if (next === inputUnit) return;
-    if (next === 'lb') {
-      const g = Number(gramsStr);
-      if (Number.isFinite(g) && g > 0) {
-        const { lbs, oz } = gramsToLbsOz(g);
-        setLbsStr(String(lbs));
-        setOzStr(oz.toFixed(1));
-      }
-    } else {
-      const lbs = Number(lbsStr);
-      const oz = Number(ozStr);
-      if (Number.isFinite(lbs) && Number.isFinite(oz) && (lbs > 0 || oz > 0)) {
-        setGramsStr(String(lbsOzToGrams(lbs, oz)));
-      }
-    }
-    setInputUnit(next);
-    setFormError(null);
   };
 
   const previewGrams = useMemo(() => {
-    if (inputUnit === 'g') {
+    if (weightUnit === 'g') {
       const g = Number(gramsStr);
       return Number.isFinite(g) ? Math.round(g) : null;
     }
@@ -189,7 +182,7 @@ export function GrowthChartCard({
     const oz = Number(ozStr || '0');
     if (!Number.isFinite(lbs) || !Number.isFinite(oz)) return null;
     return lbsOzToGrams(lbs, oz);
-  }, [inputUnit, gramsStr, lbsStr, ozStr]);
+  }, [weightUnit, gramsStr, lbsStr, ozStr]);
 
   const previewGuideline = useMemo(() => {
     if (previewGrams === null || previewGrams < 500 || previewGrams > 30000) return null;
@@ -465,6 +458,187 @@ export function GrowthChartCard({
   const historyPoints = useMemo(() => [...trend.points].reverse(), [trend.points]);
   const visibleHistory = showAllHistory ? historyPoints : historyPoints.slice(0, 5);
 
+  const renderWeightForm = (isInline: boolean) => (
+    <form
+      className={isInline ? 'growth-logger is-inline' : 'growth-logger'}
+      aria-label={isInline ? 'Edit weigh-in' : 'Log daily weight'}
+      onSubmit={(e) => void handleSave(e)}
+    >
+      <div className="growth-logger-top">
+        <span className="growth-logger-title">
+          {isInline ? 'Edit Weigh-in' : 'Record Weigh-in'}
+        </span>
+      </div>
+
+      {formError && (
+        <div className="web-error-text" role="alert">
+          {formError}
+        </div>
+      )}
+
+      <div className="growth-logger-grid">
+        {weightUnit === 'g' ? (
+          <div className="modal-field">
+            <label htmlFor="growth-input-grams">Weight (g)</label>
+            <div className="growth-grams-row">
+              <button
+                type="button"
+                className="feed-action-btn"
+                aria-label="Subtract 10 grams"
+                onClick={() =>
+                  setGramsStr((v) =>
+                    String(Math.max(500, (Number(v) || latest?.weightGrams || 4624) - 10))
+                  )
+                }
+              >
+                −10
+              </button>
+              <input
+                id="growth-input-grams"
+                type="number"
+                className="modal-input"
+                inputMode="numeric"
+                min={500}
+                max={30000}
+                step={1}
+                aria-label="Log weight in grams"
+                value={gramsStr}
+                onChange={(e) => setGramsStr(e.target.value)}
+              />
+              <button
+                type="button"
+                className="feed-action-btn"
+                aria-label="Add 10 grams"
+                onClick={() =>
+                  setGramsStr((v) =>
+                    String(Math.min(30000, (Number(v) || latest?.weightGrams || 4624) + 10))
+                  )
+                }
+              >
+                +10
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="modal-grid-2">
+            <div className="modal-field">
+              <label htmlFor="growth-input-lbs">Pounds (lb)</label>
+              <input
+                id="growth-input-lbs"
+                type="number"
+                className="modal-input"
+                inputMode="numeric"
+                min={1}
+                max={66}
+                step={1}
+                aria-label="Weight pounds"
+                value={lbsStr}
+                onChange={(e) => setLbsStr(e.target.value)}
+              />
+            </div>
+            <div className="modal-field">
+              <label htmlFor="growth-input-oz">Ounces (oz)</label>
+              <input
+                id="growth-input-oz"
+                type="number"
+                className="modal-input"
+                inputMode="decimal"
+                min={0}
+                max={15.9}
+                step="0.1"
+                aria-label="Weight ounces"
+                value={ozStr}
+                onChange={(e) => setOzStr(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="modal-field">
+          <label htmlFor="growth-input-date">Date</label>
+          <input
+            id="growth-input-date"
+            type="date"
+            className="modal-input"
+            aria-label="Weigh-in date"
+            value={dateStr}
+            onChange={(e) => setDateStr(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="growth-source-row">
+        <div className="modal-field">
+          <span className="growth-field-label">Source</span>
+          <div className="log-chips" role="group" aria-label="Weight source">
+            {SOURCE_OPTIONS.map((opt) => {
+              const active = source === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={active ? 'log-chip active' : 'log-chip'}
+                  aria-pressed={active}
+                  onClick={() => setSource(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="modal-field">
+          <label htmlFor="growth-input-note">Note</label>
+          <input
+            id="growth-input-note"
+            type="text"
+            className="modal-input growth-note-input"
+            maxLength={500}
+            placeholder="Optional note (e.g. morning weigh-in)"
+            aria-label="Weight note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {previewGuideline && previewGrams !== null && (
+        <div className="growth-goal-preview" aria-live="polite">
+          <span>
+            <strong>{previewGrams.toLocaleString('en-US')} g</strong> (
+            {gramsToLbsOz(previewGrams).lbs} lb {gramsToLbsOz(previewGrams).oz.toFixed(1)} oz)
+            {' · '}Sets daily goal to{' '}
+            <strong>
+              {formatVolRange(previewGuideline.mlMin, previewGuideline.mlMax, volUnit)}
+            </strong>{' '}
+            ({previewGuideline.kcalMin}–{previewGuideline.kcalMax} kcal)
+          </span>
+        </div>
+      )}
+
+      <div className="growth-logger-actions">
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => {
+            setEditingWeightId(null);
+            setEditingOrigDateKey(null);
+            setLoggerOpen(false);
+          }}
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className="btn-primary"
+          disabled={isSaving}
+        >
+          {isSaving ? 'Saving…' : isInline ? 'Save Changes' : 'Save Weigh-in'}
+        </button>
+      </div>
+    </form>
+  );
+
   return (
     <article
       id="growth-chart-card"
@@ -500,206 +674,15 @@ export function GrowthChartCard({
           <button
             type="button"
             className="btn-primary growth-log-btn"
-            aria-expanded={loggerOpen}
+            aria-expanded={loggerOpen && !editingWeightId}
             onClick={openLogger}
           >
-            {loggerOpen ? 'Close' : '+ Log Weight'}
+            {loggerOpen && !editingWeightId ? 'Close' : '+ Log Weight'}
           </button>
         </div>
       </div>
 
-      {loggerOpen && (
-        <form
-          ref={loggerRef}
-          className="growth-logger"
-          aria-label={editingWeightId ? 'Edit weigh-in' : 'Log daily weight'}
-          onSubmit={(e) => void handleSave(e)}
-        >
-          <div className="growth-logger-top">
-            <span className="growth-logger-title">
-              {editingWeightId ? 'Edit Weigh-in' : 'Record Weigh-in'}
-            </span>
-            <div className="mini-segmented" role="group" aria-label="Weight input unit">
-              <button
-                type="button"
-                className={inputUnit === 'g' ? 'mini-seg-btn active' : 'mini-seg-btn'}
-                aria-pressed={inputUnit === 'g'}
-                onClick={() => handleSwitchInputUnit('g')}
-              >
-                g
-              </button>
-              <button
-                type="button"
-                className={inputUnit === 'lb' ? 'mini-seg-btn active' : 'mini-seg-btn'}
-                aria-pressed={inputUnit === 'lb'}
-                onClick={() => handleSwitchInputUnit('lb')}
-              >
-                lb &amp; oz
-              </button>
-            </div>
-          </div>
-
-          {formError && (
-            <div className="web-error-text" role="alert">
-              {formError}
-            </div>
-          )}
-
-          <div className="growth-logger-grid">
-            {inputUnit === 'g' ? (
-              <div className="modal-field">
-                <label htmlFor="growth-input-grams">Weight (g)</label>
-                <div className="growth-grams-row">
-                  <button
-                    type="button"
-                    className="feed-action-btn"
-                    aria-label="Subtract 10 grams"
-                    onClick={() =>
-                      setGramsStr((v) =>
-                        String(Math.max(500, (Number(v) || latest?.weightGrams || 4624) - 10))
-                      )
-                    }
-                  >
-                    −10
-                  </button>
-                  <input
-                    id="growth-input-grams"
-                    type="number"
-                    className="modal-input"
-                    inputMode="numeric"
-                    min={500}
-                    max={30000}
-                    step={1}
-                    aria-label="Log weight in grams"
-                    value={gramsStr}
-                    onChange={(e) => setGramsStr(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="feed-action-btn"
-                    aria-label="Add 10 grams"
-                    onClick={() =>
-                      setGramsStr((v) =>
-                        String(Math.min(30000, (Number(v) || latest?.weightGrams || 4624) + 10))
-                      )
-                    }
-                  >
-                    +10
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="modal-grid-2">
-                <div className="modal-field">
-                  <label htmlFor="growth-input-lbs">Pounds (lb)</label>
-                  <input
-                    id="growth-input-lbs"
-                    type="number"
-                    className="modal-input"
-                    inputMode="numeric"
-                    min={1}
-                    max={66}
-                    step={1}
-                    aria-label="Weight pounds"
-                    value={lbsStr}
-                    onChange={(e) => setLbsStr(e.target.value)}
-                  />
-                </div>
-                <div className="modal-field">
-                  <label htmlFor="growth-input-oz">Ounces (oz)</label>
-                  <input
-                    id="growth-input-oz"
-                    type="number"
-                    className="modal-input"
-                    inputMode="decimal"
-                    min={0}
-                    max={15.9}
-                    step="0.1"
-                    aria-label="Weight ounces"
-                    value={ozStr}
-                    onChange={(e) => setOzStr(e.target.value)}
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="modal-field">
-              <label htmlFor="growth-input-date">Date</label>
-              <input
-                id="growth-input-date"
-                type="date"
-                className="modal-input"
-                aria-label="Weigh-in date"
-                value={dateStr}
-                onChange={(e) => setDateStr(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="growth-source-row">
-            <div className="log-chips" role="group" aria-label="Weight source">
-              {SOURCE_OPTIONS.map((opt) => {
-                const active = source === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className={active ? 'log-chip active' : 'log-chip'}
-                    aria-pressed={active}
-                    onClick={() => setSource(opt.value)}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-            <input
-              type="text"
-              className="modal-input growth-note-input"
-              maxLength={500}
-              placeholder="Optional note (e.g. morning weigh-in, 2-mo checkup)"
-              aria-label="Weight note"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </div>
-
-          {previewGuideline && previewGrams !== null && (
-            <div className="growth-goal-preview" aria-live="polite">
-              <span>
-                <strong>{previewGrams.toLocaleString('en-US')} g</strong> (
-                {gramsToLbsOz(previewGrams).lbs} lb {gramsToLbsOz(previewGrams).oz.toFixed(1)} oz)
-                {' · '}Sets daily goal to{' '}
-                <strong>
-                  {formatVolRange(previewGuideline.mlMin, previewGuideline.mlMax, volUnit)}
-                </strong>{' '}
-                ({previewGuideline.kcalMin}–{previewGuideline.kcalMax} kcal)
-              </span>
-            </div>
-          )}
-
-          <div className="growth-logger-actions">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                setEditingWeightId(null);
-                setEditingOrigDateKey(null);
-                setLoggerOpen(false);
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={isSaving}
-            >
-              {isSaving ? 'Saving…' : editingWeightId ? 'Save Changes' : 'Save Weigh-in'}
-            </button>
-          </div>
-        </form>
-      )}
+      {loggerOpen && !editingWeightId && renderWeightForm(false)}
 
       <div className="growth-stats-row">
         <div className="growth-stat">
@@ -819,54 +802,58 @@ export function GrowthChartCard({
                       </span>
                     )}
                   </div>
-                  <div className="growth-history-right">
-                    {confirmDeleteId === pt.id ? (
-                      <>
-                        <button
-                          type="button"
-                          className="feed-action-btn"
-                          onClick={() => setConfirmDeleteId(null)}
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          className="feed-action-btn feed-action-confirm"
-                          disabled={deleteWeightMut.isPending}
-                          onClick={() => {
-                            setConfirmDeleteId(null);
-                            deleteWeightMut.mutate(pt.id);
-                          }}
-                        >
-                          Confirm delete
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="feed-action-btn"
-                          aria-label={`Edit weigh-in on ${formatShortDate(pt.dateKey)}`}
-                          onClick={() => openEditWeight(pt)}
-                        >
-                          Edit
-                        </button>
-                        {weights.length > 1 && (
+                  {editingWeightId !== pt.id && (
+                    <div className="growth-history-right">
+                      {confirmDeleteId === pt.id ? (
+                        <>
                           <button
                             type="button"
-                            className="feed-action-btn feed-action-danger"
-                            aria-label={`Delete weigh-in on ${formatShortDate(pt.dateKey)}`}
-                            disabled={deleteWeightMut.isPending}
-                            onClick={() => setConfirmDeleteId(pt.id)}
+                            className="feed-action-btn"
+                            onClick={() => setConfirmDeleteId(null)}
                           >
-                            Delete
+                            Cancel
                           </button>
-                        )}
-                      </>
-                    )}
-                  </div>
+                          <button
+                            type="button"
+                            className="feed-action-btn feed-action-confirm"
+                            disabled={deleteWeightMut.isPending}
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              deleteWeightMut.mutate(pt.id);
+                            }}
+                          >
+                            Confirm delete
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="feed-action-btn"
+                            aria-label={`Edit weigh-in on ${formatShortDate(pt.dateKey)}`}
+                            onClick={() => openEditWeight(pt)}
+                          >
+                            Edit
+                          </button>
+                          {weights.length > 1 && (
+                            <button
+                              type="button"
+                              className="feed-action-btn feed-action-danger"
+                              aria-label={`Delete weigh-in on ${formatShortDate(pt.dateKey)}`}
+                              disabled={deleteWeightMut.isPending}
+                              onClick={() => setConfirmDeleteId(pt.id)}
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
-                {pt.note && <div className="growth-history-note">{pt.note}</div>}
+                {editingWeightId === pt.id
+                  ? renderWeightForm(true)
+                  : pt.note && <div className="growth-history-note">{pt.note}</div>}
               </div>
             ))}
           </div>

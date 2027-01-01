@@ -1,4 +1,45 @@
-/* Hero Intake Card — fortification-adjusted volume readout */
+/* Hero Intake Card — cockpit layout, responsive KPI wrapping & fortification readout */
+
+/* P0 #7: Desktop 2-row cockpit grid — no empty cell beside HeroIntakeCard */
+@media (min-width: 900px) {
+  .cockpit-grid {
+    grid-template-columns: 1fr 1fr;
+    align-items: stretch;
+  }
+
+  .cockpit-grid .rn-card {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .cockpit-grid .next-feed-card {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .cockpit-grid .hero-section-wrap {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+/* Container-aware KPI Hero body & stat wrapping */
+.kpi-hero {
+  container-type: inline-size;
+}
+
+.kpi-hero-numbers {
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+
+.kpi-hero-stat {
+  min-width: 0;
+}
+
+.kpi-hero-divider {
+  flex-shrink: 0;
+}
 
 .kpi-hero-adjusted {
   display: inline-flex;
@@ -10,6 +51,61 @@
   font-size: var(--text-xs);
   line-height: 1.25;
   white-space: nowrap;
+}
+
+@container (max-width: 560px) {
+  .kpi-hero-body {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .kpi-hero-need {
+    align-items: flex-start;
+    text-align: left;
+    border-left: none;
+    border-top: 1px solid var(--border-subtle);
+    padding: 8px 0 0;
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .kpi-hero-adjusted {
+    white-space: normal;
+  }
+}
+
+@media (max-width: 560px) {
+  .kpi-hero-body {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .kpi-hero-need {
+    align-items: flex-start;
+    text-align: left;
+    border-left: none;
+    border-top: 1px solid var(--border-subtle);
+    padding: 8px 0 0;
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .kpi-hero-adjusted {
+    white-space: normal;
+  }
+}
+
+@container (max-width: 320px) {
+  .kpi-hero-numbers {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .kpi-hero-divider {
+    display: none;
+  }
 }
 
 .kpi-hero-adjusted-swatch {

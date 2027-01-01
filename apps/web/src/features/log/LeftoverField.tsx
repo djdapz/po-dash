@@ -15,6 +15,8 @@ interface LeftoverFieldProps {
   previewPO: number;
   previewDigested: number;
   selectedTare: BottleTare | null;
+  bottleScalePending?: boolean;
+  bottleTareGrams?: number | null;
   scaleMode: boolean;
   scaleWeightG: string;
   scaleResult: TareDiffResult | null;
@@ -40,6 +42,8 @@ export function LeftoverField({
   previewPO,
   previewDigested,
   selectedTare,
+  bottleScalePending = false,
+  bottleTareGrams = null,
   scaleMode,
   scaleWeightG,
   scaleResult,
@@ -104,7 +108,9 @@ export function LeftoverField({
           <span className="log-unit">({scaleMode ? 'g' : formatVolUnitLabel(volUnit)})</span>
         </label>
         <div className="log-nf-head-right">
-          <span className="log-field-badge">of {formatVol(activeTotalBottleMl, volUnit)}</span>
+          <span className="log-field-badge">
+            of {bottleScalePending ? '—' : formatVol(activeTotalBottleMl, volUnit)}
+          </span>
           {selectedTare && (
             <button
               type="button"
@@ -235,7 +241,11 @@ export function LeftoverField({
       )}
 
       <div className="log-preview" aria-live="polite">
-        {scaleMode && scaleResult?.status !== 'ok' ? (
+        {bottleScalePending ? (
+          <span>
+            Enter bottle gross weight (&gt; {bottleTareGrams ?? 160}g) to calculate PO &amp; Digested
+          </span>
+        ) : scaleMode && scaleResult?.status !== 'ok' ? (
           <span>
             Enter gross weight (≥ {selectedTare?.tareGrams ?? 160}g) to calculate PO &amp; Digested
           </span>

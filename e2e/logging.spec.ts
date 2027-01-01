@@ -278,3 +278,91 @@ test('uses >= 16px input font-size on 390px mobile and supports scale tare in Ed
   await expect(dialog).toBeHidden();
   await expect(page.getByText('102 mL digested', { exact: true })).toBeVisible();
 });
+
+test('fits post-submit sticky bar and banner cleanly inside 390px mobile viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/log');
+  await page.locator('#input-bottle-ml').fill('90');
+  await page.getByRole('button', { name: 'Log Feed' }).click();
+  await expect(page.getByText('Feed logged!')).toBeVisible();
+
+  const backBtn = page.getByRole('button', { name: /Back to Dashboard/ });
+  const loggedBtn = page.getByRole('button', { name: 'Feed Logged ✓' });
+  const viewLink = page.getByRole('link', { name: /View Dashboard/ });
+  await expect(backBtn).toBeVisible();
+  await expect(loggedBtn).toBeVisible();
+  await expect(viewLink).toBeVisible();
+
+  const backBox = await backBtn.boundingBox();
+  const loggedBox = await loggedBtn.boundingBox();
+  const viewBox = await viewLink.boundingBox();
+  expect(backBox).not.toBeNull();
+  expect(loggedBox).not.toBeNull();
+  expect(viewBox).not.toBeNull();
+  expect(loggedBox!.x).toBeGreaterThanOrEqual(0);
+  expect(loggedBox!.x + loggedBox!.width).toBeLessThanOrEqual(390);
+  expect(backBox!.x).toBeGreaterThanOrEqual(0);
+  expect(backBox!.x + backBox!.width).toBeLessThanOrEqual(390);
+  expect(viewBox!.x + viewBox!.width).toBeLessThanOrEqual(390);
+  await expect(viewLink).toHaveCSS('text-decoration-line', 'none');
+
+  const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(scrollWidth).toBeLessThanOrEqual(390);
+});
+
+test('prefills bottle scale gross weight from active volume and shows honest pending preview', async ({ page }) => {
+  await page.goto('/#/log');
+  const bottleInput = page.locator('#input-bottle-ml');
+  await expect(bottleInput).toHaveValue('100');
+  await expect(page.locator('.log-preview')).toContainText('PO: 100 mL');
+
+  await page.getByRole('button', { name: 'Include bottle weight in Amount in Bottle' }).click();
+  await expect(bottleInput).toHaveValue('260');
+  await expect(page.getByText('260g − 160g = 100 mL milk')).toBeVisible();
+  await expect(page.locator('.log-preview')).toContainText('PO: 100 mL');
+  await expect(page.locator('.log-preview')).toContainText('Digested: 100 mL');
+
+  // Entering weight below tare shows honest pending placeholder instead of PO: 0 mL
+  await bottleInput.fill('120');
+  await expect(page.locator('.log-field-badge')).toHaveText('of —');
+  await expect(page.locator('.log-preview')).toContainText('Enter bottle gross weight (> 160g) to calculate PO & Digested');
+});
+
+test('reconciles expired carryover between Dashboard and Log Feed when back-dating Time Started', async ({ page }) => {
+  const startedAt = new Date(Date.now() - 150 * 60 * 1000).toISOString();
+  const r = await page.request.post('/api/feeds', {
+    data: {
+      startedAt,
+      bottleMl: 100,
+      notFinishedMl: 25,
+      leftoverAction: 'carry_over',
+    },
+  });
+  expect(r.ok()).toBe(true);
+
+  await page.goto('/');
+  const banner = page.getByLabel('Carry-over milk expiration');
+  await expect(banner).toBeVisible();
+  await expect(banner.getByRole('button', { name: 'Mark dumped' })).toBeVisible();
+  await expect(banner.getByRole('button', { name: 'Drank earlier →' })).toBeVisible();
+
+  await page.goto('/#/log');
+  await expect(page.getByText('25 mL carryover expired')).toBeVisible();
+  await expect(page.getByRole('button', { name: /✓ Finished/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Use anyway / log earlier' })).toBeVisible();
+
+  // Back-date Time Started to 1h ago (before the 2h expiry 30m ago)
+  await page.getByRole('button', { name: '1h', exact: true }).click();
+  await expect(page.getByText('25 mL leftover available')).toBeVisible();
+  await expect(page.getByText('Valid for selected time')).toBeVisible();
+  await expect(page.getByRole('button', { name: '✓ Finished 25 mL' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '+ Use 25 mL carryover' })).toBeVisible();
+
+  // Moving Time Started back to 15m ago flips back to expired; opting in shows warning bar
+  await page.getByRole('button', { name: '15m', exact: true }).click();
+  await expect(page.getByText('25 mL carryover expired')).toBeVisible();
+  await page.getByRole('button', { name: 'Use anyway / log earlier' }).click();
+  await expect(page.getByText('Carry-over is past the 2-hour window for this start time.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use fresh bottle' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Yes, I used it' })).toBeVisible();
+});

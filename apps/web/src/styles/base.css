@@ -3349,3 +3349,76 @@ h2 {
   body textarea:not([hidden]) {
     font-size: max(16px, 1rem);
   }}
+
+/* Daily Feeding Summary — fit all 5 columns & expanded row actions cleanly on mobile */
+@media (max-width: 640px) {
+  .table-scroll {
+    overflow-x: visible;
+    overflow-y: visible;
+    margin: 0;
+    padding: 0;
+    background: none;
+    max-height: none;
+  }
+
+  .summary-table {
+    min-width: 0;
+    width: 100%;
+    table-layout: auto;
+    font-size: var(--text-xs);
+  }
+
+  .summary-table th,
+  .summary-table td {
+    padding: 8px 3px;
+    font-size: var(--text-xs);
+  }
+
+  .summary-table th:first-child,
+  .summary-table td:first-child {
+    padding-left: 0;
+  }
+
+  .summary-table th:last-child,
+  .summary-table td:last-child {
+    padding-right: 0;
+  }
+
+  .summary-table .sticky-col,
+  .summary-table th.sticky-col {
+    position: static;
+    left: auto;
+    box-shadow: none;
+  }
+
+  .summary-table tbody .sticky-col {
+    background: transparent;
+  }
+
+  .summary-table td.expanded-day-cell {
+    white-space: normal;
+    padding: 4px 0 10px !important;
+    overflow-wrap: anywhere;
+  }
+
+  .expanded-day-cell .expanded-day-list,
+  .expanded-day-cell .web-feed-item,
+  .expanded-day-cell .web-feed-top,
+  .expanded-day-cell .web-feed-main {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .expanded-day-cell .feed-row-actions {
+    width: 100%;
+    margin-left: 0;
+    flex-shrink: 1;
+    flex-wrap: wrap;
+  }
+
+  .expanded-day-cell .feed-action-btn {
+    flex: 1 1 0;
+    text-align: center;
+  }
+}

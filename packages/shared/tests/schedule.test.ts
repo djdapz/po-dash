@@ -551,4 +551,61 @@ describe('@po/shared daily schedule GPS', () => {
     assert.equal(pastPlays[2].durationMin, 48); // 2:27 -> 3:15
     assert.equal(pastPlays[2].detail, '1h 29m wake window');
   });
+
+  it('leads wake-up with active Feed row before projected Play when >= 135m since last feed', () => {
+    const f1 = makeFeed('00000000-0000-4000-8000-000000000301', '2026-12-30T08:00:00-06:00', '2026-12-30', 120, 0);
+    const wake = makeSleep('00000000-0000-4000-8000-000000000302', 'day_wake', '2026-12-30', '2026-12-30T08:00:00-06:00');
+    const nap1 = makeSleep(
+      '00000000-0000-4000-8000-000000000303',
+      'nap',
+      '2026-12-30',
+      '2026-12-30T09:15:00-06:00',
+      '2026-12-30T10:30:00-06:00'
+    );
+    const { feeds, daily } = computeFeedAndDailyMetrics([f1]);
+
+    // 10:30 AM wake: 150m since 8:00 AM feed (>= 135m) -> Feed is active ('now') BEFORE projected Play (+25m)
+    const sched = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [wake, nap1],
+      daily,
+      now: new Date('2026-12-30T10:30:00-06:00'),
+    });
+
+    assert.equal(sched.phase, 'awake');
+    assert.equal(sched.timeline.some((r) => r.id === 'now-play'), false, 'Expected no now-play row before due feed');
+
+    const activeFeedIdx = sched.timeline.findIndex((r) => r.kind === 'eat' && r.status === 'now');
+    assert.ok(activeFeedIdx >= 0, 'Expected an active eat row with status "now"');
+    const activeFeed = sched.timeline[activeFeedIdx];
+    assert.equal(activeFeed.id, 'proj-f-init');
+    assert.equal(activeFeed.startIso, new Date('2026-12-30T10:30:00-06:00').toISOString());
+
+    const nextPlayIdx = sched.timeline.findIndex((r, i) => i > activeFeedIdx && r.kind === 'play');
+    assert.ok(nextPlayIdx > activeFeedIdx, 'Expected a projected Play row after the active Feed');
+    assert.equal(sched.timeline[nextPlayIdx].status, 'proj');
+    assert.equal(
+      sched.timeline[nextPlayIdx].startIso,
+      new Date('2026-12-30T10:55:00-06:00').toISOString()
+    );
+  });
+
+  it('skips fabricating a morning Play row before the first bottle within 25m of day_wake', () => {
+    const wake = makeSleep('00000000-0000-4000-8000-000000000311', 'day_wake', '2026-12-30', '2026-12-30T07:45:00-06:00');
+    const f1 = makeFeed('00000000-0000-4000-8000-000000000312', '2026-12-30T08:00:00-06:00', '2026-12-30', 120, 0);
+    const { feeds, daily } = computeFeedAndDailyMetrics([f1]);
+
+    const sched = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [wake],
+      daily,
+      now: new Date('2026-12-30T08:30:00-06:00'),
+    });
+
+    const pastPlays = sched.timeline.filter((r) => r.kind === 'play' && r.status === 'past');
+    assert.equal(pastPlays.length, 0, `Expected no spurious 7:45 AM Play row, got ${pastPlays.length}`);
+    assert.equal(sched.timeline[0].id, `feed-${f1.id}`);
+  });
 });

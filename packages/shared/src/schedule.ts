@@ -931,7 +931,7 @@ export function computeDailySchedule({
       timeline.push({
         id: `proj-f-init`,
         kind: 'eat',
-        status: 'proj',
+        status: initialFeed.ms <= nowMs + 5 * 60_000 ? 'now' : 'proj',
         startIso: new Date(initialFeed.ms).toISOString(),
         endIso: new Date(initialFeed.ms + 25 * 60_000).toISOString(),
         title: 'Feed',
@@ -1461,7 +1461,9 @@ export function computeDailySchedule({
             }
           : undefined;
 
-    if (!isFinalStretch) {
+    const isFeedActiveNow = Boolean(initFeed && initFeed.ms <= nowMs + 5 * 60_000);
+
+    if (!isFinalStretch && !isFeedActiveNow) {
       const playStart = Math.max(lastWakeMs, lastFeedStartMs !== null ? lastFeedStartMs + 25 * 60_000 : lastWakeMs);
       timeline.push({
         id: 'now-play',
@@ -1480,7 +1482,7 @@ export function computeDailySchedule({
       lastFeedStartMs,
       nextNapNumber,
       initFeed,
-      !isFinalStretch,
+      !isFinalStretch && !isFeedActiveNow,
       isPreviewingPlanB ? -15 : 0
     );
 
@@ -1574,8 +1576,8 @@ export function computeDailySchedule({
       const gapStartMs = cursorMs;
       const gapEndMs = Math.min(rowStartMs, daytimeCutMs);
       const gapMin = Math.round((gapEndMs - gapStartMs) / 60_000);
-      // Skip tiny diaper/bottle-prep transitions (<25m) right after waking from a nap before eating
-      const minGap = prevKind === 'sleep' && row.kind === 'eat' ? 25 : 15;
+      // Skip tiny diaper/bottle-prep transitions (<25m) right after waking for the day or from a nap before eating
+      const minGap = (prevKind === 'sleep' || prevKind === 'wake') && row.kind === 'eat' ? 25 : 15;
 
       if (row.kind !== 'play' && gapMin >= minGap) {
         const totalWakeMin =

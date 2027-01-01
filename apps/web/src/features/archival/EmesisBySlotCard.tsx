@@ -55,7 +55,7 @@ export function EmesisBySlotCard({
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        layout: { padding: { top: 8 } },
+        layout: { padding: { top: 18, left: 6, right: 6 } },
         interaction: { mode: 'index', intersect: false },
         plugins: {
           legend: { display: false },

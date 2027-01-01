@@ -127,7 +127,10 @@ const targetRangeBandPlugin: Plugin = {
     const boxW = textW + padX * 2;
     const boxH = 16;
     const boxX = chartArea.right - boxW - 4;
-    const boxY = Math.max(chartArea.top + 2, yTop - boxH - 3);
+    let boxY = yTop - boxH - 3;
+    if (boxY < chartArea.top + 2) {
+      boxY = Math.max(chartArea.top + 2, Math.min(chartArea.bottom - boxH - 2, yTop + 4));
+    }
 
     ctx.fillStyle = opts.pillBgColor ?? 'rgba(255, 255, 255, 0.88)';
     ctx.beginPath();
@@ -241,22 +244,45 @@ const fortBarLabelsPlugin: Plugin = {
       const item = opts.items[i];
       if (!item || !digBar) return;
 
-      const barEl = digBar as unknown as { x: number; y: number; base: number };
+      const barEl = digBar as unknown as { x: number; y: number; base: number; width?: number };
+      const barW = barEl.width ?? 60;
       const barH = Math.abs(barEl.base - barEl.y);
+
+      const pickBarFont = (text: string, weight: number, sizes: number[]): number | null => {
+        for (const size of sizes) {
+          ctx.font = `${weight} ${size}px ${CHART_FONT}`;
+          if (ctx.measureText(text).width <= barW - 8) {
+            return size;
+          }
+        }
+        const smallest = sizes[sizes.length - 1];
+        ctx.font = `${weight} ${smallest}px ${CHART_FONT}`;
+        return ctx.measureText(text).width <= barW - 6 ? smallest : null;
+      };
+
       if (barH >= 28) {
         const midY = (barEl.y + barEl.base) / 2;
         ctx.fillStyle = opts.onPrimaryColor ?? '#ffffff';
         ctx.textBaseline = 'middle';
-        ctx.font = `700 12px ${CHART_FONT}`;
-        if (barH >= 48 && item.subLabel) {
-          ctx.globalAlpha = 1;
-          ctx.fillText(item.digLabel, barEl.x, midY - 7);
-          ctx.font = `600 10px ${CHART_FONT}`;
-          ctx.globalAlpha = 0.85;
-          ctx.fillText(item.subLabel, barEl.x, midY + 8);
-          ctx.globalAlpha = 1;
-        } else {
-          ctx.fillText(item.digLabel, barEl.x, midY);
+        const digSize = pickBarFont(item.digLabel, 700, [12, 10.5, 9.5]);
+        if (digSize !== null) {
+          const subSizes = [10, 9.5].filter((s) => s <= digSize);
+          const subSize =
+            barH >= 48 && item.subLabel && subSizes.length > 0
+              ? pickBarFont(item.subLabel, 600, subSizes)
+              : null;
+          if (subSize !== null && item.subLabel) {
+            ctx.font = `700 ${digSize}px ${CHART_FONT}`;
+            ctx.globalAlpha = 1;
+            ctx.fillText(item.digLabel, barEl.x, midY - 7);
+            ctx.font = `600 ${subSize}px ${CHART_FONT}`;
+            ctx.globalAlpha = 0.85;
+            ctx.fillText(item.subLabel, barEl.x, midY + 8);
+            ctx.globalAlpha = 1;
+          } else {
+            ctx.font = `700 ${digSize}px ${CHART_FONT}`;
+            ctx.fillText(item.digLabel, barEl.x, midY);
+          }
         }
       }
 
@@ -269,11 +295,24 @@ const fortBarLabelsPlugin: Plugin = {
         }
       }
       if (item.topLabel) {
-        const y = Math.max(chartArea.top + 12, topY - 6);
-        ctx.font = `600 10.5px ${CHART_FONT}`;
+        const maxTopW = Math.max(barW + 24, 96);
+        let topSize = 9.5;
+        for (const size of [10.5, 9.5]) {
+          ctx.font = `600 ${size}px ${CHART_FONT}`;
+          if (ctx.measureText(item.topLabel).width <= maxTopW) {
+            topSize = size;
+            break;
+          }
+        }
+        ctx.font = `600 ${topSize}px ${CHART_FONT}`;
+        const y = Math.max(chartArea.top + 13, topY - 6);
+        const halfW = ctx.measureText(item.topLabel).width / 2;
+        const minX = chartArea.left + halfW + 2;
+        const maxX = chartArea.right - halfW - 2;
+        const drawX = minX <= maxX ? Math.max(minX, Math.min(maxX, barEl.x)) : barEl.x;
         ctx.fillStyle = opts.mutedColor ?? '#56606b';
         ctx.textBaseline = 'bottom';
-        ctx.fillText(item.topLabel, barEl.x, y);
+        ctx.fillText(item.topLabel, drawX, y);
       }
     });
 
@@ -720,14 +759,8 @@ export function ChartCanvas({
       const pxPerDay = Math.max(26, baseViewport / visibleWindowCount);
       return `${Math.round(pxPerDay * totalPoints)}px`;
     }
-    if (totalPoints !== undefined) {
-      return '100%';
-    }
-    if (minWidth && minWidth > 0) {
-      return `${minWidth}px`;
-    }
     return '100%';
-  }, [isScrollable, visibleWindowCount, totalPoints, scrollViewportW, minWidth]);
+  }, [isScrollable, visibleWindowCount, totalPoints, scrollViewportW]);
 
   const fixedLegendItems = useMemo(() => {
     if (!isScrollable) return [];
@@ -987,6 +1020,10 @@ export function ChartCanvas({
 
   if (isScrollable) {
     const innerWidth = computedInnerWidth ?? '100%';
+    const innerMinWidth =
+      minWidth && minWidth > 0 && !(visibleWindowCount && totalPoints !== undefined && totalPoints > visibleWindowCount)
+        ? `${minWidth}px`
+        : '100%';
     return (
       <div className="chart-scroll-shell">
         <div ref={frameRef} className="chart-scroll-frame">
@@ -999,7 +1036,7 @@ export function ChartCanvas({
           <div ref={scrollRef} className="chart-scroll">
             <div
               className="chart-scroll-inner"
-              style={{ width: innerWidth, height: '100%', position: 'relative' }}
+              style={{ width: innerWidth, minWidth: innerMinWidth, height: '100%', position: 'relative' }}
             >
               <canvas ref={canvasRef} aria-label={ariaLabel} role="img" />
             </div>

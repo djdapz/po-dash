@@ -164,21 +164,27 @@ export function BottleAmountField({
       </div>
 
       {hasOfferableCarryOver && pendingCarryOver && !usingCarryOver && (
-        <div className={pendingCarryOver.isExpired ? 'log-carryover-restore is-expired' : 'log-carryover-restore'}>
+        <div className={carryOverExpiredForStart ? 'log-carryover-restore is-expired' : 'log-carryover-restore'}>
           <div className="log-carryover-restore-head">
             <strong className="log-carryover-restore-title">
-              {formatVol(pendingCarryOver.amountMl, volUnit)} leftover available
+              {carryOverExpiredForStart
+                ? `${formatVol(pendingCarryOver.amountMl, volUnit)} carryover expired`
+                : `${formatVol(pendingCarryOver.amountMl, volUnit)} leftover available`}
             </strong>
             <span className="log-carryover-restore-time">
-              {pendingCarryOver.isExpired
-                ? 'Expired past 2h'
-                : `${formatDurationMs(pendingCarryOver.remainingMs)} left`}
+              {carryOverExpiredForStart
+                ? pendingCarryOver.isExpired && pendingCarryOver.expiredAgoMs >= 60_000
+                  ? `Expired ${formatDurationMs(pendingCarryOver.expiredAgoMs)} ago`
+                  : 'Expired past 2h'
+                : pendingCarryOver.isExpired
+                  ? 'Valid for selected time'
+                  : `${formatDurationMs(pendingCarryOver.remainingMs)} left`}
             </span>
           </div>
 
           {!quickFinishOpen ? (
             <div className="log-carryover-restore-actions">
-              {!pendingCarryOver.isExpired && (
+              {!carryOverExpiredForStart && (
                 <button
                   type="button"
                   className="carryover-action-btn is-primary"
@@ -199,11 +205,13 @@ export function BottleAmountField({
                   onOptInCarryOver();
                 }}
               >
-                + Use {Math.round(pendingCarryOver.amountMl)} mL carryover
+                {carryOverExpiredForStart
+                  ? 'Use anyway / log earlier'
+                  : `+ Use ${Math.round(pendingCarryOver.amountMl)} mL carryover`}
               </button>
             </div>
           ) : (
-            !pendingCarryOver.isExpired && (
+            !carryOverExpiredForStart && (
               <div className="log-carryover-quick-confirm" role="region" aria-label="Confirm finished carryover">
                 <div className="carryover-confirm-head">
                   <strong>Polished off all {formatVol(pendingCarryOver.amountMl, volUnit)}?</strong>
@@ -259,7 +267,7 @@ export function BottleAmountField({
             <span className="log-carryover-chip">
               <span>
                 ↳ {formatVol(pendingCarryOver.amountMl, volUnit)} carried over
-                {!pendingCarryOver.isExpired && (
+                {!carryOverExpiredForStart && !pendingCarryOver.isExpired && (
                   <> · {formatDurationMs(pendingCarryOver.remainingMs)} left</>
                 )}
               </span>
@@ -277,7 +285,8 @@ export function BottleAmountField({
             </span>
             <span className="log-carryover-total">Total: {formatVol(activeTotalBottleMl, volUnit)}</span>
           </div>
-          {!pendingCarryOver.isExpired &&
+          {!carryOverExpiredForStart &&
+            !pendingCarryOver.isExpired &&
             pendingCarryOver.remainingMs <= 15 * 60_000 &&
             addedFreshMl > 0 && (
               <div className="log-carryover-warn" role="alert">

@@ -221,3 +221,104 @@ test('keeps chart Y-axes and legend fixed while horizontally scrolling across 16
     .toBeLessThanOrEqual(2);
   expect(errors).toEqual([]);
 });
+
+test('desktop cockpit grid spans cleanly and archival charts fill card width without overflow', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  // Seed 4 days: 2 unfortified (20 kcal/oz) and 2 fortified (22 kcal/oz with small emesis)
+  const seeds = [
+    { daysAgo: 3, fortificationKcal: 20, emesisMl: 0 },
+    { daysAgo: 2, fortificationKcal: 20, emesisMl: 0 },
+    { daysAgo: 1, fortificationKcal: 22, emesisMl: 10 },
+    { daysAgo: 0, fortificationKcal: 22, emesisMl: 10 },
+  ];
+  for (const s of seeds) {
+    const dayStr = dayKeyChicago(s.daysAgo);
+    const res = await page.request.post('/api/feeds', {
+      data: {
+        startedAt: `${dayStr}T12:00:00-06:00`,
+        cycleDate: dayStr,
+        bottleMl: 120,
+        notFinishedMl: 0,
+        emesisMl: s.emesisMl,
+        fortificationKcal: s.fortificationKcal,
+      },
+    });
+    expect(res.ok()).toBe(true);
+  }
+
+  // Desktop 1280x800: P0 #7 cockpit grid & P0 #8 archival chart widths
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const rnCard = page.locator('.rn-card');
+  const nextFeedCard = page.locator('.next-feed-card');
+  const heroCard = page.locator('.kpi-hero');
+  await expect(rnCard).toBeVisible();
+  await expect(nextFeedCard).toBeVisible();
+  await expect(heroCard).toBeVisible();
+
+  const [rnBox, nfBox, heroBox] = await Promise.all([
+    rnCard.boundingBox(),
+    nextFeedCard.boundingBox(),
+    heroCard.boundingBox(),
+  ]);
+  expect(rnBox).not.toBeNull();
+  expect(nfBox).not.toBeNull();
+  expect(heroBox).not.toBeNull();
+
+  // RightNowCard and NextFeedCard sit side-by-side at equal top Y; Hero spans full cockpit width
+  expect(Math.abs(rnBox!.y - nfBox!.y)).toBeLessThan(4);
+  expect(nfBox!.x).toBeGreaterThan(rnBox!.x + rnBox!.width - 2);
+  expect(heroBox!.width).toBeGreaterThanOrEqual(rnBox!.width + nfBox!.width - 2);
+
+  // Fluid Digested and Calories stay side-by-side on the same row with visible vertical divider
+  const stats = heroCard.locator('.kpi-hero-numbers .kpi-hero-stat');
+  await expect(stats).toHaveCount(2);
+  const [stat0Box, stat1Box, dividerBox] = await Promise.all([
+    stats.nth(0).boundingBox(),
+    stats.nth(1).boundingBox(),
+    heroCard.locator('.kpi-hero-divider').boundingBox(),
+  ]);
+  expect(stat0Box).not.toBeNull();
+  expect(stat1Box).not.toBeNull();
+  expect(dividerBox).not.toBeNull();
+  expect(stat1Box!.x).toBeGreaterThan(stat0Box!.x + stat0Box!.width - 2);
+  expect(dividerBox!.height).toBeGreaterThan(10);
+
+  // Expand Archival & Care Team Analysis and verify chart canvases fill card width (>= 80%)
+  await page.getByText('Archival & Care Team Analysis').click();
+  for (const label of ['Fortification comparison chart', '%PO Ranges by Day chart']) {
+    const canvas = page.getByRole('img', { name: label });
+    await expect(canvas).toBeVisible();
+    await canvas.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        canvas.evaluate((el) => {
+          const card = el.closest('.card');
+          if (!card) return 0;
+          const canvasW = el.getBoundingClientRect().width;
+          const cardW = card.getBoundingClientRect().width;
+          return cardW > 0 ? canvasW / cardW : 0;
+        })
+      )
+      .toBeGreaterThanOrEqual(0.8);
+  }
+
+  // Mobile 390x844: HeroIntakeCard and resized charts settle with zero horizontal overflow
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(heroCard).toBeVisible();
+  await expect
+    .poll(() =>
+      heroCard.evaluate((el) => ({
+        heroOverflow: el.scrollWidth - el.clientWidth,
+        docScroll: document.documentElement.scrollWidth,
+      }))
+    )
+    .toEqual({ heroOverflow: 0, docScroll: 390 });
+  expect(errors).toEqual([]);
+});

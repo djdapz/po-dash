@@ -103,6 +103,7 @@ export function PoRangesCard({
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        layout: { padding: { left: 12, right: 12, top: 8 } },
         interaction: { mode: 'index', intersect: false },
         plugins: {
           goalLines: goalLine,

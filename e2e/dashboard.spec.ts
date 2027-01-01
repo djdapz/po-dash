@@ -179,16 +179,17 @@ test('tracks daily weights on the WHO growth chart and updates intake goals', as
   await expect(growthCard.getByText('Clinic')).toBeVisible();
   await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('4,624 g');
 
-  // Log a newer weight in lb & oz (11 lb 0 oz = 4990 g) and confirm goal preview + live Hero update
+  // Log a newer weight in lb & oz (11 lb 0 oz = 4990 g) using the unified header unit toggle
   await growthCard.getByRole('button', { name: '+ Log Weight' }).click();
-  await growthCard.getByRole('group', { name: 'Weight input unit' }).getByRole('button', { name: 'lb & oz' }).click();
+  await expect(growthCard.getByRole('group', { name: 'Weight input unit' })).toHaveCount(0);
+  await growthCard.getByRole('group', { name: 'Weight display unit' }).getByRole('button', { name: 'lb' }).click();
   await growthCard.getByLabel('Weight pounds').fill('11');
   await growthCard.getByLabel('Weight ounces').fill('0');
   await expect(growthCard.locator('.growth-goal-preview')).toContainText('4,990 g');
   await expect(growthCard.locator('.growth-goal-preview')).toContainText('660–825 mL');
   await growthCard.getByRole('button', { name: 'Save Weigh-in' }).click();
 
-  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('4,990 g');
+  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('11 lb 0.0 oz');
   await expect(growthCard.getByText(/g\/day/)).toBeVisible();
   await expect(growthCard.getByText(/%ile/)).toBeVisible();
 
@@ -197,18 +198,18 @@ test('tracks daily weights on the WHO growth chart and updates intake goals', as
   await expect(page.getByText(/660–825 mL/).first()).toBeVisible();
   await expect(page.getByText(/446–558 kcal/).first()).toBeVisible();
 
-  // Toggle lb display and 0–6m range cleanly
-  await growthCard.getByRole('group', { name: 'Weight display unit' }).getByRole('button', { name: 'lb' }).click();
-  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('11 lb 0.0 oz');
+  // Toggle 0–6m range cleanly in lb mode, then switch back to g and edit Dec 12 inline
   await growthCard.getByRole('group', { name: 'Growth chart age range' }).getByRole('button', { name: '0–6m' }).click();
-
-  // Switch back to g, edit historical Dec 12 weigh-in, and confirm persistence after reload
   await growthCard.getByRole('group', { name: 'Weight display unit' }).getByRole('button', { name: 'g' }).click();
+  await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('4,990 g');
   await growthCard.getByRole('button', { name: 'Edit weigh-in on Dec 12' }).click();
-  await expect(growthCard.getByText('Edit Weigh-in')).toBeVisible();
-  await growthCard.getByLabel('Log weight in grams').fill('4500');
-  await growthCard.getByLabel('Weight note').fill('2-mo clinic visit');
-  await growthCard.getByRole('button', { name: 'Save Changes' }).click();
+  const dec12Item = growthCard.locator('.growth-history-item', { hasText: 'Dec 12' });
+  await expect(dec12Item.locator('form.growth-logger')).toBeVisible();
+  await expect(dec12Item.getByText('Edit Weigh-in')).toBeVisible();
+  await expect(growthCard.locator(':scope > form.growth-logger')).toHaveCount(0);
+  await dec12Item.getByLabel('Log weight in grams').fill('4500');
+  await dec12Item.getByLabel('Weight note').fill('2-mo clinic visit');
+  await dec12Item.getByRole('button', { name: 'Save Changes' }).click();
   await expect(growthCard.getByText('4,500 g').first()).toBeVisible();
   await expect(growthCard.getByText('2-mo clinic visit')).toBeVisible();
 
@@ -217,13 +218,60 @@ test('tracks daily weights on the WHO growth chart and updates intake goals', as
   await expect(growthCard.getByText('4,500 g').first()).toBeVisible();
   await expect(growthCard.getByText('2-mo clinic visit')).toBeVisible();
 
-  // Edit the latest weigh-in and confirm Hero weight pill updates automatically
-  await growthCard.locator('.growth-history-item').first().getByRole('button', { name: /^Edit weigh-in on/ }).click();
-  await growthCard.getByLabel('Log weight in grams').fill('5050');
-  await growthCard.getByRole('button', { name: 'Save Changes' }).click();
+  // Edit the latest weigh-in inline and confirm Hero weight pill updates automatically
+  const latestItem = growthCard.locator('.growth-history-item').first();
+  await latestItem.getByRole('button', { name: /^Edit weigh-in on/ }).click();
+  await latestItem.getByLabel('Log weight in grams').fill('5050');
+  await latestItem.getByRole('button', { name: 'Save Changes' }).click();
   await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('5,050 g');
   await expect(page.getByRole('button', { name: /5050 g/ })).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('fits Daily Feeding Summary columns and expanded Edit/Delete buttons within 390px mobile viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const res = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+      bottleMl: 120,
+      notFinishedMl: 20,
+      leftoverAction: 'discarded',
+      emesisMl: 10,
+    },
+  });
+  expect(res.ok()).toBe(true);
+
+  await page.goto('/');
+  const tableScroll = page.locator('.table-scroll');
+  await expect(tableScroll).toBeVisible();
+
+  const overflowCheck = await tableScroll.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(overflowCheck.scrollWidth).toBeLessThanOrEqual(overflowCheck.clientWidth + 1);
+
+  for (const label of ['Date', 'Feeds', 'Digested', 'Emesis', 'kcal']) {
+    const header = page.getByRole('columnheader', { name: label });
+    await expect(header).toBeVisible();
+    const box = await header.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  }
+
+  await page.locator('.summary-table tbody tr.is-expandable').first().click();
+  const expanded = page.locator('.expanded-day-cell');
+  await expect(expanded).toBeVisible();
+
+  for (const name of ['Edit', 'Delete']) {
+    const btn = expanded.getByRole('button', { name: new RegExp(`^${name} feed at`) }).first();
+    await expect(btn).toBeVisible();
+    const box = await btn.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  }
 });
 
 test('predicts next feed timing, suggests +1 oz when bottles are finished, and pre-fills Log Feed', async ({ page }) => {
@@ -281,17 +329,22 @@ test('predicts next feed timing, suggests +1 oz when bottles are finished, and p
   await expect(extraChip).toBeVisible();
   await expect(card.getByText(/Usually finishes ~/)).toBeVisible();
 
-  // Tap +1 oz chip -> bottle switches from 135 mL (4.5 oz push target) to 165 mL, then tap +5 -> 170 mL
+  // Tap +1 oz chip -> bottle increases by 30 mL (dynamic for any hour/evening feed target), then tap +5
+  const extraLabel = (await extraChip.textContent()) ?? '';
+  const extraMatch = extraLabel.match(/\((\d+)\s*mL\)/);
+  expect(extraMatch, `expected +1 oz button target in "${extraLabel}"`).not.toBeNull();
+  const extraMl = Number(extraMatch![1]);
+  const bumpedMl = extraMl + 5;
   await extraChip.click();
-  await expect(card.locator('.next-feed-vol-val')).toHaveText('165 mL');
+  await expect(card.locator('.next-feed-vol-val')).toHaveText(`${extraMl} mL`);
   await card.getByRole('button', { name: 'Increase suggested bottle by 5 ml' }).click();
-  await expect(card.locator('.next-feed-vol-val')).toHaveText('170 mL');
+  await expect(card.locator('.next-feed-vol-val')).toHaveText(`${bumpedMl} mL`);
 
-  // Tap Log 170 mL -> navigates to /#/log pre-filled with 170 mL and removed feed timer stays absent
-  await card.getByRole('button', { name: /Log 170 mL/ }).click();
+  // Tap Log <bumpedMl> mL -> navigates to /#/log pre-filled with bumpedMl and removed feed timer stays absent
+  await card.getByRole('button', { name: new RegExp(`Log ${bumpedMl} mL`) }).click();
   await expect(page.getByRole('heading', { name: 'Log Feed' })).toBeVisible();
-  await expect(page.locator('#input-bottle-ml')).toHaveValue('170');
-  await expect(page.getByText('Suggested 170 mL')).toBeVisible();
+  await expect(page.locator('#input-bottle-ml')).toHaveValue(String(bumpedMl));
+  await expect(page.getByText(`Suggested ${bumpedMl} mL`)).toBeVisible();
   await expect(page.getByLabel('Feed start timer')).toHaveCount(0);
   await expect(page.getByText('Starting a feed?')).toHaveCount(0);
   expect(errors).toEqual([]);

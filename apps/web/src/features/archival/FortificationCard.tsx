@@ -141,7 +141,7 @@ export function FortificationCard({
     };
 
     const yMax = useKcal
-      ? Math.ceil((Math.max(...offeredVals, guideline.kcalMax, 400) * 1.18) / 50) * 50
+      ? Math.ceil((Math.max(...offeredVals, guideline.kcalMax, 400) * 1.26) / 50) * 50
       : Math.max(112, Math.ceil((Math.min(targetBand.max || 100, 140) * 1.1) / 10) * 10);
 
     return {
@@ -156,7 +156,7 @@ export function FortificationCard({
             backgroundColor: palette.digested,
             barPercentage: 0.72,
             categoryPercentage: 0.56,
-            maxBarThickness: 84,
+            maxBarThickness: 112,
           },
           {
             label: 'Emesis (In-Feed)',
@@ -165,7 +165,7 @@ export function FortificationCard({
             backgroundColor: palette.emesis,
             barPercentage: 0.72,
             categoryPercentage: 0.56,
-            maxBarThickness: 84,
+            maxBarThickness: 112,
           },
           {
             label: 'Emesis (Between-Feed)',
@@ -174,7 +174,7 @@ export function FortificationCard({
             backgroundColor: isDark ? '#e2ad4d' : '#b97714',
             barPercentage: 0.72,
             categoryPercentage: 0.56,
-            maxBarThickness: 84,
+            maxBarThickness: 112,
           },
           {
             label: 'Discarded',
@@ -183,7 +183,7 @@ export function FortificationCard({
             backgroundColor: isDark ? '#4a525c' : '#cbd1d8',
             barPercentage: 0.72,
             categoryPercentage: 0.56,
-            maxBarThickness: 84,
+            maxBarThickness: 112,
           },
         ],
       },
@@ -191,7 +191,7 @@ export function FortificationCard({
         responsive: true,
         maintainAspectRatio: false,
         animation: false,
-        layout: { padding: { top: 8 } },
+        layout: { padding: { top: 24, left: 6, right: 6 } },
         interaction: { mode: 'index', intersect: false },
         plugins: {
           legend: {
@@ -265,7 +265,7 @@ export function FortificationCard({
           <ChartCanvas
             config={fortConfig}
             ariaLabel="Fortification comparison chart"
-            minWidth={Math.max(fortGroups.length * 115, 0)}
+            minWidth={Math.max(fortGroups.length * 145, 0)}
           />
         ) : (
           <div className="web-empty-state">No fortification data yet.</div>

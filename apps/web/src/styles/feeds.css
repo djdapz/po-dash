@@ -36,6 +36,38 @@
   background: var(--status-danger-soft);
 }
 
+.log-shell {
+  overflow-x: clip;
+}
+
+.log-form {
+  min-width: 0;
+}
+
+.log-submit-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.log-submit-btn.log-submit-btn-compact {
+  width: auto;
+  min-width: 0;
+  flex: 0 1 auto;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+
+.log-submit-btn.log-submit-btn-fill {
+  width: auto;
+  min-width: 0;
+  flex: 1 1 0;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+
 .log-submit-hint {
   margin: 8px 0 0;
   text-align: center;
@@ -47,13 +79,65 @@
   flex-wrap: wrap;
 }
 
+.log-banner-success {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.log-banner-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
 .log-banner-main {
   flex: 1 1 200px;
+  min-width: 0;
+}
+
+.log-banner-head .log-banner-main {
+  flex: 1 1 auto;
+}
+
+.log-banner-head .log-banner-dismiss {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  margin: -2px -6px 0 0;
 }
 
 .log-banner-actions {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   flex-shrink: 1;
+}
+
+.log-banner-success .log-banner-actions {
+  width: 100%;
+}
+
+.log-banner-link.feed-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.log-banner-link.feed-action-btn:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .web-feed-item {
@@ -309,5 +393,29 @@
   .feed-action-btn {
     min-height: 44px;
     padding: 6px 12px;
+  }
+
+  .log-banner-head .log-banner-dismiss {
+    min-width: 44px;
+    min-height: 44px;
+    margin: -8px -10px -8px 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .log-submit-wrap {
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 10px var(--space-3) max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 420px) {
+  .log-submit-btn.log-submit-btn-compact,
+  .log-submit-btn.log-submit-btn-fill {
+    padding: 0 12px;
+    font-size: var(--text-sm);
   }
 }
