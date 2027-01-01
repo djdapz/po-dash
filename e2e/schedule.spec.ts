@@ -192,3 +192,35 @@ test('leads wake-up with active Feed row before projected Play when feeding time
   expect(nextRow).toContain('Play');
   expect(nextRow).toContain('~1:25 PM');
 });
+
+test('shows simplified Assumed napping? card with Confirm nap and Still awake actions', async ({ page }) => {
+  const todayChicago = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Chicago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const tenFifteenAm = new Date(`${todayChicago}T10:15:00-06:00`);
+  await page.clock.setFixedTime(tenFifteenAm);
+
+  const wakeRes = await page.request.post('/api/sleep', {
+    data: {
+      kind: 'day_wake',
+      startedAt: new Date(`${todayChicago}T08:00:00-06:00`).toISOString(),
+    },
+  });
+  expect(wakeRes.ok()).toBe(true);
+
+  await page.goto('/');
+  const rightNow = page.getByLabel('Right now sleep and wake status');
+  await expect(rightNow.getByText('Assumed napping?')).toBeVisible();
+  await expect(rightNow.getByRole('button', { name: 'Confirm nap', exact: true })).toBeVisible();
+  await expect(rightNow.getByRole('button', { name: 'Still awake', exact: true })).toBeVisible();
+  await expect(rightNow.getByRole('button', { name: 'Already woke up? Log wake time' })).toBeVisible();
+
+  // Confirm nap opens prefilled start_nap tray and persists a real open nap
+  await rightNow.getByRole('button', { name: 'Confirm nap', exact: true }).click();
+  await rightNow.getByRole('button', { name: 'Confirm nap start', exact: true }).click();
+  await expect(rightNow.getByRole('button', { name: 'She Woke Up', exact: true })).toBeVisible();
+  await expect(rightNow.getByText('Assumed', { exact: true })).toHaveCount(0);
+});

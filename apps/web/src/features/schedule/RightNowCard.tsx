@@ -151,9 +151,14 @@ export function RightNowCard({
     setEditingWakeStart(false);
   };
 
-  const openTray = (kind: TrayKind) => {
+  const openTray = (kind: TrayKind, initialIso?: string) => {
     setTray(kind);
-    setOffsetMin(0);
+    if (initialIso) {
+      const diffMin = Math.round((getNowMs() - Date.parse(initialIso)) / 60_000);
+      setOffsetMin(Number.isFinite(diffMin) ? Math.max(0, Math.min(240, diffMin)) : 0);
+    } else {
+      setOffsetMin(0);
+    }
     setWakeStartShiftMin(0);
     setEditingWakeStart(false);
     setBedtimeShiftMin(0);
@@ -390,7 +395,9 @@ export function RightNowCard({
   return (
     <section className={`card rn-card ${cardAccentCls}`} aria-label="Right now sleep and wake status">
       <div className="rn-head">
-        <h2 className="rn-phase-label">{rn.phaseLabel}</h2>
+        <h2 className="rn-phase-label">
+          {rn.phase === 'napping' && rn.isAssumed ? 'Assumed napping?' : rn.phaseLabel}
+        </h2>
         <div className="rn-head-actions">
           {canReopenEarlyWake && (
             <button
@@ -719,6 +726,7 @@ export function RightNowCard({
           </div>
         </div>
       ) : (
+        <>
         <div className="rn-actions">
           {rn.phase === 'awake' && (
             <button
@@ -731,27 +739,38 @@ export function RightNowCard({
             </button>
           )}
 
-          {rn.phase === 'napping' && (
+          {rn.phase === 'napping' && rn.isAssumed && (
             <>
               <button
                 type="button"
-                className="sched-btn sched-btn-primary"
+                className="sched-btn sched-btn-sleep"
                 disabled={isBusy}
-                onClick={() => openTray('wake_up')}
+                onClick={() => openTray('start_nap', rn.assumedSleepStartIso ?? undefined)}
               >
-                She Woke Up
+                Confirm nap
               </button>
-              {rn.isAssumed && rn.assumedSleepStartIso && (
-                <button
-                  type="button"
-                  className="sched-btn sched-btn-secondary"
-                  disabled={isBusy}
-                  onClick={() => onDismissAssumed(rn.assumedSleepStartIso!)}
-                >
-                  Not napping
-                </button>
-              )}
+              <button
+                type="button"
+                className="sched-btn sched-btn-secondary"
+                disabled={isBusy}
+                onClick={() => {
+                  if (rn.assumedSleepStartIso) onDismissAssumed(rn.assumedSleepStartIso);
+                }}
+              >
+                Still awake
+              </button>
             </>
+          )}
+
+          {rn.phase === 'napping' && !rn.isAssumed && (
+            <button
+              type="button"
+              className="sched-btn sched-btn-primary"
+              disabled={isBusy}
+              onClick={() => openTray('wake_up')}
+            >
+              She Woke Up
+            </button>
           )}
 
           {rn.phase === 'night_sleep' && rn.isAssumed && isNightHours && (
@@ -838,6 +857,19 @@ export function RightNowCard({
             </>
           )}
         </div>
+        {rn.phase === 'napping' && rn.isAssumed && (
+          <div className="rn-assumed-sub-action">
+            <button
+              type="button"
+              className="sched-inline-link"
+              disabled={isBusy}
+              onClick={() => openTray('wake_up')}
+            >
+              Already woke up? Log wake time
+            </button>
+          </div>
+        )}
+        </>
       )}
     </section>
   );

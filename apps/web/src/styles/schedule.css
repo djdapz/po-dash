@@ -352,6 +352,12 @@
   flex: 1;
 }
 
+.rn-assumed-sub-action {
+  display: flex;
+  justify-content: center;
+  margin-top: -4px;
+}
+
 /* Inline hairline tray (replaces trigger row — Rule 2) */
 .sched-tray {
   border-top: 1px solid var(--border-subtle);
