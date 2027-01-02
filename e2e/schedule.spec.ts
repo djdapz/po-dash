@@ -268,3 +268,60 @@ test('shows 3 AM safety guardrail on Woke for the Day during night sleep but not
   await expect(morningRightNow.getByText(/did you mean Log Night Feed\?/)).toHaveCount(0);
   await expect(morningRightNow.getByRole('button', { name: 'Start today’s plan', exact: true })).toBeVisible();
 });
+
+test('wraps Night Sleep and overnight feeds in a continuous purple rail without redundant row labels', async ({ page }) => {
+  const todayChicago = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Chicago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const nowMs = Date.parse(`${todayChicago}T21:41:00-06:00`);
+  const feedRes = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(`${todayChicago}T19:58:00-06:00`).toISOString(),
+      bottleMl: 125,
+      notFinishedMl: 15,
+      fortificationKcal: 24,
+    },
+  });
+  expect(feedRes.ok()).toBe(true);
+  const sleepRes = await page.request.post('/api/sleep', {
+    data: {
+      kind: 'night',
+      startedAt: new Date(`${todayChicago}T20:15:00-06:00`).toISOString(),
+    },
+  });
+  expect(sleepRes.ok()).toBe(true);
+
+  await page.clock.setFixedTime(new Date(nowMs));
+  await page.goto('/');
+
+  const scheduleCard = page.getByLabel("Today's schedule");
+  const timeline = scheduleCard.locator('.sched-timeline');
+  const nightSpan = timeline.getByTestId('night-sleep-span');
+  await expect(nightSpan).toBeVisible();
+
+  // Feed before bedtime stays outside the night-sleep rail
+  await expect(nightSpan.getByText('110 mL digested')).toHaveCount(0);
+  await expect(timeline.getByText('110 mL digested')).toBeVisible();
+
+  // Night Sleep, NOW divider, and upcoming overnight feeds sit inside the continuous purple rail
+  await expect(nightSpan.getByText('Night Sleep', { exact: true })).toBeVisible();
+  await expect(nightSpan.getByText('NOW · 9:41 PM')).toBeVisible();
+  await expect(nightSpan.getByText('Overnight feed')).toHaveCount(2);
+
+  // Redundant noise copy is removed from timeline rows and footer
+  await expect(timeline.getByText(/Since 8:15 PM/)).toHaveCount(0);
+  await expect(timeline.getByText(/Back to sleep/)).toHaveCount(0);
+  await expect(timeline.getByText('Logged', { exact: true })).toHaveCount(0);
+  await expect(timeline.getByText('Sleeping', { exact: true })).toHaveCount(0);
+  await expect(timeline.getByText('Eat', { exact: true })).toHaveCount(0);
+  const footer = scheduleCard.locator('.sched-footer');
+  await expect(footer.getByText(/Projected:/)).toBeVisible();
+  await expect(footer.getByText(/Asleep/)).toHaveCount(0);
+
+  // Tapping Night Sleep still opens the inline editor cleanly inside the rail
+  await nightSpan.getByRole('button', { name: /Night Sleep/ }).click();
+  await expect(nightSpan.getByText('Fell asleep at')).toBeVisible();
+});

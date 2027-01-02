@@ -915,8 +915,209 @@ export function TodayScheduleCard({
 
   // Place NOW divider strictly chronologically before the FIRST row starting after nowMs
   const nowInsertIdx = visibleRows.findIndex((r) => Date.parse(r.startIso) > nowMs);
+  const nightStartIdx = visibleRows.findIndex((r) => r.isBedtime);
+  const dayRows = nightStartIdx === -1 ? visibleRows : visibleRows.slice(0, nightStartIdx);
+  const nightRows = nightStartIdx === -1 ? [] : visibleRows.slice(nightStartIdx);
+  const isNightSpanProj = nightRows.length > 0 && nightRows[0].status === 'proj';
 
   const isConfirmedBedtime = schedule.activeSleepLog?.kind === 'night';
+  const showFooterAsleep = !isConfirmedBedtime && schedule.phase !== 'night_sleep';
+
+  const renderNowSep = (key = 'now-sep') => (
+    <div key={key} className="sched-now-sep" role="separator">
+      <span className="sched-now-pill">NOW · {formatClockTime(schedule.nowIso, timeZone)}</span>
+      <span className="sched-now-line" />
+    </div>
+  );
+
+  const renderTimelineItem = (row: ScheduleTimelineRow, rowIdx: number, inNightSpan: boolean) => {
+    const showNow = rowIdx === nowInsertIdx && !(inNightSpan && rowIdx === nightStartIdx);
+    const isPast = row.status === 'past';
+    const isProj = row.status === 'proj';
+    const isAssumed = row.status === 'assumed';
+    const isNow = row.status === 'now';
+    const feed = row.feed;
+    const meta = feed ? chainById.get(feed.id) : undefined;
+    const prevRow = rowIdx > 0 ? visibleRows[rowIdx - 1] : null;
+    // Only indent continuation when the immediately preceding visible row is its parent feed (never under a nap!)
+    const indentUnderPrev = Boolean(
+      meta?.isSameDayChild &&
+        prevRow?.feed &&
+        (prevRow.feed.id === feed?.parentFeedId || chainById.get(prevRow.feed.id)?.isSameDayChild)
+    );
+    const parentFeed = feed?.parentFeedId ? feedById.get(feed.parentFeedId) : null;
+    const pendingCarry =
+      feed && expiry && !expiry.isStale && expiry.latestFeed.id === feed.id ? expiry : null;
+    const timeLabel = feed
+      ? `${feed.startedAtInferred ? '~' : ''}${formatClockTime(feed.startedAt, timeZone)}`
+      : `${isProj ? '~' : ''}${formatClockTime(row.startIso, timeZone)}`;
+
+    const dotCls = `sched-tl-dot is-${row.kind}${isProj ? ' is-proj' : ''}${isAssumed ? ' is-assumed' : ''}${isNow ? ' is-now' : ''}`;
+    const itemCls = [
+      'sched-tl-item',
+      indentUnderPrev ? 'is-carry-child' : '',
+      isNow ? 'is-now' : '',
+      inNightSpan && row.isNightFeed ? 'is-night-feed' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    if (feed) {
+      const hasCarryIn = Boolean(meta && meta.carriedInAmount > 0);
+      const showOffered =
+        Math.round(feed.amountDigested) !== Math.round(feed.bottleMl) || hasCarryIn;
+      const carryNote = hasCarryIn && meta
+        ? ` (incl. ${formatVol(meta.carriedInAmount, volUnit)} carryover${!indentUnderPrev && parentFeed ? ` from ${formatClockTime(parentFeed.startedAt, timeZone)}` : ''})`
+        : '';
+      const feedDetailParts: string[] = [];
+      if (showOffered) {
+        feedDetailParts.push(`of ${formatVol(feed.bottleMl, volUnit)}${carryNote}`);
+      }
+      if (feed.digestedKcal !== null) {
+        feedDetailParts.push(`${Math.round(feed.digestedKcal)} kcal`);
+      }
+      if (feed.additions.length > 0) {
+        feedDetailParts.push(feed.additions.join(', '));
+      }
+
+      return (
+        <div
+          key={row.id}
+          className={itemCls}
+          style={
+            indentUnderPrev && meta
+              ? ({ '--carry-depth': meta.visualDepth } as React.CSSProperties)
+              : undefined
+          }
+        >
+          {showNow && renderNowSep(`now-${row.id}`)}
+          <button
+            type="button"
+            className="sched-tl-row sched-tl-row-btn is-past"
+            aria-expanded={expandedRowId === row.id}
+            onClick={() => openRowEditor(row)}
+          >
+            <span className="sched-tl-time">
+              {indentUnderPrev ? '↳ ' : ''}
+              {timeLabel}
+            </span>
+            <span className="sched-tl-dot-col">
+              <span className={dotCls} />
+            </span>
+            <span className="sched-tl-main">
+              <span className="sched-tl-title-line">
+                <span className="sched-tl-title">{row.title}</span>
+                {!inNightSpan && row.isNightFeed && row.title !== 'Night feed' && (
+                  <span className="sched-tag sched-tag-sleep">Night feed</span>
+                )}
+                {meta?.carriedInFromPriorDay && (
+                  <span className="sched-tag sched-tag-muted">From prior day</span>
+                )}
+                {meta?.isChainEnd && (
+                  <span className="sched-tag sched-tag-good">
+                    {formatVol(meta.chainDigested, volUnit)} combined
+                  </span>
+                )}
+                {pendingCarry && feed.amountCarriedOver > 0 && (
+                  <span
+                    className={`sched-tag ${pendingCarry.status === 'expired' ? 'sched-tag-danger' : 'sched-tag-warn'}`}
+                  >
+                    {formatVol(feed.amountCarriedOver, volUnit)} carryover
+                    {pendingCarry.isExpired ? ' · expired' : ' · pending'}
+                  </span>
+                )}
+                {feed.amountTubed > 0 && (
+                  <span className="sched-tag sched-tag-muted">
+                    {formatVol(feed.amountTubed, volUnit)} tubed
+                  </span>
+                )}
+                {feed.emesisMl > 0 && (
+                  <span className="sched-tag sched-tag-danger">
+                    {formatVol(feed.emesisMl, volUnit)} emesis
+                  </span>
+                )}
+              </span>
+              {feedDetailParts.length > 0 && (
+                <span className="sched-tl-detail">{feedDetailParts.join(' · ')}</span>
+              )}
+              {feed.note && <span className="web-feed-note">{feed.note}</span>}
+            </span>
+            <span className="sched-tl-val-col">
+              <span className="sched-tl-val">{formatVol(feed.amountDigested, volUnit)} digested</span>
+              <span className="sched-row-cue" aria-hidden="true">
+                {expandedRowId === row.id ? '▴' : '▾'}
+              </span>
+            </span>
+          </button>
+          {renderEditor(row)}
+        </div>
+      );
+    }
+
+    const isExpandable = isAssumed || isProj || Boolean(row.sleepLog);
+    const valueLabel = row.projectedMl
+      ? `~${formatVol(row.projectedMl, volUnit)}`
+      : row.isBedtime && isProj
+        ? `~${formatClockTime(row.startIso, timeZone)}`
+        : `${isProj ? '~' : ''}${formatScheduleDuration(row.durationMin)}`;
+    const suppressSince =
+      row.isBedtime && (isNow || isAssumed) && row.detail.startsWith('Since ');
+    const suppressBackToSleep = inNightSpan && row.detail === 'Back to sleep';
+    const displayDetail = suppressSince || suppressBackToSleep ? '' : row.detail;
+
+    return (
+      <div key={row.id} className={itemCls}>
+        {showNow && renderNowSep(`now-${row.id}`)}
+        {isExpandable ? (
+          <button
+            type="button"
+            className={`sched-tl-row sched-tl-row-btn${isPast ? ' is-past' : ''}`}
+            aria-expanded={expandedRowId === row.id}
+            onClick={() => openRowEditor(row)}
+          >
+            <span className="sched-tl-time">{timeLabel}</span>
+            <span className="sched-tl-dot-col">
+              <span className={dotCls} />
+            </span>
+            <span className="sched-tl-main">
+              <span className="sched-tl-title-line">
+                <span className="sched-tl-title">{row.title}</span>
+                {isAssumed && <span className="sched-tag sched-tag-muted">Assumed</span>}
+                {row.isShortNap && <span className="sched-tag sched-tag-warn">Short nap</span>}
+                {row.wakeCapReason === 'bedtime_buffer' && (
+                  <span className="sched-tag sched-tag-sleep">Bedtime cap</span>
+                )}
+              </span>
+              {displayDetail && <span className="sched-tl-detail">{displayDetail}</span>}
+            </span>
+            <span className="sched-tl-val-col">
+              <span className="sched-tl-val">{valueLabel}</span>
+              <span className="sched-row-cue" aria-hidden="true">
+                {expandedRowId === row.id ? '▴' : '▾'}
+              </span>
+            </span>
+          </button>
+        ) : (
+          <div className={`sched-tl-row${isPast ? ' is-past' : ''}`}>
+            <span className="sched-tl-time">{timeLabel}</span>
+            <span className="sched-tl-dot-col">
+              <span className={dotCls} />
+            </span>
+            <div className="sched-tl-main">
+              <div className="sched-tl-title-line">
+                <span className="sched-tl-title">{row.title}</span>
+              </div>
+              {displayDetail && <span className="sched-tl-detail">{displayDetail}</span>}
+            </div>
+            <div className="sched-tl-val-col">
+              <span className="sched-tl-val">{valueLabel}</span>
+            </div>
+          </div>
+        )}
+        {renderEditor(row)}
+      </div>
+    );
+  };
 
   return (
     <section className="card today-feeds-card today-schedule-card" aria-label="Today's schedule">
@@ -1177,216 +1378,18 @@ export function TodayScheduleCard({
       )}
 
       <div className="sched-timeline">
-        {visibleRows.map((row, rowIdx) => {
-          const showNow = rowIdx === nowInsertIdx;
-          const isPast = row.status === 'past';
-          const isProj = row.status === 'proj';
-          const isAssumed = row.status === 'assumed';
-          const feed = row.feed;
-          const meta = feed ? chainById.get(feed.id) : undefined;
-          const prevRow = rowIdx > 0 ? visibleRows[rowIdx - 1] : null;
-          // Only indent continuation when the immediately preceding visible row is its parent feed (never under a nap!)
-          const indentUnderPrev = Boolean(
-            meta?.isSameDayChild &&
-              prevRow?.feed &&
-              (prevRow.feed.id === feed?.parentFeedId || chainById.get(prevRow.feed.id)?.isSameDayChild)
-          );
-          const parentFeed = feed?.parentFeedId ? feedById.get(feed.parentFeedId) : null;
-          const pendingCarry =
-            feed && expiry && !expiry.isStale && expiry.latestFeed.id === feed.id ? expiry : null;
-          const timeLabel = feed
-            ? `${feed.startedAtInferred ? '~' : ''}${formatClockTime(feed.startedAt, timeZone)}`
-            : `${isProj ? '~' : ''}${formatClockTime(row.startIso, timeZone)}`;
-
-          const dotCls = `sched-tl-dot is-${row.kind}${isProj ? ' is-proj' : ''}${isAssumed ? ' is-assumed' : ''}`;
-          const itemCls = [
-            'sched-tl-item',
-            indentUnderPrev ? 'is-carry-child' : '',
-          ]
-            .filter(Boolean)
-            .join(' ');
-
-          if (feed) {
-            return (
-              <div
-                key={row.id}
-                className={itemCls}
-                style={
-                  indentUnderPrev && meta
-                    ? ({ '--carry-depth': meta.visualDepth } as React.CSSProperties)
-                    : undefined
-                }
-              >
-                {showNow && (
-                  <div className="sched-now-sep" role="separator">
-                    <span className="sched-now-pill">NOW · {formatClockTime(schedule.nowIso, timeZone)}</span>
-                    <span className="sched-now-line" />
-                  </div>
-                )}
-                <button
-                  type="button"
-                  className="sched-tl-row sched-tl-row-btn is-past"
-                  aria-expanded={expandedRowId === row.id}
-                  onClick={() => openRowEditor(row)}
-                >
-                  <span className="sched-tl-time">
-                    {indentUnderPrev ? '↳ ' : ''}
-                    {timeLabel}
-                  </span>
-                  <span className="sched-tl-dot-col">
-                    <span className={dotCls} />
-                  </span>
-                  <span className="sched-tl-main">
-                    <span className="sched-tl-title-line">
-                      <span className="sched-tl-title">{row.title}</span>
-                      {row.isNightFeed && row.title !== 'Night feed' && (
-                        <span className="sched-tag sched-tag-sleep">Night feed</span>
-                      )}
-                      {meta?.carriedInFromPriorDay && (
-                        <span className="sched-tag sched-tag-muted">From prior day</span>
-                      )}
-                      {meta?.isChainEnd && (
-                        <span className="sched-tag sched-tag-good">
-                          {formatVol(meta.chainDigested, volUnit)} combined
-                        </span>
-                      )}
-                      {pendingCarry && feed.amountCarriedOver > 0 && (
-                        <span
-                          className={`sched-tag ${pendingCarry.status === 'expired' ? 'sched-tag-danger' : 'sched-tag-warn'}`}
-                        >
-                          {formatVol(feed.amountCarriedOver, volUnit)} carryover
-                          {pendingCarry.isExpired ? ' · expired' : ' · pending'}
-                        </span>
-                      )}
-                      {feed.amountTubed > 0 && (
-                        <span className="sched-tag sched-tag-muted">
-                          {formatVol(feed.amountTubed, volUnit)} tubed
-                        </span>
-                      )}
-                      {feed.emesisMl > 0 && (
-                        <span className="sched-tag sched-tag-danger">
-                          {formatVol(feed.emesisMl, volUnit)} emesis
-                        </span>
-                      )}
-                    </span>
-                    <span className="sched-tl-detail">
-                      of {formatVol(feed.bottleMl, volUnit)}
-                      {meta && meta.carriedInAmount > 0
-                        ? ` (incl. ${formatVol(meta.carriedInAmount, volUnit)} carryover${!indentUnderPrev && parentFeed ? ` from ${formatClockTime(parentFeed.startedAt, timeZone)}` : ''})`
-                        : ''}
-                      {feed.digestedKcal !== null ? ` · ${Math.round(feed.digestedKcal)} kcal` : ''}
-                      {feed.additions.length > 0 ? ` · ${feed.additions.join(', ')}` : ''}
-                    </span>
-                    {feed.note && <span className="web-feed-note">{feed.note}</span>}
-                  </span>
-                  <span className="sched-tl-val-col">
-                    <span className="sched-tl-val">{formatVol(feed.amountDigested, volUnit)} digested</span>
-                    <span className="sched-tl-val-sub">
-                      Logged <span className="sched-row-cue" aria-hidden="true">{expandedRowId === row.id ? '▴' : '▾'}</span>
-                    </span>
-                  </span>
-                </button>
-                {renderEditor(row)}
-              </div>
-            );
-          }
-
-          const isExpandable =
-            isAssumed ||
-            isProj ||
-            Boolean(row.sleepLog);
-          const valueLabel = row.projectedMl
-            ? `~${formatVol(row.projectedMl, volUnit)}`
-            : row.isBedtime && isProj
-              ? `~${formatClockTime(row.startIso, timeZone)}`
-              : `${isProj ? '~' : ''}${formatScheduleDuration(row.durationMin)}`;
-          const subLabel =
-            row.status === 'assumed'
-              ? 'Assumed'
-              : row.status === 'now'
-                ? row.kind === 'sleep'
-                  ? 'Sleeping'
-                  : 'Active'
-                : row.status === 'past'
-                  ? row.kind === 'play'
-                    ? 'Play'
-                    : 'Logged'
-                  : row.kind === 'eat'
-                    ? 'Eat'
-                    : row.kind === 'play'
-                      ? 'Play'
-                      : row.isBedtime
-                        ? 'Bedtime'
-                        : 'Nap';
-
-          return (
-            <div key={row.id} className="sched-tl-item">
-              {showNow && (
-                <div className="sched-now-sep" role="separator">
-                  <span className="sched-now-pill">NOW · {formatClockTime(schedule.nowIso, timeZone)}</span>
-                  <span className="sched-now-line" />
-                </div>
-              )}
-              {isExpandable ? (
-                <button
-                  type="button"
-                  className={`sched-tl-row sched-tl-row-btn${isPast ? ' is-past' : ''}`}
-                  aria-expanded={expandedRowId === row.id}
-                  onClick={() => openRowEditor(row)}
-                >
-                  <span className="sched-tl-time">{timeLabel}</span>
-                  <span className="sched-tl-dot-col">
-                    <span className={dotCls} />
-                  </span>
-                  <span className="sched-tl-main">
-                    <span className="sched-tl-title-line">
-                      <span className="sched-tl-title">{row.title}</span>
-                      {isAssumed && <span className="sched-tag sched-tag-muted">Assumed</span>}
-                      {row.isShortNap && <span className="sched-tag sched-tag-warn">Short nap</span>}
-                      {row.wakeCapReason === 'bedtime_buffer' && (
-                        <span className="sched-tag sched-tag-sleep">Bedtime cap</span>
-                      )}
-                    </span>
-                    <span className="sched-tl-detail">{row.detail}</span>
-                  </span>
-                  <span className="sched-tl-val-col">
-                    <span className="sched-tl-val">{valueLabel}</span>
-                    <span className="sched-tl-val-sub">
-                      {subLabel}{' '}
-                      <span className="sched-row-cue" aria-hidden="true">
-                        {expandedRowId === row.id ? '▴' : '▾'}
-                      </span>
-                    </span>
-                  </span>
-                </button>
-              ) : (
-                <div className={`sched-tl-row${isPast ? ' is-past' : ''}`}>
-                  <span className="sched-tl-time">{timeLabel}</span>
-                  <span className="sched-tl-dot-col">
-                    <span className={dotCls} />
-                  </span>
-                  <div className="sched-tl-main">
-                    <div className="sched-tl-title-line">
-                      <span className="sched-tl-title">{row.title}</span>
-                    </div>
-                    <span className="sched-tl-detail">{row.detail}</span>
-                  </div>
-                  <div className="sched-tl-val-col">
-                    <span className="sched-tl-val">{valueLabel}</span>
-                    <span className="sched-tl-val-sub">{subLabel}</span>
-                  </div>
-                </div>
-              )}
-              {renderEditor(row)}
-            </div>
-          );
-        })}
-        {nowInsertIdx === -1 && visibleRows.length > 0 && (
-          <div className="sched-now-sep" role="separator">
-            <span className="sched-now-pill">NOW · {formatClockTime(schedule.nowIso, timeZone)}</span>
-            <span className="sched-now-line" />
+        {dayRows.map((row, idx) => renderTimelineItem(row, idx, false))}
+        {nightRows.length > 0 && nowInsertIdx === nightStartIdx && renderNowSep('now-before-night')}
+        {nightRows.length > 0 && (
+          <div
+            className={`sched-night-span${isNightSpanProj ? ' is-proj' : ''}`}
+            data-testid="night-sleep-span"
+          >
+            {nightRows.map((row, offset) => renderTimelineItem(row, nightStartIdx + offset, true))}
+            {nowInsertIdx === -1 && renderNowSep('now-end-night')}
           </div>
         )}
+        {nightRows.length === 0 && nowInsertIdx === -1 && dayRows.length > 0 && renderNowSep('now-end-day')}
       </div>
 
       <div className="sched-footer">
@@ -1412,13 +1415,14 @@ export function TodayScheduleCard({
                 : 'In goal'}
           </span>
         </span>
-        <span>
-          Asleep{' '}
-          <strong className="sched-num-med">
-            {isConfirmedBedtime ? '' : '~'}
-            {formatClockTime(schedule.projectedAsleepIso, timeZone)}
-          </strong>
-        </span>
+        {showFooterAsleep && (
+          <span>
+            Asleep{' '}
+            <strong className="sched-num-med">
+              ~{formatClockTime(schedule.projectedAsleepIso, timeZone)}
+            </strong>
+          </span>
+        )}
       </div>
     </section>
   );
