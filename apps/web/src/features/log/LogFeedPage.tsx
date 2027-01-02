@@ -17,13 +17,16 @@ import { getNow, getNowMs } from '../../lib/clock';
 import { computeCarryOverExpiry } from '../../lib/dashboardMath';
 import {
   formatLogVol,
+  formatTareWeight,
   formatVol,
+  gramsToWeightOz,
   logOzToMl,
   roundClean,
   safeLocalStorageGet,
   safeLocalStorageSet,
   toLocalDateInputValue,
   toLocalTimeInputValue,
+  weightOzToGrams,
   type VolUnit,
 } from '../../lib/format';
 import {
@@ -190,6 +193,19 @@ export function LogFeedPage({
   };
 
   const handleChangeVolUnit = (next: VolUnit) => {
+    if (next === volUnit) return;
+    if (bottleScaleMode && bottleScaleWeightG.trim() !== '') {
+      const n = Number(bottleScaleWeightG);
+      if (Number.isFinite(n)) {
+        setBottleScaleWeightG(String(next === 'oz' ? gramsToWeightOz(n) : weightOzToGrams(n)));
+      }
+    }
+    if (scaleMode && scaleWeightG.trim() !== '') {
+      const n = Number(scaleWeightG);
+      if (Number.isFinite(n)) {
+        setScaleWeightG(String(next === 'oz' ? gramsToWeightOz(n) : weightOzToGrams(n)));
+      }
+    }
     setVolUnit(next);
     safeLocalStorageSet(LOG_VOL_UNIT_KEY, next);
   };
@@ -224,13 +240,13 @@ export function LogFeedPage({
   const selectedTare = bottleTares.find((t) => t.label === selectedTareLabel) ?? bottleTares[0] ?? null;
 
   const bottleScaleResult = useMemo(
-    () => computeTareDiff(bottleScaleMode && !usingCarryOver, bottleScaleWeightG, selectedTare),
-    [bottleScaleMode, usingCarryOver, bottleScaleWeightG, selectedTare]
+    () => computeTareDiff(bottleScaleMode && !usingCarryOver, bottleScaleWeightG, selectedTare, volUnit),
+    [bottleScaleMode, usingCarryOver, bottleScaleWeightG, selectedTare, volUnit]
   );
 
   const scaleResult = useMemo(
-    () => computeTareDiff(scaleMode, scaleWeightG, selectedTare),
-    [scaleMode, scaleWeightG, selectedTare]
+    () => computeTareDiff(scaleMode, scaleWeightG, selectedTare, volUnit),
+    [scaleMode, scaleWeightG, selectedTare, volUnit]
   );
 
   const effectiveBottleMl =
@@ -264,15 +280,23 @@ export function LogFeedPage({
     if (next) {
       const raw = lastBottleRawRef.current.trim();
       const parsed = Number(raw);
+      const tareInUnit = selectedTare
+        ? volUnit === 'oz'
+          ? gramsToWeightOz(selectedTare.tareGrams)
+          : selectedTare.tareGrams
+        : 0;
       if (
         bottleEditedWhileOffRef.current &&
         raw &&
         Number.isFinite(parsed) &&
-        parsed > (selectedTare?.tareGrams ?? 0)
+        parsed > tareInUnit
       ) {
         setBottleScaleWeightG(raw);
       } else if (selectedTare && bottleMl > 0) {
-        setBottleScaleWeightG(String(roundClean(bottleMl + selectedTare.tareGrams, 1)));
+        const grossG = bottleMl + selectedTare.tareGrams;
+        setBottleScaleWeightG(
+          String(volUnit === 'oz' ? gramsToWeightOz(grossG) : roundClean(grossG, 1))
+        );
       }
       setBottleScaleMode(true);
       return;
@@ -428,13 +452,21 @@ export function LogFeedPage({
       !usingCarryOver &&
       (!selectedTare || bottleScaleResult?.status !== 'ok' || bottleScaleResult.ml <= 0)
     ) {
-      setErrorBanner('Enter a valid starting bottle scale weight greater than the empty bottle tare.');
+      setErrorBanner(
+        selectedTare
+          ? `Enter a starting bottle weight greater than ${formatTareWeight(selectedTare.tareGrams, volUnit)}.`
+          : 'Enter a valid starting bottle weight greater than the empty bottle tare.'
+      );
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
     if (scaleMode && (!selectedTare || scaleResult?.status !== 'ok')) {
-      setErrorBanner('Enter a valid leftover scale weight ≥ empty bottle tare.');
+      setErrorBanner(
+        selectedTare
+          ? `Enter a leftover bottle weight ≥ ${formatTareWeight(selectedTare.tareGrams, volUnit)}.`
+          : 'Enter a valid leftover weight ≥ empty bottle tare.'
+      );
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -695,12 +727,16 @@ export function LogFeedPage({
               setExpiredConfirmed(false);
             }}
             onConfirmExpiredCarryOver={() => setExpiredConfirmed(true)}
-            onStepBottleScaleG={(deltaG) =>
+            onStepBottleScaleG={(delta) =>
               setBottleScaleWeightG((v) => {
                 if (!v.trim()) {
-                  return String(Math.ceil(selectedTare?.tareGrams ?? 160) + Math.max(0, deltaG));
+                  const base =
+                    volUnit === 'oz'
+                      ? gramsToWeightOz(selectedTare?.tareGrams ?? 160)
+                      : Math.ceil(selectedTare?.tareGrams ?? 160);
+                  return String(roundClean(base + Math.max(0, delta), volUnit === 'oz' ? 2 : 1));
                 }
-                return String(Math.max(0, (Number(v) || 0) + deltaG));
+                return String(roundClean(Math.max(0, (Number(v) || 0) + delta), volUnit === 'oz' ? 2 : 1));
               })
             }
             onChangeBottleScaleWeightG={setBottleScaleWeightG}
@@ -764,12 +800,16 @@ export function LogFeedPage({
             onSetScaleMode={handleSetScaleMode}
             onApplyScaleSuggestion={handleApplyLeftoverScaleSuggestion}
             onUseRawAsVolume={handleUseLeftoverRawAsVolume}
-            onStepScaleG={(deltaG) =>
+            onStepScaleG={(delta) =>
               setScaleWeightG((v) => {
                 if (!v.trim()) {
-                  return String(Math.ceil(selectedTare?.tareGrams ?? 160) + Math.max(0, deltaG));
+                  const base =
+                    volUnit === 'oz'
+                      ? gramsToWeightOz(selectedTare?.tareGrams ?? 160)
+                      : Math.ceil(selectedTare?.tareGrams ?? 160);
+                  return String(roundClean(base + Math.max(0, delta), volUnit === 'oz' ? 2 : 1));
                 }
-                return String(Math.max(0, (Number(v) || 0) + deltaG));
+                return String(roundClean(Math.max(0, (Number(v) || 0) + delta), volUnit === 'oz' ? 2 : 1));
               })
             }
             onChangeScaleWeightG={setScaleWeightG}

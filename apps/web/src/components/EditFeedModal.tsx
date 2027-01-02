@@ -131,7 +131,7 @@ export function EditFeedModal({ feed, onClose, onDeleted }: EditFeedModalProps) 
       setEmesisMl(raw);
     },
     () => setEmesisMl('0'),
-    nfScaleMode ? `e.g. ${Math.round((selectedTare?.tareGrams ?? 160) + 20)}` : '0'
+    '0'
   );
 
   const { resetDraft: resetBottleDraft } = bottleInput;
@@ -405,28 +405,19 @@ export function EditFeedModal({ feed, onClose, onDeleted }: EditFeedModalProps) 
 
             <div className="modal-field">
               <div className="modal-field-head">
-                <label htmlFor="edit-bottle-ml">
-                  {bottleScaleMode ? 'Bottle on scale (g)' : 'Bottle (mL)'}
-                </label>
+                <label htmlFor="edit-bottle-ml">Bottle (mL)</label>
                 {selectedTare && (
-                  <div className="log-mode-seg" role="group" aria-label="Bottle input mode">
-                    <button
-                      type="button"
-                      className={!bottleScaleMode ? 'log-mode-seg-btn active' : 'log-mode-seg-btn'}
-                      aria-pressed={!bottleScaleMode}
-                      onClick={() => handleSetBottleScaleMode(false)}
-                    >
-                      mL
-                    </button>
-                    <button
-                      type="button"
-                      className={bottleScaleMode ? 'log-mode-seg-btn active' : 'log-mode-seg-btn'}
-                      aria-pressed={bottleScaleMode}
-                      onClick={() => handleSetBottleScaleMode(true)}
-                    >
-                      Scale (g)
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className={bottleScaleMode ? 'log-tare-toggle active' : 'log-tare-toggle'}
+                    aria-pressed={bottleScaleMode}
+                    aria-label="Bottle includes empty bottle weight"
+                    onClick={() => handleSetBottleScaleMode(!bottleScaleMode)}
+                  >
+                    {bottleScaleMode
+                      ? `− ${selectedTare.label} (${selectedTare.tareGrams}g) ×`
+                      : '+ Includes bottle'}
+                  </button>
                 )}
               </div>
               <input
@@ -522,7 +513,7 @@ export function EditFeedModal({ feed, onClose, onDeleted }: EditFeedModalProps) 
               ) : (
                 bottleSuggestions.length > 0 && (
                   <div className="log-scale-hint-banner" role="status">
-                    <span className="log-scale-hint-text">Weighed in a bottle?</span>
+                    <span className="log-scale-hint-text">Includes empty bottle weight?</span>
                     <div className="log-scale-recovery">
                       {bottleSuggestions.map((s) => (
                         <button
@@ -547,28 +538,19 @@ export function EditFeedModal({ feed, onClose, onDeleted }: EditFeedModalProps) 
 
             <div className="modal-field">
               <div className="modal-field-head">
-                <label htmlFor="edit-leftover-ml">
-                  {nfScaleMode ? 'Leftover bottle on scale (g)' : 'Not Finished (mL)'}
-                </label>
+                <label htmlFor="edit-leftover-ml">Not Finished (mL)</label>
                 {selectedTare && (
-                  <div className="log-mode-seg" role="group" aria-label="Not Finished input mode">
-                    <button
-                      type="button"
-                      className={!nfScaleMode ? 'log-mode-seg-btn active' : 'log-mode-seg-btn'}
-                      aria-pressed={!nfScaleMode}
-                      onClick={() => handleSetNfScaleMode(false)}
-                    >
-                      mL
-                    </button>
-                    <button
-                      type="button"
-                      className={nfScaleMode ? 'log-mode-seg-btn active' : 'log-mode-seg-btn'}
-                      aria-pressed={nfScaleMode}
-                      onClick={() => handleSetNfScaleMode(true)}
-                    >
-                      Scale (g)
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className={nfScaleMode ? 'log-tare-toggle active' : 'log-tare-toggle'}
+                    aria-pressed={nfScaleMode}
+                    aria-label="Not Finished includes empty bottle weight"
+                    onClick={() => handleSetNfScaleMode(!nfScaleMode)}
+                  >
+                    {nfScaleMode
+                      ? `− ${selectedTare.label} (${selectedTare.tareGrams}g) ×`
+                      : '+ Includes bottle'}
+                  </button>
                 )}
               </div>
               <input
@@ -669,7 +651,7 @@ export function EditFeedModal({ feed, onClose, onDeleted }: EditFeedModalProps) 
                   <div className="log-scale-hint-banner is-warn" role="status">
                     <span className="log-scale-hint-text">
                       {nfSuggestions.length > 0
-                        ? `${formatVol(nfNum, 'ml')} is more than the ${formatVol(effectiveBottleMlNum, 'ml')} bottle — weighed on a scale?`
+                        ? `${formatVol(nfNum, 'ml')} is more than the ${formatVol(effectiveBottleMlNum, 'ml')} bottle — includes empty bottle?`
                         : `${formatVol(nfNum, 'ml')} is more than the ${formatVol(effectiveBottleMlNum, 'ml')} bottle.`}
                     </span>
                     {nfSuggestions.length > 0 && (

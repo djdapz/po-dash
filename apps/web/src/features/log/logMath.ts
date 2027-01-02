@@ -3,6 +3,7 @@ import type { BottleTare } from '@po/shared';
 import {
   formatClockTime,
   formatDurationMs,
+  GRAMS_PER_WEIGHT_OZ,
   mlToLogOz,
   roundClean,
   toLocalDateInputValue,
@@ -22,19 +23,23 @@ export function computeDynamicBottlePresets(
   if (volUnit === 'oz') {
     const centerOz = Math.max(1.5, Math.round(mlToLogOz(defaultBottleMl) * 2) / 2);
     const set = new Set<number>();
-    for (const delta of [-1, -0.5, 0, 0.5, 1, 1.5]) {
+    for (const delta of [-1, -0.5, 0, 0.5, 1]) {
       const val = Math.round((centerOz + delta) * 2) / 2;
       if (val >= 1) set.add(val);
     }
-    const list = Array.from(set).sort((a, b) => a - b).slice(0, 6);
+    const list = Array.from(set).sort((a, b) => a - b);
+    while (list.length < 5) {
+      list.push(list[list.length - 1] + 0.5);
+    }
+    const trimmed = list.slice(0, 5);
     if (suggestedBottleMl && suggestedBottleMl > 0) {
       const sugOz = Math.max(1, Math.round(mlToLogOz(suggestedBottleMl) * 2) / 2);
-      if (!list.some((v) => Math.abs(v - sugOz) < 0.01)) {
-        list[sugOz > list[list.length - 1] ? list.length - 1 : 0] = sugOz;
-        list.sort((a, b) => a - b);
+      if (!trimmed.some((v) => Math.abs(v - sugOz) < 0.01)) {
+        trimmed[sugOz > trimmed[trimmed.length - 1] ? trimmed.length - 1 : 0] = sugOz;
+        trimmed.sort((a, b) => a - b);
       }
     }
-    return list;
+    return trimmed;
   }
 
   const anchorMl =
@@ -42,32 +47,30 @@ export function computeDynamicBottlePresets(
       ? Math.max(30, Math.round(suggestedBottleMl / 5) * 5)
       : Math.max(30, Math.round(defaultBottleMl / 5) * 5);
   const set = new Set<number>();
-  for (const delta of [-15, -10, -5, 0, 5, 15]) {
+  for (const delta of [-15, -10, -5, 0, 10]) {
     const val = anchorMl + delta;
     if (val >= 30) set.add(val);
   }
   const list = Array.from(set).sort((a, b) => a - b);
-  while (list.length < 6) {
+  while (list.length < 5) {
     list.push(list[list.length - 1] + 5);
   }
-  return list.slice(0, 6);
+  return list.slice(0, 5);
 }
 export const TOPUP_PRESETS: Record<VolUnit, number[]> = {
-  ml: [0, 20, 30, 40, 50, 60],
-  oz: [0, 0.5, 1, 1.5, 2, 2.5],
+  ml: [0, 20, 30, 40, 60],
+  oz: [0, 0.5, 1, 1.5, 2],
 };
 export const NF_PRESETS: Record<VolUnit, number[]> = {
-  ml: [0, 5, 10, 15, 20, 30, 40],
-  oz: [0, 0.25, 0.5, 0.75, 1, 1.5, 2],
+  ml: [0, 10, 20, 30, 40],
+  oz: [0, 0.25, 0.5, 1, 1.5],
 };
 export const EMESIS_PRESETS: Record<VolUnit, number[]> = {
-  ml: [2, 5, 10, 15, 25],
-  oz: [0.1, 0.25, 0.5, 0.75, 1],
+  ml: [5, 10, 15],
+  oz: [0.25, 0.5, 1],
 };
 export const TIME_PRESETS: ReadonlyArray<{ label: string; min: number; auto?: boolean }> = [
   { label: 'Now', min: 0 },
-  { label: '5m', min: 5 },
-  { label: '10m', min: 10 },
   { label: '15m', min: 15 },
   { label: '30m', min: 30 },
   { label: '~45m', min: 45, auto: true },
@@ -100,12 +103,14 @@ export function formatLogInputVal(ml: number, volUnit: VolUnit): string {
 export function computeTareDiff(
   enabled: boolean,
   rawWeight: string,
-  selectedTare: { tareGrams: number } | null
+  selectedTare: { tareGrams: number } | null,
+  volUnit: VolUnit = 'ml'
 ): TareDiffResult | null {
   if (!enabled) return null;
   if (!rawWeight.trim() || !selectedTare) return { status: 'incomplete' };
-  const gross = Number(rawWeight);
-  if (!Number.isFinite(gross)) return { status: 'invalid' };
+  const parsed = Number(rawWeight);
+  if (!Number.isFinite(parsed)) return { status: 'invalid' };
+  const gross = volUnit === 'oz' ? parsed * GRAMS_PER_WEIGHT_OZ : parsed;
   const diff = gross - selectedTare.tareGrams;
   if (diff < -SCALE_EMPTY_TOLERANCE_G) {
     return { status: 'below_tare', diff };
@@ -175,11 +180,13 @@ export function findBottleScaleSuggestions(
 export function findAlternateTaresForBelowTare(
   rawWeight: string,
   currentTareLabel: string | null,
-  tares: BottleTare[]
+  tares: BottleTare[],
+  volUnit: VolUnit = 'ml'
 ): ScaleWeightSuggestion[] {
   if (!rawWeight.trim()) return [];
-  const gross = Number(rawWeight);
-  if (!Number.isFinite(gross)) return [];
+  const parsed = Number(rawWeight);
+  if (!Number.isFinite(parsed)) return [];
+  const gross = volUnit === 'oz' ? parsed * GRAMS_PER_WEIGHT_OZ : parsed;
   const matches: ScaleWeightSuggestion[] = [];
   for (const tare of tares) {
     if (tare.label === currentTareLabel) continue;

@@ -1,5 +1,13 @@
 import { CARRYOVER_WINDOW_MS, type LeftoverAction, type StickyLeftoverAction } from '@po/shared';
-import { formatClockTime, formatLogVol, formatVolUnitLabel, logOzToMl, type VolUnit } from '../../lib/format';
+import {
+  formatClockTime,
+  formatLogVol,
+  formatTareWeight,
+  formatVolUnitLabel,
+  gramsToWeightOz,
+  logOzToMl,
+  type VolUnit,
+} from '../../lib/format';
 import {
   findAlternateTaresForBelowTare,
   findLeftoverScaleSuggestions,
@@ -115,13 +123,20 @@ export function LeftoverField({
         onChangeNotFinishedFromInput(0, '0');
       }
     },
-    scaleMode ? `e.g. ${Math.round((selectedTare?.tareGrams ?? 160) + 20)}` : '0'
+    scaleMode
+      ? volUnit === 'oz'
+        ? `e.g. ${gramsToWeightOz((selectedTare?.tareGrams ?? 160) + 20)}`
+        : `e.g. ${Math.round((selectedTare?.tareGrams ?? 160) + 20)}`
+      : '0'
   );
 
   const unitLabel = formatVolUnitLabel(volUnit);
+  const weightUnitSuffix = volUnit === 'oz' ? ' oz' : 'g';
+  const tareStep = volUnit === 'oz' ? 0.25 : 1;
+  const tareStepLabel = volUnit === 'oz' ? '0.25' : '1';
   const altTares =
     scaleMode && scaleResult?.status === 'below_tare'
-      ? findAlternateTaresForBelowTare(scaleWeightG, selectedTare?.label ?? null, bottleTares)
+      ? findAlternateTaresForBelowTare(scaleWeightG, selectedTare?.label ?? null, bottleTares, volUnit)
       : [];
   const rawNfNum = Number(scaleWeightG);
   const canUseNfRawAsVol = scaleWeightG.trim() !== '' && Number.isFinite(rawNfNum) && rawNfNum >= 0;
@@ -134,42 +149,30 @@ export function LeftoverField({
   return (
     <div className="log-field">
       <div className="log-field-head">
-        <div className="log-field-head-left">
+        <div className="log-field-head-inline">
           <label className="log-label" htmlFor="input-not-finished">
-            <span>{scaleMode ? 'Leftover bottle on scale' : 'Amount Not Finished'}</span>{' '}
-            <span className="log-unit">({scaleMode ? 'g' : unitLabel})</span>
+            <span>Amount Not Finished</span>{' '}
+            <span className="log-unit">({unitLabel})</span>
           </label>
           <span className="log-field-badge">
             of {bottleScalePending ? '—' : formatLogVol(activeTotalBottleMl, volUnit)}
           </span>
         </div>
         {selectedTare && (
-          <div className="log-mode-seg" role="group" aria-label="Amount Not Finished input mode">
-            <button
-              type="button"
-              className={!scaleMode ? 'log-mode-seg-btn active' : 'log-mode-seg-btn'}
-              aria-pressed={!scaleMode}
-              onClick={() => {
-                if (!scaleMode) return;
-                nfInput.resetDraft();
-                onSetScaleMode(false);
-              }}
-            >
-              {unitLabel}
-            </button>
-            <button
-              type="button"
-              className={scaleMode ? 'log-mode-seg-btn active' : 'log-mode-seg-btn'}
-              aria-pressed={scaleMode}
-              onClick={() => {
-                if (scaleMode) return;
-                nfInput.resetDraft();
-                onSetScaleMode(true);
-              }}
-            >
-              Scale (g)
-            </button>
-          </div>
+          <button
+            type="button"
+            className={scaleMode ? 'log-tare-toggle active' : 'log-tare-toggle'}
+            aria-pressed={scaleMode}
+            aria-label="Amount Not Finished includes empty bottle weight"
+            onClick={() => {
+              nfInput.resetDraft();
+              onSetScaleMode(!scaleMode);
+            }}
+          >
+            {scaleMode
+              ? `− ${selectedTare.label} (${formatTareWeight(selectedTare.tareGrams, volUnit)}) ×`
+              : '+ Includes bottle'}
+          </button>
         )}
       </div>
 
@@ -180,13 +183,13 @@ export function LeftoverField({
           onClick={() => {
             nfInput.resetDraft();
             if (scaleMode) {
-              onStepScaleG(-1);
+              onStepScaleG(-tareStep);
             } else {
               onStepNotFinishedMl(-nfStepMl);
             }
           }}
         >
-          {scaleMode ? '−1' : volUnit === 'oz' ? '−0.25' : '−5'}
+          {scaleMode ? `−${tareStepLabel}` : volUnit === 'oz' ? '−0.25' : '−5'}
         </button>
         <input
           id="input-not-finished"
@@ -207,13 +210,13 @@ export function LeftoverField({
           onClick={() => {
             nfInput.resetDraft();
             if (scaleMode) {
-              onStepScaleG(1);
+              onStepScaleG(tareStep);
             } else {
               onStepNotFinishedMl(nfStepMl);
             }
           }}
         >
-          {scaleMode ? '+1' : volUnit === 'oz' ? '+0.25' : '+5'}
+          {scaleMode ? `+${tareStepLabel}` : volUnit === 'oz' ? '+0.25' : '+5'}
         </button>
       </div>
 
@@ -223,7 +226,7 @@ export function LeftoverField({
             <div className="log-scale-hint-banner is-warn" role="status">
               <span className="log-scale-hint-text">
                 {leftoverSuggestions.length > 0
-                  ? `${formatLogVol(notFinishedMl, 'ml')} is more than the ${formatLogVol(activeTotalBottleMl, 'ml')} bottle — weighed on a scale?`
+                  ? `${formatLogVol(notFinishedMl, 'ml')} is more than the ${formatLogVol(activeTotalBottleMl, 'ml')} bottle — includes empty bottle?`
                   : `${formatLogVol(notFinishedMl, 'ml')} is more than the ${formatLogVol(activeTotalBottleMl, 'ml')} bottle.`}
               </span>
               {leftoverSuggestions.length > 0 && (
@@ -245,20 +248,17 @@ export function LeftoverField({
               )}
             </div>
           )}
-          <div className="log-chips">
+          <div className="log-chips-nf-row">
             {NF_PRESETS[volUnit]
-              .filter((preset) => {
-                if (preset === 0) return true;
-                const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
-                return activeTotalBottleMl <= 0 || ml <= activeTotalBottleMl + 0.5;
-              })
               .map((preset) => {
                 const ml = volUnit === 'oz' ? logOzToMl(preset) : preset;
+                const exceeds = preset !== 0 && activeTotalBottleMl > 0 && ml > activeTotalBottleMl + 0.5;
                 const active = Math.abs(notFinishedMl - ml) < 0.2;
                 return (
                   <button
                     key={preset}
                     type="button"
+                    disabled={exceeds}
                     className={[
                       'log-chip',
                       preset === 0 ? 'log-chip-good' : '',
@@ -271,7 +271,7 @@ export function LeftoverField({
                       onSelectNotFinishedPreset(ml, preset);
                     }}
                   >
-                    {preset === 0 ? '0 · All Finished' : preset}
+                    {preset === 0 ? 'All finished' : preset}
                   </button>
                 );
               })}
@@ -291,23 +291,26 @@ export function LeftoverField({
           >
             {scaleResult?.status === 'ok' && selectedTare ? (
               <>
-                {scaleWeightG}g − {selectedTare.tareGrams}g {selectedTare.label} ={' '}
+                {scaleWeightG}{weightUnitSuffix} − {formatTareWeight(selectedTare.tareGrams, volUnit)} {selectedTare.label} ={' '}
                 <strong>
                   {volUnit === 'oz'
                     ? `${formatLogVol(scaleResult.ml, 'oz')} (${scaleResult.ml} mL)`
                     : `${scaleResult.ml} mL`}{' '}
                   left
                 </strong>
-                {scaleResult.ml === 0 && rawNfNum < selectedTare.tareGrams ? ' (empty bottle)' : ''}
+                {scaleResult.ml === 0 &&
+                (volUnit === 'oz' ? rawNfNum < gramsToWeightOz(selectedTare.tareGrams) : rawNfNum < selectedTare.tareGrams)
+                  ? ' (empty bottle)'
+                  : ''}
               </>
             ) : scaleResult?.status === 'below_tare' && selectedTare ? (
               <>
-                {scaleWeightG}g is less than an empty {selectedTare.label} bottle (
-                {selectedTare.tareGrams}g).
+                {scaleWeightG}{weightUnitSuffix} is less than an empty {selectedTare.label} bottle (
+                {formatTareWeight(selectedTare.tareGrams, volUnit)}).
               </>
             ) : selectedTare ? (
               <>
-                Place leftover {selectedTare.label} bottle on scale (empty = {selectedTare.tareGrams}g)
+                Weigh leftover {selectedTare.label} bottle (empty = {formatTareWeight(selectedTare.tareGrams, volUnit)})
               </>
             ) : null}
           </div>
@@ -321,7 +324,7 @@ export function LeftoverField({
                   className="log-scale-recovery-btn"
                   onClick={() => onSelectTare(alt.tare.label)}
                 >
-                  Switch to {alt.tare.label} ({alt.tare.tareGrams}g) →{' '}
+                  Switch to {alt.tare.label} ({formatTareWeight(alt.tare.tareGrams, volUnit)}) →{' '}
                   {volUnit === 'oz' ? formatLogVol(alt.resultMl, 'oz') : `${alt.resultMl} mL`}
                 </button>
               ))}
@@ -341,6 +344,7 @@ export function LeftoverField({
           )}
 
           <ScaleTarePanel
+            volUnit={volUnit}
             bottleTares={bottleTares}
             selectedTare={selectedTare}
             editingTares={editingTares}
@@ -382,11 +386,11 @@ export function LeftoverField({
       <div className="log-preview" aria-live="polite">
         {bottleScalePending ? (
           <span>
-            Enter bottle gross weight (&gt; {bottleTareGrams ?? 160}g) to calculate PO &amp; Digested
+            Enter bottle weight (&gt; {formatTareWeight(bottleTareGrams ?? 160, volUnit)}) to calculate PO &amp; Digested
           </span>
         ) : scaleMode && scaleResult?.status !== 'ok' ? (
           <span>
-            Enter gross weight (≥ {selectedTare?.tareGrams ?? 160}g) to calculate PO &amp; Digested
+            Enter leftover weight (≥ {formatTareWeight(selectedTare?.tareGrams ?? 160, volUnit)}) to calculate PO &amp; Digested
           </span>
         ) : (
           <>

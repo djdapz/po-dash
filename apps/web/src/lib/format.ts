@@ -26,12 +26,26 @@ export function formatVolRange(minMl: number, maxMl: number, unit: VolUnit): str
   return `${formatVolNum(minMl, unit)}–${formatVolNum(maxMl, unit)} ${formatVolUnitLabel(unit)}`;
 }
 
+export const GRAMS_PER_WEIGHT_OZ = 28.3495;
+
 export function mlToLogOz(ml: number): number {
   return Number((ml / VOLUMETRIC_ML_PER_OZ).toFixed(2));
 }
 
 export function logOzToMl(oz: number): number {
   return Number((oz * VOLUMETRIC_ML_PER_OZ).toFixed(1));
+}
+
+export function gramsToWeightOz(grams: number): number {
+  return roundClean(grams / GRAMS_PER_WEIGHT_OZ, 2);
+}
+
+export function weightOzToGrams(oz: number): number {
+  return roundClean(oz * GRAMS_PER_WEIGHT_OZ, 1);
+}
+
+export function formatTareWeight(tareGrams: number, volUnit: VolUnit): string {
+  return volUnit === 'oz' ? `${gramsToWeightOz(tareGrams)} oz` : `${tareGrams}g`;
 }
 
 export function formatLogVol(ml: number, unit: VolUnit): string {

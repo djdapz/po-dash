@@ -30,14 +30,15 @@ export function TimeStartedField({
         <span className="log-time-preview">{timePreviewLabel}</span>
       </div>
 
-      <div className="log-chips log-chips-tight">
+      <div className="log-seg-group log-time-seg" role="group" aria-label="Time started presets">
         {TIME_PRESETS.map((p) => {
           const active = p.auto ? timeMode === 'auto45' : timeMode === 'slider' && minutesAgo === p.min;
           return (
             <button
               key={p.label}
               type="button"
-              className={active ? 'log-chip active' : 'log-chip'}
+              className={active ? 'log-seg-btn active' : 'log-seg-btn'}
+              aria-pressed={active}
               onClick={() => {
                 onChangeMinutesAgo(p.min);
                 onChangeTimeMode(p.auto ? 'auto45' : 'slider');
@@ -49,37 +50,15 @@ export function TimeStartedField({
         })}
         <button
           type="button"
-          className={timeMode === 'custom' ? 'log-chip active' : 'log-chip'}
+          className={timeMode === 'custom' ? 'log-seg-btn active' : 'log-seg-btn'}
+          aria-pressed={timeMode === 'custom'}
           onClick={() => onChangeTimeMode('custom')}
         >
           Custom
         </button>
       </div>
 
-      {timeMode !== 'custom' ? (
-        <div className="log-time-slider-wrap">
-          <input
-            type="range"
-            className="log-time-slider"
-            min={0}
-            max={120}
-            step={5}
-            value={minutesAgo}
-            aria-label="Minutes since feed started"
-            onChange={(e) => {
-              onChangeMinutesAgo(Number(e.target.value));
-              onChangeTimeMode('slider');
-            }}
-          />
-          <div className="log-time-slider-ticks" aria-hidden="true">
-            <span style={{ left: '0%' }}>Now</span>
-            <span style={{ left: '25%', transform: 'translateX(-50%)' }}>30m</span>
-            <span style={{ left: '50%', transform: 'translateX(-50%)' }}>1h</span>
-            <span style={{ left: '75%', transform: 'translateX(-50%)' }}>1h 30m</span>
-            <span style={{ right: '0%' }}>2h</span>
-          </div>
-        </div>
-      ) : (
+      {timeMode === 'custom' && (
         <div className="log-custom-time">
           <div className="log-custom-field">
             <label htmlFor="input-custom-time">Start time</label>

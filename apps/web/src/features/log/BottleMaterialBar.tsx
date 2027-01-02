@@ -1,6 +1,8 @@
 import type { BottleTare } from '@po/shared';
+import { formatTareWeight, type VolUnit } from '../../lib/format';
 
 export interface ScaleTarePanelProps {
+  volUnit?: VolUnit;
   bottleTares: BottleTare[];
   selectedTare: BottleTare | null;
   editingTares: boolean;
@@ -16,6 +18,7 @@ export interface ScaleTarePanelProps {
 }
 
 export function ScaleTarePanel({
+  volUnit = 'ml',
   bottleTares,
   selectedTare,
   editingTares,
@@ -33,8 +36,20 @@ export function ScaleTarePanel({
 
   return (
     <div className="log-scale-tare-block">
-      <div className="log-scale-tare-head">
-        <span className="log-scale-tare-label">Empty bottle</span>
+      <div className="log-scale-tare-row">
+        <div className="log-seg-group log-scale-tare-seg" role="group" aria-label="Empty bottle weight">
+          {bottleTares.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={selectedTare?.label === t.label ? 'log-seg-btn active' : 'log-seg-btn'}
+              aria-pressed={selectedTare?.label === t.label}
+              onClick={() => onSelectTare(t.label)}
+            >
+              {t.label} · {formatTareWeight(t.tareGrams, volUnit)}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           className="log-scale-tare-edit-btn"
@@ -43,19 +58,6 @@ export function ScaleTarePanel({
         >
           {editingTares ? 'Done' : 'Edit'}
         </button>
-      </div>
-      <div className="log-seg-group log-scale-tare-seg" role="group" aria-label="Empty bottle weight">
-        {bottleTares.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className={selectedTare?.label === t.label ? 'log-seg-btn active' : 'log-seg-btn'}
-            aria-pressed={selectedTare?.label === t.label}
-            onClick={() => onSelectTare(t.label)}
-          >
-            {t.label} · {t.tareGrams}g
-          </button>
-        ))}
       </div>
       {editingTares && (
         <div className="log-scale-editor">

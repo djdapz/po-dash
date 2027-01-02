@@ -25,15 +25,15 @@ export function EmesisField({ volUnit, emesisMl, onChangeEmesisMl }: EmesisField
     <div className="log-field">
       <div className="log-field-head">
         <label className="log-label" htmlFor="input-emesis">
-          Emesis / Spit-up <span className="log-unit">({formatVolUnitLabel(volUnit)})</span>
+          Spit-up / Emesis <span className="log-unit">({formatVolUnitLabel(volUnit)})</span>
         </label>
-        <span className="log-field-hint">Leave 0 if none</span>
       </div>
-      <div className="log-inline-num">
-        <div className="log-chips log-chips-tight">
+      <div className="log-emesis-row">
+        <div className="log-seg-group log-emesis-seg" role="group" aria-label="Spit-up amount">
           <button
             type="button"
-            className={emesisMl === 0 ? 'log-chip active' : 'log-chip'}
+            className={emesisMl === 0 ? 'log-seg-btn active' : 'log-seg-btn'}
+            aria-pressed={emesisMl === 0}
             onClick={() => {
               emesisInput.resetDraft();
               onChangeEmesisMl(0);
@@ -48,7 +48,8 @@ export function EmesisField({ volUnit, emesisMl, onChangeEmesisMl }: EmesisField
               <button
                 key={preset}
                 type="button"
-                className={active ? 'log-chip active' : 'log-chip'}
+                className={active ? 'log-seg-btn active' : 'log-seg-btn'}
+                aria-pressed={active}
                 onClick={() => {
                   emesisInput.resetDraft();
                   onChangeEmesisMl(ml);

@@ -50,7 +50,7 @@ export function CurrentSettingsCard({
             <h2 className="log-settings-heading">Current Settings</h2>
           </div>
           <span className="log-settings-summary">
-            {defaultLeftoverAction} • {fortKcal ? `${fortKcal} kcal` : 'Unrecorded'} • {bottleType ?? '—'} • Nipple {nippleType ?? '—'}
+            {defaultLeftoverAction === 'tubed' ? 'Tubed' : 'Discarded'} • {fortKcal ? `${fortKcal} kcal` : 'Unrecorded'} • {bottleType ?? '—'} • Nipple {nippleType ?? '—'}
           </span>
         </div>
         <span className="log-settings-chevron" aria-hidden="true">
