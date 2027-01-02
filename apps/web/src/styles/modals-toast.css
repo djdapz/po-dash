@@ -127,11 +127,15 @@
 }
 
 .modal-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--bg-surface);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 18px 16px;
+  padding: 12px 18px max(16px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--border-subtle);
 }
 

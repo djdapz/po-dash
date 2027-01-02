@@ -450,6 +450,20 @@ h1 {
   color: var(--accent-fg);
 }
 
+:root[data-theme="dark"] .nav-pill-primary {
+  background: color-mix(in srgb, var(--accent) 24%, var(--bg-surface));
+  border-color: var(--accent-border);
+  color: var(--text-primary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .nav-pill-primary {
+    background: color-mix(in srgb, var(--accent) 24%, var(--bg-surface));
+    border-color: var(--accent-border);
+    color: var(--text-primary);
+  }
+}
+
 .nav-pill-primary:hover {
   border-color: var(--accent);
   opacity: 0.9;

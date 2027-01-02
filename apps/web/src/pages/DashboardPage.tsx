@@ -52,6 +52,7 @@ type ToastState =
   | { kind: 'ended_sleep'; sleepId: string; prevEndedAt: string | null; message: string }
   | { kind: 'logged'; feed: FeedRecord }
   | { kind: 'dumped'; amountMl: number }
+  | { kind: 'dismissed_assumed'; iso: string; message: string }
   | { kind: 'notice'; message: string }
   | null;
 
@@ -267,7 +268,8 @@ export function DashboardPage({
       return next;
     });
     setToast({
-      kind: 'notice',
+      kind: 'dismissed_assumed',
+      iso: assumedStartIso,
       message: reason === 'removed' ? 'Removed assumed nap' : 'Marked still awake — schedule updated',
     });
   };
@@ -401,6 +403,14 @@ export function DashboardPage({
       deleteMut.mutate(toast.feed.id, {
         onSuccess: () => setToast(null),
       });
+    } else if (toast.kind === 'dismissed_assumed') {
+      const restoreIso = toast.iso;
+      setDismissedAssumedIsos((prev) => {
+        const next = prev.filter((v) => v !== restoreIso);
+        writeDismissedAssumed(next);
+        return next;
+      });
+      setToast(null);
     } else {
       setToast(null);
     }

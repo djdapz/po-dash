@@ -320,7 +320,16 @@ test('wraps Night Sleep and overnight feeds in a continuous purple rail without 
   const nightSpan = timeline.getByTestId('night-sleep-span');
   await expect(nightSpan).toBeVisible();
 
-  // Play rows collapse into Awake spans; daytime Nap sits inside a purple sleep state header (unnumbered)
+  // During Night Sleep, daytime rows collapse behind "Earlier today" so Night Sleep & overnight feeds lead
+  const earlierBtn = timeline.getByRole('button', { name: /Earlier today/ });
+  await expect(earlierBtn).toBeVisible();
+  await expect(timeline.getByTestId('awake-span')).toHaveCount(0);
+  await expect(nightSpan.getByText('Night Sleep', { exact: true })).toBeVisible();
+  await expect(nightSpan.getByText('NOW · 9:41 PM')).toBeVisible();
+  await expect(nightSpan.getByText('Overnight feed')).toHaveCount(2);
+
+  // Expanding Earlier today reveals Awake spans, unnumbered Nap, and numbered daytime feeds
+  await earlierBtn.click();
   await expect(timeline.getByTestId('awake-span').first().locator('.sched-state-head')).toContainText('Awake');
   await expect(timeline.locator('.sched-tl-title', { hasText: /^Play$/ })).toHaveCount(0);
   const napHeader = timeline.getByTestId('sleep-span').locator('.sched-state-head');
@@ -339,11 +348,6 @@ test('wraps Night Sleep and overnight feeds in a continuous purple rail without 
   await expect(scheduleCard.getByText(/of 125 mL/)).toHaveCount(0);
   await expect(scheduleCard.getByText(/emesis/)).toHaveCount(0);
   await expect(scheduleCard.getByText('Short nap')).toHaveCount(0);
-
-  // Night Sleep, NOW divider, and upcoming overnight feeds sit inside the continuous purple rail
-  await expect(nightSpan.getByText('Night Sleep', { exact: true })).toBeVisible();
-  await expect(nightSpan.getByText('NOW · 9:41 PM')).toBeVisible();
-  await expect(nightSpan.getByText('Overnight feed')).toHaveCount(2);
 
   // Redundant noise copy is removed from timeline rows and footer
   await expect(timeline.getByText(/Since 8:15 PM/)).toHaveCount(0);
@@ -389,18 +393,25 @@ test('removes a past assumed nap and adds/deletes a nap using direct start and e
   const scheduleCard = page.getByLabel("Today's schedule");
   const timeline = scheduleCard.locator('.sched-timeline');
 
-  // Remove the past assumed nap at 9:15 AM
+  // Remove the past assumed nap at 9:15 AM, test Undo, then remove again
   const assumedNapBtn = timeline.getByRole('button', { name: /Nap.*Assumed.*9:15/ });
   await expect(assumedNapBtn).toBeVisible();
   await assumedNapBtn.click();
   await timeline.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(page.getByText('Removed assumed nap')).toBeVisible();
   await expect(timeline.getByRole('button', { name: /Nap.*Assumed.*9:15/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(assumedNapBtn).toBeVisible();
+  await assumedNapBtn.click();
+  await timeline.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(timeline.getByRole('button', { name: /Nap.*Assumed.*9:15/ })).toHaveCount(0);
 
-  // Add a past nap (10:30 AM–11:15 AM) using the contextual + Nap button and direct time inputs
-  await timeline.getByRole('button', { name: /Add nap between/ }).first().click();
-  const tray = scheduleCard.getByLabel('Log sleep');
+  // Add a past nap (10:30 AM–11:15 AM) inline inside the Awake span (no initial overlap warning!)
+  const targetAwake = timeline.getByTestId('awake-span').first();
+  await targetAwake.getByRole('button', { name: /Add nap between/ }).click();
+  const tray = targetAwake.getByLabel('Log sleep');
   await expect(tray).toBeVisible();
+  await expect(tray.getByText(/Overlaps logged feed/)).toHaveCount(0);
   await tray.locator('#sched-nap-start').fill('10:30');
   await tray.locator('#sched-nap-end').fill('11:15');
   await expect(tray.getByText('45m', { exact: true }).first()).toBeVisible();

@@ -37,7 +37,6 @@ interface TodayScheduleCardProps {
 
 const NAP_DURATION_CHIPS = [30, 40, 45, 60, 90] as const;
 const CATCHUP_OFFSETS = [0, 10, 20, 30, 45] as const;
-const CATCHUP_DURATIONS = [30, 45, 60, 90] as const;
 
 export function TodayScheduleCard({
   schedule,
@@ -62,6 +61,8 @@ export function TodayScheduleCard({
 }: TodayScheduleCardProps) {
   const [filter, setFilter] = useState<'full' | 'feeds'>('full');
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
+  const [inlineAddNapKey, setInlineAddNapKey] = useState<string | null>(null);
+  const [earlierDayExpanded, setEarlierDayExpanded] = useState<boolean>(false);
   const [draftStartShiftMin, setDraftStartShiftMin] = useState<number>(0);
   const [draftDurationMin, setDraftDurationMin] = useState<number | null>(null);
   const [catchUpMode, setCatchUpMode] = useState<'woke_nap' | 'napping' | 'day_start'>('napping');
@@ -72,7 +73,53 @@ export function TodayScheduleCard({
   const [catchUpUseCustomTime, setCatchUpUseCustomTime] = useState<boolean>(false);
   const catchUpRef = useRef<HTMLDivElement | null>(null);
 
+  useEffect(() => {
+    if (schedule.phase !== 'night_sleep' && earlierDayExpanded) {
+      setEarlierDayExpanded(false);
+    }
+  }, [schedule.phase, earlierDayExpanded]);
+
   const roundMsTo5 = (ms: number) => Math.round(ms / (5 * 60_000)) * (5 * 60_000);
+
+  const pickFeedFreeNapWindow = (
+    windowStartMs: number,
+    windowEndMs: number,
+    spanFeeds: ComputedFeed[]
+  ): { startMs: number; endMs: number } => {
+    const busy = spanFeeds
+      .map((f) => {
+        const s = Date.parse(f.startedAt);
+        return [s - 5 * 60_000, s + 25 * 60_000] as [number, number];
+      })
+      .filter(([s, e]) => e > windowStartMs && s < windowEndMs)
+      .sort((a, b) => a[0] - b[0]);
+
+    const freeGaps: Array<[number, number]> = [];
+    let cursor = windowStartMs;
+    for (const [bStart, bEnd] of busy) {
+      if (bStart > cursor) freeGaps.push([cursor, Math.min(windowEndMs, bStart)]);
+      cursor = Math.max(cursor, bEnd);
+    }
+    if (cursor < windowEndMs) freeGaps.push([cursor, windowEndMs]);
+
+    const viable = freeGaps.filter(([s, e]) => e - s >= 30 * 60_000);
+    if (viable.length > 0) {
+      // Pick the longest feed-free gap so + Nap never opens with an overlap warning
+      viable.sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
+      const [gStart, gEnd] = viable[0];
+      const gapLen = gEnd - gStart;
+      const desired = Math.min(60 * 60_000, Math.max(30 * 60_000, roundMsTo5(gapLen - 10 * 60_000)));
+      const padStart = gapLen > desired + 10 * 60_000 ? 5 * 60_000 : 0;
+      const startMs = roundMsTo5(gStart + padStart);
+      const endMs = Math.min(gEnd, startMs + desired);
+      if (endMs - startMs >= 20 * 60_000) {
+        return { startMs, endMs };
+      }
+      return { startMs: gStart, endMs: Math.min(gEnd, gStart + desired) };
+    }
+    const fallbackStart = Math.max(windowStartMs, windowEndMs - 45 * 60_000);
+    return { startMs: fallbackStart, endMs: windowEndMs };
+  };
 
   const initCatchUpTimes = (startMs: number, endMs: number) => {
     const roundedEnd = Math.min(getNowMs(), roundMsTo5(endMs));
@@ -137,7 +184,7 @@ export function TodayScheduleCard({
   const hasOpenOrAssumedNap =
     Boolean(schedule.activeSleepLog && schedule.activeSleepLog.kind === 'nap') ||
     Boolean(schedule.rightNow.phase === 'napping' && schedule.rightNow.assumedSleepStartIso);
-  const isAddPastNapMode = catchUpMode === 'woke_nap' && !hasOpenOrAssumedNap;
+  const isAddPastNapMode = inlineAddNapKey !== null || (catchUpMode === 'woke_nap' && !hasOpenOrAssumedNap);
 
   const catchUpTimeMs = catchUpUseCustomTime
     ? wallTimeToCycleMs(catchUpCustomSingleTime)
@@ -192,8 +239,79 @@ export function TodayScheduleCard({
     }
     setCatchUpOffsetMin(0);
     setCatchUpUseCustomTime(false);
+    setInlineAddNapKey(null);
     onToggleCatchUp(false);
   };
+
+  const renderAddNapFields = () => (
+    <>
+      <div className="sched-time-pair">
+        <div className="sched-time-field">
+          <label htmlFor="sched-nap-start">Start</label>
+          <input
+            id="sched-nap-start"
+            type="time"
+            className="sched-time-input"
+            value={catchUpStartTime}
+            onChange={(e) => setCatchUpStartTime(e.target.value)}
+          />
+        </div>
+        <div className="sched-time-field">
+          <label htmlFor="sched-nap-end">End</label>
+          <input
+            id="sched-nap-end"
+            type="time"
+            className="sched-time-input"
+            value={catchUpEndTime}
+            onChange={(e) => setCatchUpEndTime(e.target.value)}
+          />
+        </div>
+      </div>
+      <div className="sched-tray-head">
+        <span className="sched-tray-label">Nap length</span>
+        {pastNapDurMin !== null && (
+          <span className="sched-num" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+            {formatScheduleDuration(pastNapDurMin)}
+          </span>
+        )}
+      </div>
+      <div className="sched-seg is-subtle" role="group" aria-label="Completed nap length">
+        {NAP_DURATION_CHIPS.map((d) => (
+          <button
+            key={d}
+            type="button"
+            className={`sched-seg-btn${pastNapDurMin === d ? ' is-active' : ''}`}
+            aria-pressed={pastNapDurMin === d}
+            onClick={() => {
+              const now = getNowMs();
+              const startMs = pastNapStartMs ?? roundMsTo5(now - d * 60_000);
+              const candidateEnd = startMs + d * 60_000;
+              if (candidateEnd <= now) {
+                setCatchUpStartTime(toLocalTimeInputValue(new Date(startMs), timeZone));
+                setCatchUpEndTime(toLocalTimeInputValue(new Date(candidateEnd), timeZone));
+              } else {
+                const clampedEnd = roundMsTo5(Math.min(now, candidateEnd));
+                setCatchUpStartTime(toLocalTimeInputValue(new Date(clampedEnd - d * 60_000), timeZone));
+                setCatchUpEndTime(toLocalTimeInputValue(new Date(clampedEnd), timeZone));
+              }
+            }}
+          >
+            {formatScheduleDuration(d)}
+          </button>
+        ))}
+      </div>
+      {pastNapError && (
+        <div className="sched-overlap-warn" role="alert">
+          {pastNapError}
+        </div>
+      )}
+      {pastNapOverlapFeed && (
+        <div className="sched-overlap-warn" role="status">
+          Overlaps logged feed at {formatClockTime(pastNapOverlapFeed.startedAt, timeZone)}
+        </div>
+      )}
+    </>
+  );
 
   const openRowEditor = (row: ScheduleTimelineRow) => {
     if (expandedRowId === row.id) {
@@ -1216,6 +1334,7 @@ export function TodayScheduleCard({
             onClick={() => {
               if (!catchUpOpen) {
                 const now = getNowMs();
+                setInlineAddNapKey(null);
                 setCatchUpMode(schedule.phase === 'napping' ? 'woke_nap' : 'napping');
                 setCatchUpOffsetMin(0);
                 setCatchUpUseCustomTime(false);
@@ -1225,13 +1344,6 @@ export function TodayScheduleCard({
             }}
           >
             Log sleep
-          </button>
-          <button
-            type="button"
-            className="sched-btn sched-btn-secondary sched-btn-compact"
-            onClick={onOpenSettings}
-          >
-            Settings
           </button>
         </div>
       </div>
@@ -1264,75 +1376,7 @@ export function TodayScheduleCard({
               Morning wake
             </button>
           </div>
-          {isAddPastNapMode ? (
-            <>
-              <div className="sched-time-pair">
-                <div className="sched-time-field">
-                  <label htmlFor="sched-nap-start">Start</label>
-                  <input
-                    id="sched-nap-start"
-                    type="time"
-                    className="sched-time-input"
-                    value={catchUpStartTime}
-                    onChange={(e) => setCatchUpStartTime(e.target.value)}
-                  />
-                </div>
-                <div className="sched-time-field">
-                  <label htmlFor="sched-nap-end">End</label>
-                  <input
-                    id="sched-nap-end"
-                    type="time"
-                    className="sched-time-input"
-                    value={catchUpEndTime}
-                    onChange={(e) => setCatchUpEndTime(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="sched-tray-head">
-                <span className="sched-tray-label">Nap length</span>
-                {pastNapDurMin !== null && (
-                  <span className="sched-num" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-                    {formatScheduleDuration(pastNapDurMin)}
-                  </span>
-                )}
-              </div>
-              <div className="sched-seg is-subtle" role="group" aria-label="Completed nap length">
-                {CATCHUP_DURATIONS.map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    className={`sched-seg-btn${pastNapDurMin === d ? ' is-active' : ''}`}
-                    aria-pressed={pastNapDurMin === d}
-                    onClick={() => {
-                      const now = getNowMs();
-                      const startMs = pastNapStartMs ?? roundMsTo5(now - d * 60_000);
-                      const candidateEnd = startMs + d * 60_000;
-                      if (candidateEnd <= now) {
-                        setCatchUpStartTime(toLocalTimeInputValue(new Date(startMs), timeZone));
-                        setCatchUpEndTime(toLocalTimeInputValue(new Date(candidateEnd), timeZone));
-                      } else {
-                        const clampedEnd = roundMsTo5(Math.min(now, candidateEnd));
-                        setCatchUpStartTime(toLocalTimeInputValue(new Date(clampedEnd - d * 60_000), timeZone));
-                        setCatchUpEndTime(toLocalTimeInputValue(new Date(clampedEnd), timeZone));
-                      }
-                    }}
-                  >
-                    {formatScheduleDuration(d)}
-                  </button>
-                ))}
-              </div>
-              {pastNapError && (
-                <div className="sched-overlap-warn" role="alert">
-                  {pastNapError}
-                </div>
-              )}
-              {pastNapOverlapFeed && (
-                <div className="sched-overlap-warn" role="status">
-                  Overlaps logged feed at {formatClockTime(pastNapOverlapFeed.startedAt, timeZone)}
-                </div>
-              )}
-            </>
-          ) : (
+          {isAddPastNapMode ? renderAddNapFields() : (
             <>
               <div className="sched-editor-row">
                 <span className="sched-tray-label">
@@ -1532,7 +1576,9 @@ export function TodayScheduleCard({
               Sleep
             </span>
           </div>
-          <span className="sched-num">{formatWakeCurveSummary(schedule.settings)}</span>
+          <span>
+            Wake: <span className="sched-num">{formatWakeCurveSummary(schedule.settings)}</span>
+          </span>
         </div>
       </div>
       )}
@@ -1613,19 +1659,71 @@ export function TodayScheduleCard({
               });
             }
 
-            // Clamp each awake block's visual endMs to the next sleep/night block start so it never overshoots
-            for (let i = 0; i < blocks.length - 1; i++) {
+            // Snap each awake block flush to adjacent sleep/night boundaries (zero phantom 5–20m gaps)
+            for (let i = 0; i < blocks.length; i++) {
               const cur = blocks[i];
-              const next = blocks[i + 1];
-              if (cur.type === 'awake' && (next.type === 'sleep' || next.type === 'night') && next.startMs > cur.startMs) {
-                cur.endMs = Math.min(cur.endMs, next.startMs);
+              if (cur.type !== 'awake') continue;
+              const prev = i > 0 ? blocks[i - 1] : null;
+              const next = i < blocks.length - 1 ? blocks[i + 1] : null;
+              if (prev && prev.type === 'sleep' && prev.endMs <= cur.endMs) {
+                cur.startMs = prev.endMs;
+              }
+              if (next && (next.type === 'sleep' || next.type === 'night') && next.startMs >= cur.startMs) {
+                cur.endMs = next.startMs;
               }
             }
+
+            const hasNightBlock = blocks.some((b) => b.type === 'night');
+            const dayBlocksBeforeNight = hasNightBlock
+              ? blocks.filter((b) => b.type !== 'night')
+              : [];
+            const canCollapseEarlier =
+              schedule.phase === 'night_sleep' && hasNightBlock && dayBlocksBeforeNight.length > 0;
+            const earlierFeedCount = dayBlocksBeforeNight.reduce(
+              (s, b) => s + (b.type === 'awake' ? b.feedRows.length : 0),
+              0
+            );
+            const earlierNapCount = dayBlocksBeforeNight.filter((b) => b.type === 'sleep').length;
+            const blocksToRender =
+              canCollapseEarlier && !earlierDayExpanded
+                ? blocks.filter((b) => b.type === 'night')
+                : blocks;
 
             let nowRendered = false;
             const rendered: React.ReactNode[] = [];
 
-            for (const block of blocks) {
+            if (canCollapseEarlier) {
+              const summaryParts: string[] = [];
+              if (earlierFeedCount > 0) {
+                summaryParts.push(`${earlierFeedCount} feed${earlierFeedCount === 1 ? '' : 's'}`);
+              }
+              if (earlierNapCount > 0) {
+                summaryParts.push(`${earlierNapCount} nap${earlierNapCount === 1 ? '' : 's'}`);
+              }
+              rendered.push(
+                <button
+                  key="earlier-today-toggle"
+                  type="button"
+                  className="sched-earlier-toggle"
+                  aria-expanded={earlierDayExpanded}
+                  onClick={() => {
+                    setExpandedRowId(null);
+                    setInlineAddNapKey(null);
+                    setEarlierDayExpanded((v) => !v);
+                  }}
+                >
+                  <span>
+                    Earlier today
+                    {summaryParts.length > 0 ? ` · ${summaryParts.join(' · ')}` : ''}
+                  </span>
+                  <span className="sched-row-cue" aria-hidden="true">
+                    {earlierDayExpanded ? '▴' : '▾'}
+                  </span>
+                </button>
+              );
+            }
+
+            for (const block of blocksToRender) {
               if (!nowRendered && nowMs < block.startMs) {
                 rendered.push(renderNowSep(`now-before-${block.key}`));
                 nowRendered = true;
@@ -1724,7 +1822,7 @@ export function TodayScheduleCard({
                 let prevFeed: ScheduleTimelineRow | null = null;
                 for (const feedRow of block.feedRows) {
                   const feedStartMs = Date.parse(feedRow.startIso);
-                  const showBeforeFeed = !nowRendered && feedStartMs > nowMs;
+                  const showBeforeFeed = !nowRendered && (feedRow.status === 'now' || feedStartMs >= nowMs);
                   if (showBeforeFeed) nowRendered = true;
                   awakeChildren.push(renderTimelineItem(feedRow, prevFeed, false, showBeforeFeed));
                   prevFeed = feedRow;
@@ -1736,6 +1834,10 @@ export function TodayScheduleCard({
 
                 const windowEndMs = Math.min(block.endMs, nowMs);
                 const canAddNapHere = !block.isProj && windowEndMs - block.startMs >= 60 * 60_000;
+                const isInlineAddOpen = inlineAddNapKey === block.key;
+                const spanLoggedFeeds = block.feedRows
+                  .map((fr) => fr.feed)
+                  .filter((f): f is ComputedFeed => Boolean(f));
 
                 rendered.push(
                   <div
@@ -1754,24 +1856,49 @@ export function TodayScheduleCard({
                           <button
                             type="button"
                             className="sched-kicker-add-btn"
+                            aria-expanded={isInlineAddOpen}
                             aria-label={`Add nap between ${startStr} and ${endStr}`}
                             onClick={() => {
-                              const prefStart = Math.max(
-                                block.startMs + 15 * 60_000,
-                                Math.min(windowEndMs - 60 * 60_000, block.startMs + 90 * 60_000)
-                              );
-                              const prefEnd = Math.min(windowEndMs, prefStart + 60 * 60_000);
+                              if (isInlineAddOpen) {
+                                setInlineAddNapKey(null);
+                                return;
+                              }
+                              const picked = pickFeedFreeNapWindow(block.startMs, windowEndMs, spanLoggedFeeds);
+                              onToggleCatchUp(false);
+                              setExpandedRowId(null);
                               setCatchUpMode('woke_nap');
                               setCatchUpUseCustomTime(false);
-                              initCatchUpTimes(prefStart, prefEnd);
-                              onToggleCatchUp(true);
+                              initCatchUpTimes(picked.startMs, picked.endMs);
+                              setInlineAddNapKey(block.key);
                             }}
                           >
-                            + Nap
+                            {isInlineAddOpen ? 'Cancel' : '+ Nap'}
                           </button>
                         )}
                       </span>
                     </div>
+                    {isInlineAddOpen && (
+                      <div className="sched-tl-editor sched-inline-nap-editor" aria-label="Log sleep">
+                        {renderAddNapFields()}
+                        <div className="sched-confirm-row">
+                          <button
+                            type="button"
+                            className="sched-btn sched-btn-secondary"
+                            onClick={() => setInlineAddNapKey(null)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="sched-btn sched-btn-primary"
+                            disabled={isBusy || Boolean(pastNapError)}
+                            onClick={applyCatchUp}
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {awakeChildren}
                   </div>
                 );
