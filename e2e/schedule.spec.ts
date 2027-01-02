@@ -48,7 +48,7 @@ test('tracks naps with single She Woke Up CTA, auto-surfaces early-wake advice o
   // Start Nap 30m ago via Log sleep
   await scheduleCard.getByRole('button', { name: 'Log sleep' }).click();
   await scheduleCard.getByRole('button', { name: 'Started nap', exact: true }).click();
-  await scheduleCard.getByRole('button', { name: '30m', exact: true }).click();
+  await scheduleCard.getByRole('button', { name: '30m ago', exact: true }).click();
   await scheduleCard.getByRole('button', { name: 'Save', exact: true }).click();
 
   // Now sleeping: Wake by cap + single consolidated "She Woke Up" CTA (no separate "Woke early?" button!)

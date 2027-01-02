@@ -337,7 +337,7 @@ export function TodayScheduleCard({
                   setExpandedRowId(null);
                 }}
               >
-                Not napping
+                Still awake
               </button>
             </div>
           </div>
@@ -950,7 +950,7 @@ export function TodayScheduleCard({
             className="sched-btn sched-btn-secondary sched-btn-compact"
             onClick={onOpenSettings}
           >
-            Targets
+            Settings
           </button>
         </div>
       </div>
@@ -1034,7 +1034,7 @@ export function TodayScheduleCard({
                 aria-pressed={catchUpOffsetMin === o}
                 onClick={() => setCatchUpOffsetMin(o)}
               >
-                {o === 0 ? 'Now' : `${o}m`}
+                {o === 0 ? 'Now' : `${o}m ago`}
               </button>
             ))}
           </div>
@@ -1254,7 +1254,7 @@ export function TodayScheduleCard({
                         <span
                           className={`sched-tag ${pendingCarry.status === 'expired' ? 'sched-tag-danger' : 'sched-tag-warn'}`}
                         >
-                          {formatVol(feed.amountCarriedOver, volUnit)} carry over
+                          {formatVol(feed.amountCarriedOver, volUnit)} carryover
                           {pendingCarry.isExpired ? ' · expired' : ' · pending'}
                         </span>
                       )}

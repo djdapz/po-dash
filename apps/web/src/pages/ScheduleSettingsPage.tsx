@@ -242,13 +242,13 @@ export function ScheduleSettingsPage({
             {draft.overnightCount >= 1 && (
               <div className="settings-row">
                 <div className="settings-row-info">
-                  <strong>Overnight feed 1</strong>
+                  <strong>Night feed 1</strong>
                 </div>
                 <div className="sched-stepper">
                   <button
                     type="button"
                     className="sched-stepper-btn"
-                    aria-label="Earlier overnight feed 1"
+                    aria-label="Earlier night feed 1"
                     onClick={() => patchDraft('nightFeed1Min', wrapMin(draft.nightFeed1Min - 30))}
                   >
                     −30
@@ -259,7 +259,7 @@ export function ScheduleSettingsPage({
                   <button
                     type="button"
                     className="sched-stepper-btn"
-                    aria-label="Later overnight feed 1"
+                    aria-label="Later night feed 1"
                     onClick={() => patchDraft('nightFeed1Min', wrapMin(draft.nightFeed1Min + 30))}
                   >
                     +30
@@ -271,13 +271,13 @@ export function ScheduleSettingsPage({
             {draft.overnightCount >= 2 && (
               <div className="settings-row">
                 <div className="settings-row-info">
-                  <strong>Overnight feed 2</strong>
+                  <strong>Night feed 2</strong>
                 </div>
                 <div className="sched-stepper">
                   <button
                     type="button"
                     className="sched-stepper-btn"
-                    aria-label="Earlier overnight feed 2"
+                    aria-label="Earlier night feed 2"
                     onClick={() => patchDraft('nightFeed2Min', wrapMin(draft.nightFeed2Min - 30))}
                   >
                     −30
@@ -288,7 +288,7 @@ export function ScheduleSettingsPage({
                   <button
                     type="button"
                     className="sched-stepper-btn"
-                    aria-label="Later overnight feed 2"
+                    aria-label="Later night feed 2"
                     onClick={() => patchDraft('nightFeed2Min', wrapMin(draft.nightFeed2Min + 30))}
                   >
                     +30
