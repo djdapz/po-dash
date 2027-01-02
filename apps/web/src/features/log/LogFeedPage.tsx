@@ -845,6 +845,9 @@ export function LogFeedPage({
             minutesAgo={minutesAgo}
             customTime={customTime}
             customDate={customDate}
+            resolvedDate={resolvedStart.date}
+            timeZone={child?.timezone}
+            dayStartHour={child?.dayStartHour}
             timePreviewLabel={timePreviewLabel}
             onChangeTimeMode={setTimeMode}
             onChangeMinutesAgo={setMinutesAgo}

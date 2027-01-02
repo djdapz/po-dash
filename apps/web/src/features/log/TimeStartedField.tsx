@@ -1,3 +1,5 @@
+import { computeCycleDate, getLocalTimeParts } from '@po/shared';
+import { formatShortDate } from '../../lib/format';
 import { TIME_PRESETS, type TimeMode } from './logMath';
 
 interface TimeStartedFieldProps {
@@ -5,6 +7,9 @@ interface TimeStartedFieldProps {
   minutesAgo: number;
   customTime: string;
   customDate: string;
+  resolvedDate: Date;
+  timeZone?: string;
+  dayStartHour?: number;
   timePreviewLabel: string;
   onChangeTimeMode: (mode: TimeMode) => void;
   onChangeMinutesAgo: (minutes: number) => void;
@@ -17,12 +22,21 @@ export function TimeStartedField({
   minutesAgo,
   customTime,
   customDate,
+  resolvedDate,
+  timeZone = 'America/Chicago',
+  dayStartHour = 7,
   timePreviewLabel,
   onChangeTimeMode,
   onChangeMinutesAgo,
   onChangeCustomTime,
   onChangeCustomDate,
 }: TimeStartedFieldProps) {
+  const showCycleCue =
+    timeMode === 'custom' && getLocalTimeParts(resolvedDate, timeZone).hour < dayStartHour;
+  const cycleDateLabel = showCycleCue
+    ? formatShortDate(computeCycleDate(resolvedDate, timeZone, dayStartHour))
+    : '';
+
   return (
     <div className="log-field">
       <div className="log-field-head">
@@ -59,28 +73,35 @@ export function TimeStartedField({
       </div>
 
       {timeMode === 'custom' && (
-        <div className="log-custom-time">
-          <div className="log-custom-field">
-            <label htmlFor="input-custom-time">Start time</label>
-            <input
-              id="input-custom-time"
-              type="time"
-              className="log-text-input"
-              value={customTime}
-              onChange={(e) => onChangeCustomTime(e.target.value)}
-            />
+        <>
+          <div className="log-custom-time">
+            <div className="log-custom-field">
+              <label htmlFor="input-custom-time">Start time</label>
+              <input
+                id="input-custom-time"
+                type="time"
+                className="log-text-input"
+                value={customTime}
+                onChange={(e) => onChangeCustomTime(e.target.value)}
+              />
+            </div>
+            <div className="log-custom-field">
+              <label htmlFor="input-custom-date">Feed date</label>
+              <input
+                id="input-custom-date"
+                type="date"
+                className="log-text-input"
+                value={customDate}
+                onChange={(e) => onChangeCustomDate(e.target.value)}
+              />
+            </div>
           </div>
-          <div className="log-custom-field">
-            <label htmlFor="input-custom-date">Feed date</label>
-            <input
-              id="input-custom-date"
-              type="date"
-              className="log-text-input"
-              value={customDate}
-              onChange={(e) => onChangeCustomDate(e.target.value)}
-            />
-          </div>
-        </div>
+          {showCycleCue && (
+            <p className="log-cycle-cue" role="status">
+              Before {dayStartHour}:00 AM — counts toward {cycleDateLabel} feeding cycle.
+            </p>
+          )}
+        </>
       )}
     </div>
   );

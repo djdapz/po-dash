@@ -477,3 +477,24 @@ test('keeps volumetric oz conversion consistent across Log Feed input and live p
   await expect(page.locator('.log-preview')).toContainText('PO: 5.07 oz');
   await expect(page.locator('.log-preview')).toContainText('Digested: 5.07 oz');
 });
+
+test('shows Today/Yesterday date labels in Recent Feeds and 7 AM cycle cue on Custom early time', async ({ page }) => {
+  const now = Date.now();
+  const rToday = await page.request.post('/api/feeds', {
+    data: { startedAt: new Date(now - 10 * 60_000).toISOString(), bottleMl: 100, notFinishedMl: 0 },
+  });
+  expect(rToday.ok()).toBe(true);
+  const rYest = await page.request.post('/api/feeds', {
+    data: { startedAt: new Date(now - 24 * 60 * 60_000).toISOString(), bottleMl: 95, notFinishedMl: 0 },
+  });
+  expect(rYest.ok()).toBe(true);
+
+  await page.goto('/#/log');
+  const recent = page.getByLabel('Recent feeds');
+  await expect(recent.getByText('Today', { exact: true }).first()).toBeVisible();
+  await expect(recent.getByText('Yesterday', { exact: true }).first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'Custom', exact: true }).click();
+  await page.locator('#input-custom-time').fill('03:00');
+  await expect(page.getByText(/Before 7:00 AM — counts toward/)).toBeVisible();
+});

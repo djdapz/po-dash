@@ -184,6 +184,20 @@
   color: var(--text-muted);
 }
 
+.web-feed-date {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.log-cycle-cue {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  border-left: 2px solid var(--accent-border);
+  padding-left: 8px;
+}
+
 .web-feed-vol {
   font-family: var(--font-mono);
   font-size: var(--text-base);
