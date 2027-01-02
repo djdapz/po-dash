@@ -50,8 +50,9 @@ test('handles carry-over bottle flow and clears 2-hour expiry banner', async ({ 
 
   // Dashboard shows 2-hour carry-over banner
   await page.goto('/');
-  await expect(page.getByLabel('Carry-over milk expiration')).toBeVisible();
-  await expect(page.getByText(/25 mL carryover/)).toBeVisible();
+  const banner = page.getByLabel('Carry-over milk expiration');
+  await expect(banner).toBeVisible();
+  await expect(banner.getByText(/25 mL carryover/)).toBeVisible();
 
   // Log continuation feed opting into carry-over + 40 mL fresh milk
   await page.goto('/#/log');

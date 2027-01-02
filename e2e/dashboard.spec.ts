@@ -170,7 +170,7 @@ test('hides discarded and past carry-over chips on feed rows while keeping activ
   await expect(todayCard.getByText('20 mL carry over')).toHaveCount(0);
 
   // Active pending carry-over chip and chain metadata remain visible
-  await expect(todayCard.getByText('25 mL carry over · pending')).toBeVisible();
+  await expect(todayCard.getByText('25 mL carryover · pending')).toBeVisible();
   await expect(todayCard.getByText(/incl\. 20 mL carryover/)).toBeVisible();
   await expect(todayCard.getByText('140 mL combined')).toBeVisible();
 });
