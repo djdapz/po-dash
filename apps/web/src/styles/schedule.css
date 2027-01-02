@@ -892,10 +892,20 @@
 /* ==========================================================================
    Dedicated Schedule Settings Page (#/settings)
    ========================================================================== */
+.settings-shell {
+  max-width: 640px;
+}
+
 .settings-page {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .settings-page {
+    padding-bottom: 84px;
+  }
 }
 
 .settings-card-list {

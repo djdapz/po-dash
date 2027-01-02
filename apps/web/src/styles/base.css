@@ -2196,9 +2196,13 @@ h2 {
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 6px var(--space-2);
+  gap: 4px 10px;
   font-size: var(--text-xs);
   color: var(--text-muted);
+}
+
+.card h2 {
+  text-wrap: balance;
 }
 
 .footer a {

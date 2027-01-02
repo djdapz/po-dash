@@ -112,7 +112,7 @@ export function ScheduleSettingsPage({
   const wrapMin = (m: number) => ((m % 1440) + 1440) % 1440;
 
   return (
-    <div className="app-shell">
+    <div className="app-shell settings-shell">
       <Topbar
         mode="settings"
         title="Schedule Settings"

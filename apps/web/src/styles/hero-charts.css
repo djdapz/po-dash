@@ -466,6 +466,8 @@
   align-items: center;
   gap: 6px;
   margin-left: auto;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 /* Usual Intake by Time of Day Card */
@@ -620,17 +622,17 @@
 
 .next-feed-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
-.next-feed-title-row {
+.next-feed-title-col {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 
 .next-feed-title-row h2 {

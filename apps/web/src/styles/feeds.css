@@ -407,6 +407,10 @@
 }
 
 @media (max-width: 640px) {
+  .log-form {
+    padding-bottom: 84px;
+  }
+
   .log-submit-wrap {
     margin: 0;
     width: 100%;

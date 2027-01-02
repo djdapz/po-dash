@@ -143,7 +143,8 @@ export function NextFeedCard({
   );
 
   const syncedScheduleNote = schedule
-    ? schedule.phase === 'night_sleep'
+    ? schedule.phase === 'night_sleep' ||
+      /^(Last feed|Bedtime)/i.test(schedule.nextFeedNote)
       ? schedule.nextFeedNote
       : `${schedule.nextFeedNote} · Last ~${formatClockTime(schedule.projectedLastFeedIso, child.timezone)}`
     : rec.scheduleNote;
@@ -187,11 +188,11 @@ export function NextFeedCard({
       aria-label="Next feed plan"
     >
       <div className="next-feed-head">
-        <div className="next-feed-title-row">
+        <div className="next-feed-title-col">
           <h2 className="kpi-label">Next Feed</h2>
           {(activeEarly || syncedSlotTitle) && (
             <span className="next-feed-slot-text">
-              · {activeEarly ? 'Early feed' : syncedSlotTitle}
+              {activeEarly ? 'Early feed' : syncedSlotTitle}
             </span>
           )}
         </div>
