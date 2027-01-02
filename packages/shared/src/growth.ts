@@ -62,6 +62,212 @@ export function gramsToLbsDecimal(grams: number): number {
   return grams / GRAMS_PER_LB;
 }
 
+export function lbsToKg(lbs: number): number {
+  return (lbs * GRAMS_PER_LB) / 1000;
+}
+
+export function kgToLbs(kg: number): number {
+  return (kg * 1000) / GRAMS_PER_LB;
+}
+
+export type GrowthZoomMode = 'zoom' | '6m' | '12m';
+
+export interface GrowthViewport {
+  xMin: number;
+  xMax: number;
+  yMinKg: number;
+  yMaxKg: number;
+}
+
+export const GROWTH_MIN_X_SPAN = 0.15;
+export const GROWTH_MAX_X = 24;
+export const GROWTH_MIN_Y_SPAN_KG = 0.2;
+export const GROWTH_MAX_Y_KG = 16;
+export const GROWTH_ZOOM_FACTOR = 0.6;
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, val));
+}
+
+function round3(val: number): number {
+  return Math.round(val * 1000) / 1000;
+}
+
+function floorStep(val: number, step: number): number {
+  return round3(Math.floor((val + 1e-9) / step) * step);
+}
+
+function ceilStep(val: number, step: number): number {
+  return round3(Math.ceil((val - 1e-9) / step) * step);
+}
+
+function shiftRangeIntoBounds(
+  start: number,
+  span: number,
+  minBound: number,
+  maxBound: number
+): [number, number] {
+  const safeSpan = Math.min(span, maxBound - minBound);
+  let lo = start;
+  let hi = lo + safeSpan;
+  if (lo < minBound) {
+    lo = minBound;
+    hi = lo + safeSpan;
+  } else if (hi > maxBound) {
+    hi = maxBound;
+    lo = hi - safeSpan;
+  }
+  return [round3(lo), round3(hi)];
+}
+
+export function computeBaseGrowthViewport(
+  points: readonly Pick<GrowthPoint, 'ageMonths' | 'weightGrams'>[],
+  mode: GrowthZoomMode
+): GrowthViewport {
+  const ages = points.map((p) => p.ageMonths);
+  const kgs = points.map((p) => p.weightGrams / 1000);
+  const maxAge = ages.length ? Math.max(...ages) : 3;
+
+  if (mode === '6m' || mode === '12m') {
+    const xMin = 0;
+    const xMax = Math.min(GROWTH_MAX_X, Math.max(mode === '6m' ? 6 : 12, Math.ceil(maxAge + 0.5)));
+    const whoLowKg = whoGirlsWeightGramsAtPercentile(xMin, 5) / 1000;
+    const whoHighKg = whoGirlsWeightGramsAtPercentile(xMax, 95) / 1000;
+    const rawMin = Math.min(...kgs, whoLowKg);
+    const rawMax = Math.max(...kgs, whoHighKg);
+    return {
+      xMin,
+      xMax,
+      yMinKg: Math.max(0, floorStep(rawMin - 0.25, 0.5)),
+      yMaxKg: Math.min(GROWTH_MAX_Y_KG, ceilStep(rawMax + 0.25, 0.5)),
+    };
+  }
+
+  // 'zoom' — tight data-fit default
+  if (points.length === 0) {
+    const whoLowKg = whoGirlsWeightGramsAtPercentile(0, 5) / 1000;
+    const whoHighKg = whoGirlsWeightGramsAtPercentile(6, 95) / 1000;
+    return {
+      xMin: 0,
+      xMax: 6,
+      yMinKg: Math.max(0, floorStep(whoLowKg - 0.25, 0.5)),
+      yMaxKg: Math.min(GROWTH_MAX_Y_KG, ceilStep(whoHighKg + 0.25, 0.5)),
+    };
+  }
+
+  if (points.length === 1) {
+    const age = ages[0];
+    const kg = kgs[0];
+    const xMin = Math.max(0, age - 0.45);
+    const xMax = Math.min(GROWTH_MAX_X, xMin + 1.0);
+    return {
+      xMin: round3(xMin),
+      xMax: round3(Math.max(xMax, Math.min(GROWTH_MAX_X, xMin + 0.35))),
+      yMinKg: Math.max(0, floorStep(kg - 0.55, 0.1)),
+      yMaxKg: Math.min(GROWTH_MAX_Y_KG, ceilStep(kg + 0.55, 0.1)),
+    };
+  }
+
+  const minAge = Math.min(...ages);
+  const ageSpan = maxAge - minAge;
+  const xMin = Math.max(0, minAge - Math.max(0.1, ageSpan * 0.12));
+  const xMax = Math.min(
+    GROWTH_MAX_X,
+    Math.max(maxAge + Math.max(0.12, ageSpan * 0.15), xMin + 0.35)
+  );
+
+  const minKg = Math.min(...kgs);
+  const maxKg = Math.max(...kgs);
+  const ySpan = maxKg - minKg;
+  const minDefaultSpan = 0.7;
+  const yPad = Math.max(0.25, ySpan * 0.25);
+
+  let rawMin = Math.max(0, minKg - yPad);
+  let rawMax = Math.min(GROWTH_MAX_Y_KG, maxKg + yPad);
+  if (rawMax - rawMin < minDefaultSpan) {
+    const center = (minKg + maxKg) / 2;
+    [rawMin, rawMax] = shiftRangeIntoBounds(
+      center - minDefaultSpan / 2,
+      minDefaultSpan,
+      0,
+      GROWTH_MAX_Y_KG
+    );
+  }
+
+  const span = rawMax - rawMin;
+  const step = span < 2 ? 0.1 : span < 5 ? 0.2 : 0.5;
+  return {
+    xMin: round3(xMin),
+    xMax: round3(xMax),
+    yMinKg: Math.max(0, floorStep(rawMin, step)),
+    yMaxKg: Math.min(GROWTH_MAX_Y_KG, ceilStep(rawMax, step)),
+  };
+}
+
+export function zoomGrowthViewport(
+  current: GrowthViewport,
+  factor: number,
+  anchor?: { x: number; yKg: number; xFrac?: number; yFrac?: number }
+): GrowthViewport {
+  const safeFactor = Number.isFinite(factor) && factor > 0 ? factor : 1;
+  const curXSpan = Math.max(GROWTH_MIN_X_SPAN, current.xMax - current.xMin);
+  const curYSpan = Math.max(GROWTH_MIN_Y_SPAN_KG, current.yMaxKg - current.yMinKg);
+
+  const nextXSpan = clamp(curXSpan * safeFactor, GROWTH_MIN_X_SPAN, GROWTH_MAX_X);
+  const nextYSpan = clamp(curYSpan * safeFactor, GROWTH_MIN_Y_SPAN_KG, GROWTH_MAX_Y_KG);
+
+  const xFrac = clamp(anchor?.xFrac ?? 0.5, 0, 1);
+  const yFrac = clamp(anchor?.yFrac ?? 0.5, 0, 1);
+  const anchorX = anchor?.x ?? current.xMin + curXSpan * 0.5;
+  const anchorYKg = anchor?.yKg ?? current.yMinKg + curYSpan * 0.5;
+
+  const [xMin, xMax] = shiftRangeIntoBounds(
+    anchorX - xFrac * nextXSpan,
+    nextXSpan,
+    0,
+    GROWTH_MAX_X
+  );
+  const [yMinKg, yMaxKg] = shiftRangeIntoBounds(
+    anchorYKg - yFrac * nextYSpan,
+    nextYSpan,
+    0,
+    GROWTH_MAX_Y_KG
+  );
+
+  return { xMin, xMax, yMinKg, yMaxKg };
+}
+
+export function panGrowthViewport(
+  current: GrowthViewport,
+  deltaXMonths: number,
+  deltaYKg: number
+): GrowthViewport {
+  const xSpan = current.xMax - current.xMin;
+  const ySpan = current.yMaxKg - current.yMinKg;
+  const [xMin, xMax] = shiftRangeIntoBounds(current.xMin + deltaXMonths, xSpan, 0, GROWTH_MAX_X);
+  const [yMinKg, yMaxKg] = shiftRangeIntoBounds(
+    current.yMinKg + deltaYKg,
+    ySpan,
+    0,
+    GROWTH_MAX_Y_KG
+  );
+  return { xMin, xMax, yMinKg, yMaxKg };
+}
+
+export function canZoomInGrowthViewport(v: GrowthViewport): boolean {
+  return (
+    v.xMax - v.xMin > GROWTH_MIN_X_SPAN + 1e-4 ||
+    v.yMaxKg - v.yMinKg > GROWTH_MIN_Y_SPAN_KG + 1e-4
+  );
+}
+
+export function canZoomOutGrowthViewport(v: GrowthViewport): boolean {
+  return (
+    v.xMax - v.xMin < GROWTH_MAX_X - 1e-4 ||
+    v.yMaxKg - v.yMinKg < GROWTH_MAX_Y_KG - 1e-4
+  );
+}
+
 export function localDateKeyInZone(isoOrDate: string | Date, timeZone = 'America/Chicago'): string {
   const dt = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
   if (Number.isNaN(dt.getTime())) {

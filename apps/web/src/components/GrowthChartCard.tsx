@@ -1,18 +1,28 @@
 import { useMemo, useState } from 'react';
 import '../styles/hero-charts.css';
-import type { ChartConfiguration, LegendItem, TooltipItem } from 'chart.js';
+import type { ChartConfiguration, TooltipItem } from 'chart.js';
 import {
+  GROWTH_ZOOM_FACTOR,
   WHO_CURVE_PERCENTILES,
+  canZoomInGrowthViewport,
+  canZoomOutGrowthViewport,
+  computeBaseGrowthViewport,
   computeCycleDate,
   computeIntakeGuideline,
   computeWeightTrendStats,
   formatPercentileOrdinal,
   gramsToLbsDecimal,
   gramsToLbsOz,
+  kgToLbs,
   lbsOzToGrams,
+  lbsToKg,
+  panGrowthViewport,
   whoGirlsWeightGramsAtPercentile,
+  zoomGrowthViewport,
   type ChildProfile,
   type GrowthPoint,
+  type GrowthViewport,
+  type GrowthZoomMode,
   type IntakeGuideline,
   type WeightLog,
 } from '@po/shared';
@@ -27,7 +37,7 @@ import {
   type VolUnit,
 } from '../lib/format';
 import { useCreateWeight, useDeleteWeight, useUpdateWeight } from '../features/profile/queries';
-import { ChartCanvas, type WhoCurveLabelsOptions } from './ChartCanvas';
+import { ChartCanvas, type InteractiveZoomOptions } from './ChartCanvas';
 
 interface GrowthChartCardProps {
   child: ChildProfile;
@@ -38,8 +48,20 @@ interface GrowthChartCardProps {
 }
 
 type WeightDisplayUnit = 'g' | 'lb';
-type ZoomMode = 'zoom' | '6m' | '12m';
 type WeightSource = 'home_scale' | 'clinic' | 'nicu';
+
+const DAYS_PER_MONTH = 30.4375;
+
+function ageMonthsToShortDate(dob: string, ageMonths: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dob);
+  if (!match) return `${ageMonths.toFixed(1)}m`;
+  const dobMs = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const dt = new Date(dobMs + Math.round(ageMonths * DAYS_PER_MONTH) * 86_400_000);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return formatShortDate(`${y}-${m}-${d}`);
+}
 
 const WEIGHT_UNIT_KEY = 'po-weight-unit';
 
@@ -83,7 +105,8 @@ export function GrowthChartCard({
   const [weightUnit, setWeightUnit] = useState<WeightDisplayUnit>(() =>
     safeLocalStorageGet(WEIGHT_UNIT_KEY) === 'lb' ? 'lb' : 'g'
   );
-  const [zoomMode, setZoomMode] = useState<ZoomMode>('zoom');
+  const [zoomMode, setZoomMode] = useState<GrowthZoomMode>('zoom');
+  const [customView, setCustomView] = useState<GrowthViewport | null>(null);
   const [loggerOpen, setLoggerOpen] = useState(false);
   const [editingWeightId, setEditingWeightId] = useState<string | null>(null);
   const [editingOrigDateKey, setEditingOrigDateKey] = useState<string | null>(null);
@@ -112,6 +135,75 @@ export function GrowthChartCard({
 
   const latest = trend.latest;
   const currentCycleDate = computeCycleDate(getNow(), child.timezone, child.dayStartHour);
+
+  const baseViewport = useMemo(
+    () => computeBaseGrowthViewport(trend.points, zoomMode),
+    [trend.points, zoomMode]
+  );
+  const activeViewport = customView ?? baseViewport;
+  const isCustomZoomed = customView !== null;
+  const canZoomIn = canZoomInGrowthViewport(activeViewport);
+  const canZoomOut = canZoomOutGrowthViewport(activeViewport);
+
+  const handleSelectZoomMode = (next: GrowthZoomMode) => {
+    setZoomMode(next);
+    setCustomView(null);
+  };
+
+  const handleZoomIn = () => {
+    if (!customView && latest) {
+      setCustomView(
+        zoomGrowthViewport(baseViewport, GROWTH_ZOOM_FACTOR, {
+          x: latest.ageMonths,
+          yKg: latest.weightGrams / 1000,
+          xFrac: 0.72,
+          yFrac: 0.5,
+        })
+      );
+      return;
+    }
+    setCustomView((prev) => zoomGrowthViewport(prev ?? baseViewport, GROWTH_ZOOM_FACTOR));
+  };
+
+  const handleZoomOut = () => {
+    const next = zoomGrowthViewport(activeViewport, 1 / GROWTH_ZOOM_FACTOR);
+    if (
+      customView &&
+      next.xMax - next.xMin >= baseViewport.xMax - baseViewport.xMin - 1e-3 &&
+      next.yMaxKg - next.yMinKg >= baseViewport.yMaxKg - baseViewport.yMinKg - 1e-3
+    ) {
+      setCustomView(null);
+      return;
+    }
+    setCustomView(next);
+  };
+
+  const handleResetZoom = () => {
+    setCustomView(null);
+  };
+
+  const interactiveZoom = useMemo<InteractiveZoomOptions>(
+    () => ({
+      enabled: true,
+      canPan: isCustomZoomed,
+      onZoom: ({ factor, anchorX, anchorY, xFrac, yFrac }) => {
+        const anchorYKg = weightUnit === 'lb' ? lbsToKg(anchorY) : anchorY;
+        setCustomView((prev) =>
+          zoomGrowthViewport(prev ?? baseViewport, factor, {
+            x: anchorX,
+            yKg: anchorYKg,
+            xFrac,
+            yFrac,
+          })
+        );
+      },
+      onPan: ({ deltaX, deltaY }) => {
+        const deltaYKg = weightUnit === 'lb' ? lbsToKg(deltaY) : deltaY;
+        setCustomView((prev) => panGrowthViewport(prev ?? baseViewport, deltaX, deltaYKg));
+      },
+    }),
+    [isCustomZoomed, weightUnit, baseViewport]
+  );
 
   const handleChangeDisplayUnit = (next: WeightDisplayUnit) => {
     if (next === weightUnit) return;
@@ -237,35 +329,25 @@ export function GrowthChartCard({
   const growthConfig = useMemo<ChartConfiguration>(() => {
     const toPlotY = (grams: number) =>
       weightUnit === 'lb'
-        ? Number(gramsToLbsDecimal(grams).toFixed(2))
-        : Math.round(grams);
+        ? Number(gramsToLbsDecimal(grams).toFixed(3))
+        : Number((grams / 1000).toFixed(3));
 
-    const ages = trend.points.map((p) => p.ageMonths);
-    const minAge = ages.length ? Math.min(...ages) : 0;
-    const maxAge = ages.length ? Math.max(...ages) : 3;
-
-    let xMin = 0;
-    let xMax = 6;
-    if (zoomMode === 'zoom') {
-      xMin = Math.max(0, Math.floor((minAge - 0.5) * 2) / 2);
-      xMax = Math.min(24, Math.ceil(Math.max(maxAge + 0.75, xMin + 1.5) * 2) / 2);
-    } else if (zoomMode === '6m') {
-      xMin = 0;
-      xMax = Math.min(24, Math.max(6, Math.ceil(maxAge + 0.5)));
-    } else {
-      xMin = 0;
-      xMax = Math.min(24, Math.max(12, Math.ceil(maxAge + 0.5)));
-    }
+    const { xMin, xMax, yMinKg, yMaxKg } = activeViewport;
+    const xSpan = Math.max(0.01, xMax - xMin);
+    const yMin = weightUnit === 'lb' ? kgToLbs(yMinKg) : yMinKg;
+    const yMax = weightUnit === 'lb' ? kgToLbs(yMaxKg) : yMaxKg;
+    const ySpan = Math.max(0.01, yMax - yMin);
+    const yDecimals = weightUnit === 'lb' ? (ySpan <= 1.4 ? 2 : 1) : ySpan <= 0.65 ? 2 : 1;
 
     const sampleAges: number[] = [];
-    const step = 0.25;
+    const step = Math.max(0.005, xSpan / 40);
     for (let a = xMin; a < xMax - 0.001; a += step) {
-      sampleAges.push(Number(a.toFixed(3)));
+      sampleAges.push(Number(a.toFixed(4)));
     }
     sampleAges.push(xMax);
 
     const childPoints = trend.points.map((p) => ({
-      x: Number(p.ageMonths.toFixed(3)),
+      x: Number(p.ageMonths.toFixed(4)),
       y: toPlotY(p.weightGrams),
     }));
 
@@ -292,7 +374,6 @@ export function GrowthChartCard({
 
       return {
         label: `WHO ${pct}th`,
-        whoLabel: `${pct}th`,
         data: sampleAges.map((a) => ({
           x: a,
           y: toPlotY(whoGirlsWeightGramsAtPercentile(a, pct)),
@@ -326,28 +407,6 @@ export function GrowthChartCard({
       order: 1,
     };
 
-    const yValues = [
-      ...childPoints.map((p) => p.y),
-      toPlotY(whoGirlsWeightGramsAtPercentile(xMin, 5)),
-      toPlotY(whoGirlsWeightGramsAtPercentile(xMax, 95)),
-    ];
-    const rawMin = Math.min(...yValues);
-    const rawMax = Math.max(...yValues);
-    const yMin =
-      weightUnit === 'lb'
-        ? Math.max(0, Math.floor((rawMin - 0.5) * 2) / 2)
-        : Math.max(0, Math.floor((rawMin - 250) / 500) * 500);
-    const yMax =
-      weightUnit === 'lb'
-        ? Math.ceil((rawMax + 0.5) * 2) / 2
-        : Math.ceil((rawMax + 250) / 500) * 500;
-
-    const whoPluginOpts: WhoCurveLabelsOptions = {
-      enabled: true,
-      textColor: isDark ? '#cbd5e1' : '#334155',
-      highlightColor: palette.text,
-    };
-
     return {
       type: 'line',
       data: {
@@ -356,8 +415,9 @@ export function GrowthChartCard({
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: false,
         layout: {
-          padding: { right: 42, top: 6 },
+          padding: { left: 0, right: 8, top: 6, bottom: 0 },
         },
         interaction: {
           mode: 'nearest',
@@ -365,13 +425,7 @@ export function GrowthChartCard({
         },
         plugins: {
           legend: {
-            position: 'bottom',
-            labels: {
-              color: palette.muted,
-              boxWidth: 14,
-              font: { size: 11 },
-              filter: (item: LegendItem) => !item.text.startsWith('WHO '),
-            },
+            display: false,
           },
           tooltip: {
             filter: (item: TooltipItem<'line'>) => item.datasetIndex === 0,
@@ -385,7 +439,10 @@ export function GrowthChartCard({
                 const pt = trend.points[item.dataIndex];
                 if (!pt) return '';
                 const { lbs, oz } = gramsToLbsOz(pt.weightGrams);
-                return `${pt.weightGrams.toLocaleString('en-US')} g (${lbs} lb ${oz.toFixed(1)} oz · ${(pt.weightGrams / 1000).toFixed(2)} kg)`;
+                if (weightUnit === 'lb') {
+                  return `${lbs} lb ${oz.toFixed(1)} oz (${(pt.weightGrams / 1000).toFixed(2)} kg · ${pt.weightGrams.toLocaleString('en-US')} g)`;
+                }
+                return `${(pt.weightGrams / 1000).toFixed(2)} kg (${pt.weightGrams.toLocaleString('en-US')} g · ${lbs} lb ${oz.toFixed(1)} oz)`;
               },
               afterLabel: (item: TooltipItem<'line'>) => {
                 const pt = trend.points[item.dataIndex];
@@ -411,8 +468,7 @@ export function GrowthChartCard({
               },
             },
           },
-          whoCurveLabels: whoPluginOpts,
-        } as Record<string, unknown>,
+        },
         scales: {
           x: {
             type: 'linear',
@@ -421,14 +477,27 @@ export function GrowthChartCard({
             grid: { color: palette.grid },
             ticks: {
               color: palette.muted,
-              font: { size: 11 },
-              callback: (v) => `${Number(v)}m`,
+              font: { size: 12 },
+              padding: 4,
+              maxTicksLimit: 5,
+              maxRotation: 0,
+              autoSkip: true,
+              callback: (v, idx, ticks) => {
+                const num = Number(v);
+                if (xSpan <= 1.25) {
+                  const lbl = ageMonthsToShortDate(child.dob, num);
+                  if (idx > 0 && ticks[idx - 1]) {
+                    const prevLbl = ageMonthsToShortDate(child.dob, Number(ticks[idx - 1].value));
+                    if (prevLbl === lbl) return '';
+                  }
+                  return lbl;
+                }
+                const r = Math.round(num * 10) / 10;
+                return `${Number.isInteger(r) ? r : r.toFixed(1)}m`;
+              },
             },
             title: {
-              display: true,
-              text: 'Age (months)',
-              color: palette.muted,
-              font: { size: 11 },
+              display: false,
             },
           },
           y: {
@@ -437,23 +506,20 @@ export function GrowthChartCard({
             grid: { color: palette.grid },
             ticks: {
               color: palette.muted,
-              font: { size: 11 },
-              callback: (v) =>
-                weightUnit === 'lb'
-                  ? `${Number(v).toFixed(1)} lb`
-                  : `${Math.round(Number(v)).toLocaleString('en-US')}`,
+              font: { size: 12 },
+              padding: 4,
+              maxTicksLimit: 6,
+              includeBounds: false,
+              callback: (v) => Number(v).toFixed(yDecimals),
             },
             title: {
-              display: true,
-              text: weightUnit === 'lb' ? 'lb' : 'grams',
-              color: palette.muted,
-              font: { size: 11 },
+              display: false,
             },
           },
         },
       },
     };
-  }, [trend.points, weightUnit, zoomMode, child.name, palette, isDark]);
+  }, [trend.points, weightUnit, activeViewport, child.name, child.dob, palette, isDark]);
 
   const historyPoints = useMemo(() => [...trend.points].reverse(), [trend.points]);
   const visibleHistory = showAllHistory ? historyPoints : historyPoints.slice(0, 5);
@@ -725,9 +791,6 @@ export function GrowthChartCard({
       </div>
 
       <div className="growth-chart-toolbar">
-        <span className="growth-chart-legend-note">
-          Dashed curves: WHO Girls 5th / 25th / 50th / 75th / 95th
-        </span>
         <div className="mini-segmented" role="group" aria-label="Growth chart age range">
           {([
             { value: 'zoom' as const, label: 'Zoom' },
@@ -739,18 +802,70 @@ export function GrowthChartCard({
               type="button"
               className={zoomMode === opt.value ? 'mini-seg-btn active' : 'mini-seg-btn'}
               aria-pressed={zoomMode === opt.value}
-              onClick={() => setZoomMode(opt.value)}
+              onClick={() => handleSelectZoomMode(opt.value)}
             >
               {opt.label}
             </button>
           ))}
         </div>
+        <div className="growth-zoom-controls">
+          {isCustomZoomed && (
+            <button
+              type="button"
+              className="growth-zoom-reset"
+              onClick={handleResetZoom}
+            >
+              Reset
+            </button>
+          )}
+          <div className="growth-zoom-stepper" role="group" aria-label="Chart zoom controls">
+            <button
+              type="button"
+              className="growth-zoom-btn"
+              aria-label="Zoom out"
+              disabled={!canZoomOut}
+              onClick={handleZoomOut}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="growth-zoom-btn"
+              aria-label="Zoom in"
+              disabled={!canZoomIn}
+              onClick={handleZoomIn}
+            >
+              +
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div className="chart-wrap chart-wrap-tall">
+      <div className="growth-chart-meta">
+        <span className="growth-axis-unit" data-testid="growth-y-unit">
+          {weightUnit === 'lb' ? 'lb' : 'kg'}
+        </span>
+        <span className="growth-chart-legend-note growth-legend-inline">
+          <span className="growth-legend-item">
+            <span
+              className="growth-legend-dot"
+              style={{ backgroundColor: palette.digested }}
+              aria-hidden="true"
+            />
+            {child.name}
+          </span>
+          <span className="growth-legend-item">
+            <span className="growth-legend-dash" aria-hidden="true" />
+            WHO 5th–95th
+          </span>
+        </span>
+      </div>
+
+      <div className="chart-wrap chart-wrap-tall growth-chart-wrap">
         <ChartCanvas
           config={growthConfig}
           ariaLabel="WHO Girls Weight-for-Age growth chart"
+          interactiveZoom={interactiveZoom}
         />
       </div>
 

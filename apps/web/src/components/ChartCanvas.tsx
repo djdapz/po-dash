@@ -73,6 +73,19 @@ export interface ActiveHourMarkerOptions {
   label: string;
 }
 
+export interface InteractiveZoomOptions {
+  enabled: boolean;
+  canPan: boolean;
+  onZoom: (payload: {
+    factor: number;
+    anchorX: number;
+    anchorY: number;
+    xFrac: number;
+    yFrac: number;
+  }) => void;
+  onPan: (payload: { deltaX: number; deltaY: number }) => void;
+}
+
 const CHART_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 const targetRangeBandPlugin: Plugin = {
@@ -480,6 +493,7 @@ interface ChartCanvasProps {
   scrollToEnd?: boolean;
   activeMarker?: ActiveHourMarkerOptions;
   onScrubX?: (xValue: number) => void;
+  interactiveZoom?: InteractiveZoomOptions;
 }
 
 interface ScaleFontLike {
@@ -716,6 +730,27 @@ function drawSplitAxis(
   return neededW;
 }
 
+function syncCanvasGeometryDataset(canvas: HTMLCanvasElement, chart: Chart): void {
+  const { chartArea, scales } = chart;
+  if (!chartArea) return;
+  const plotW = String(Math.round(Math.max(0, chartArea.right - chartArea.left)));
+  if (canvas.dataset.plotWidth !== plotW) canvas.dataset.plotWidth = plotW;
+  const xScale = scales?.x;
+  const yScale = scales?.y;
+  if (xScale && Number.isFinite(xScale.min) && Number.isFinite(xScale.max)) {
+    const xMin = String(Number(xScale.min.toFixed(4)));
+    const xMax = String(Number(xScale.max.toFixed(4)));
+    if (canvas.dataset.xMin !== xMin) canvas.dataset.xMin = xMin;
+    if (canvas.dataset.xMax !== xMax) canvas.dataset.xMax = xMax;
+  }
+  if (yScale && Number.isFinite(yScale.min) && Number.isFinite(yScale.max)) {
+    const yMin = String(Number(yScale.min.toFixed(4)));
+    const yMax = String(Number(yScale.max.toFixed(4)));
+    if (canvas.dataset.yMin !== yMin) canvas.dataset.yMin = yMin;
+    if (canvas.dataset.yMax !== yMax) canvas.dataset.yMax = yMax;
+  }
+}
+
 export function ChartCanvas({
   config,
   ariaLabel,
@@ -725,6 +760,7 @@ export function ChartCanvas({
   scrollToEnd = false,
   activeMarker,
   onScrubX,
+  interactiveZoom,
 }: ChartCanvasProps) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -747,7 +783,17 @@ export function ChartCanvas({
   activeMarkerRef.current = activeMarker;
   const onScrubXRef = useRef<((xValue: number) => void) | undefined>(onScrubX);
   onScrubXRef.current = onScrubX;
+  const interactiveZoomRef = useRef<InteractiveZoomOptions | undefined>(interactiveZoom);
+  interactiveZoomRef.current = interactiveZoom;
   const scrubPointerIdRef = useRef<number | null>(null);
+  const mousePanRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    active: boolean;
+  } | null>(null);
   const [scrollViewportW, setScrollViewportW] = useState(0);
 
   const isScrollable = totalPoints !== undefined || Boolean(minWidth && minWidth > 0);
@@ -856,35 +902,306 @@ export function ChartCanvas({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!onScrubXRef.current) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    scrubPointerIdRef.current = e.pointerId;
-    if (e.pointerType !== 'touch') {
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore capture failures in synthetic environments
+    if (onScrubXRef.current) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      scrubPointerIdRef.current = e.pointerId;
+      if (e.pointerType !== 'touch') {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore capture failures in synthetic environments
+        }
       }
+      emitScrubAtClientX(e.clientX);
+      return;
     }
-    emitScrubAtClientX(e.clientX);
+    const zoomOpts = interactiveZoomRef.current;
+    if (zoomOpts?.enabled && zoomOpts.canPan && e.pointerType === 'mouse' && e.button === 0) {
+      mousePanRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        active: false,
+      };
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (scrubPointerIdRef.current !== e.pointerId) return;
-    emitScrubAtClientX(e.clientX);
+    if (scrubPointerIdRef.current === e.pointerId) {
+      emitScrubAtClientX(e.clientX);
+      return;
+    }
+    const pan = mousePanRef.current;
+    if (!pan || pan.pointerId !== e.pointerId) return;
+    const zoomOpts = interactiveZoomRef.current;
+    const chart = chartRef.current;
+    if (!zoomOpts?.enabled || !zoomOpts.canPan || !chart?.chartArea || !chart.scales?.x || !chart.scales?.y) {
+      return;
+    }
+    if (!pan.active) {
+      const dist = Math.hypot(e.clientX - pan.startX, e.clientY - pan.startY);
+      if (dist <= 5) return;
+      pan.active = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures
+      }
+    }
+    const pxDx = e.clientX - pan.lastX;
+    const pxDy = e.clientY - pan.lastY;
+    pan.lastX = e.clientX;
+    pan.lastY = e.clientY;
+    const plotW = Math.max(1, chart.chartArea.right - chart.chartArea.left);
+    const plotH = Math.max(1, chart.chartArea.bottom - chart.chartArea.top);
+    const xSpan = chart.scales.x.max - chart.scales.x.min;
+    const ySpan = chart.scales.y.max - chart.scales.y.min;
+    zoomOpts.onPan({
+      deltaX: -(pxDx / plotW) * xSpan,
+      deltaY: (pxDy / plotH) * ySpan,
+    });
   };
 
   const handlePointerEnd = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (scrubPointerIdRef.current !== e.pointerId) return;
-    try {
-      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
+    if (scrubPointerIdRef.current === e.pointerId) {
+      try {
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore release errors
       }
-    } catch {
-      // Ignore release errors
+      scrubPointerIdRef.current = null;
+      return;
     }
-    scrubPointerIdRef.current = null;
+    const pan = mousePanRef.current;
+    if (pan && pan.pointerId === e.pointerId) {
+      if (pan.active) {
+        try {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore release errors
+        }
+      }
+      mousePanRef.current = null;
+    }
   };
+
+  const interactiveZoomEnabled = Boolean(interactiveZoom?.enabled);
+  useEffect(() => {
+    if (isScrollable || !interactiveZoomEnabled) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    let pinchState: { prevDist: number; prevMidX: number; prevMidY: number } | null = null;
+    let oneFinger: {
+      startX: number;
+      startY: number;
+      lastX: number;
+      lastY: number;
+      mode: 'pending' | 'pan' | 'scroll';
+    } | null = null;
+    let pendingRaf = 0;
+    let pendingZoom: {
+      factor: number;
+      anchorX: number;
+      anchorY: number;
+      xFrac: number;
+      yFrac: number;
+    } | null = null;
+    let pendingPan = { deltaX: 0, deltaY: 0 };
+
+    const flush = () => {
+      pendingRaf = 0;
+      const opts = interactiveZoomRef.current;
+      if (!opts?.enabled) {
+        pendingZoom = null;
+        pendingPan = { deltaX: 0, deltaY: 0 };
+        return;
+      }
+      if (pendingZoom) {
+        const z = pendingZoom;
+        pendingZoom = null;
+        opts.onZoom(z);
+      }
+      if (pendingPan.deltaX !== 0 || pendingPan.deltaY !== 0) {
+        const p = pendingPan;
+        pendingPan = { deltaX: 0, deltaY: 0 };
+        opts.onPan(p);
+      }
+    };
+
+    const scheduleFlush = () => {
+      if (!pendingRaf) {
+        pendingRaf = window.requestAnimationFrame(flush);
+      }
+    };
+
+    const pointToChartCoords = (clientX: number, clientY: number) => {
+      const chart = chartRef.current;
+      if (!chart?.chartArea || !chart.scales?.x || !chart.scales?.y) return null;
+      const rect = canvas.getBoundingClientRect();
+      const { chartArea } = chart;
+      const relX = Math.max(chartArea.left, Math.min(chartArea.right, clientX - rect.left));
+      const relY = Math.max(chartArea.top, Math.min(chartArea.bottom, clientY - rect.top));
+      const plotW = Math.max(1, chartArea.right - chartArea.left);
+      const plotH = Math.max(1, chartArea.bottom - chartArea.top);
+      const anchorX = chart.scales.x.getValueForPixel(relX);
+      const anchorY = chart.scales.y.getValueForPixel(relY);
+      if (
+        typeof anchorX !== 'number' ||
+        typeof anchorY !== 'number' ||
+        !Number.isFinite(anchorX) ||
+        !Number.isFinite(anchorY)
+      ) {
+        return null;
+      }
+      return {
+        anchorX,
+        anchorY,
+        xFrac: (relX - chartArea.left) / plotW,
+        yFrac: (chartArea.bottom - relY) / plotH,
+        plotW,
+        plotH,
+        xSpan: chart.scales.x.max - chart.scales.x.min,
+        ySpan: chart.scales.y.max - chart.scales.y.min,
+      };
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        pinchState = {
+          prevDist: Math.max(1, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY)),
+          prevMidX: (t0.clientX + t1.clientX) / 2,
+          prevMidY: (t0.clientY + t1.clientY) / 2,
+        };
+        oneFinger = null;
+      } else if (e.touches.length === 1 && interactiveZoomRef.current?.canPan) {
+        const t0 = e.touches[0];
+        oneFinger = {
+          startX: t0.clientX,
+          startY: t0.clientY,
+          lastX: t0.clientX,
+          lastY: t0.clientY,
+          mode: 'pending',
+        };
+        pinchState = null;
+      } else {
+        pinchState = null;
+        oneFinger = null;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const dist = Math.max(1, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+        const midX = (t0.clientX + t1.clientX) / 2;
+        const midY = (t0.clientY + t1.clientY) / 2;
+        if (pinchState) {
+          const coords = pointToChartCoords(midX, midY);
+          if (coords) {
+            const factor = Math.max(0.5, Math.min(2.0, pinchState.prevDist / dist));
+            pendingZoom = {
+              factor: pendingZoom ? pendingZoom.factor * factor : factor,
+              anchorX: coords.anchorX,
+              anchorY: coords.anchorY,
+              xFrac: coords.xFrac,
+              yFrac: coords.yFrac,
+            };
+            const midDx = midX - pinchState.prevMidX;
+            const midDy = midY - pinchState.prevMidY;
+            pendingPan.deltaX += -(midDx / coords.plotW) * coords.xSpan;
+            pendingPan.deltaY += (midDy / coords.plotH) * coords.ySpan;
+            scheduleFlush();
+          }
+        }
+        pinchState = { prevDist: dist, prevMidX: midX, prevMidY: midY };
+        return;
+      }
+
+      if (e.touches.length === 1 && oneFinger && interactiveZoomRef.current?.canPan) {
+        const t0 = e.touches[0];
+        if (oneFinger.mode === 'pending') {
+          const dx = t0.clientX - oneFinger.startX;
+          const dy = t0.clientY - oneFinger.startY;
+          if (Math.hypot(dx, dy) > 8) {
+            oneFinger.mode = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'pan' : 'scroll';
+          }
+        }
+        if (oneFinger.mode === 'pan') {
+          e.preventDefault();
+          const coords = pointToChartCoords(t0.clientX, t0.clientY);
+          if (coords) {
+            const pxDx = t0.clientX - oneFinger.lastX;
+            const pxDy = t0.clientY - oneFinger.lastY;
+            pendingPan.deltaX += -(pxDx / coords.plotW) * coords.xSpan;
+            pendingPan.deltaY += (pxDy / coords.plotH) * coords.ySpan;
+            scheduleFlush();
+          }
+          oneFinger.lastX = t0.clientX;
+          oneFinger.lastY = t0.clientY;
+        }
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchState = null;
+      }
+      if (e.touches.length === 0) {
+        oneFinger = null;
+      } else if (e.touches.length === 1 && interactiveZoomRef.current?.canPan) {
+        const t0 = e.touches[0];
+        oneFinger = {
+          startX: t0.clientX,
+          startY: t0.clientY,
+          lastX: t0.clientX,
+          lastY: t0.clientY,
+          mode: 'pending',
+        };
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const opts = interactiveZoomRef.current;
+      if (!opts?.enabled) return;
+      e.preventDefault();
+      const coords = pointToChartCoords(e.clientX, e.clientY);
+      if (!coords) return;
+      const factor = Math.min(2, Math.max(0.5, Math.exp(e.deltaY * 0.008)));
+      opts.onZoom({
+        factor,
+        anchorX: coords.anchorX,
+        anchorY: coords.anchorY,
+        xFrac: coords.xFrac,
+        yFrac: coords.yFrac,
+      });
+    };
+
+    canvas.addEventListener('touchstart', onTouchStart, { passive: true });
+    canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+    canvas.addEventListener('touchend', onTouchEnd, { passive: true });
+    canvas.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      if (pendingRaf) window.cancelAnimationFrame(pendingRaf);
+      canvas.removeEventListener('touchstart', onTouchStart);
+      canvas.removeEventListener('touchmove', onTouchMove);
+      canvas.removeEventListener('touchend', onTouchEnd);
+      canvas.removeEventListener('touchcancel', onTouchEnd);
+      canvas.removeEventListener('wheel', onWheel);
+    };
+  }, [isScrollable, interactiveZoomEnabled]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -949,6 +1266,17 @@ export function ChartCanvas({
         } as ChartConfiguration['options'],
         plugins: [...(config.plugins ?? []), axisSyncPlugin],
       };
+    } else {
+      const geometryPlugin: Plugin = {
+        id: 'canvasGeometrySync',
+        afterRender(instance) {
+          syncCanvasGeometryDataset(canvas, instance);
+        },
+      };
+      effectiveConfig = {
+        ...config,
+        plugins: [...(config.plugins ?? []), geometryPlugin],
+      };
     }
 
     const chart = new Chart(canvas, effectiveConfig) as Chart & {
@@ -957,6 +1285,8 @@ export function ChartCanvas({
     };
     if (isScrollable) {
       chart._suppressBandPill = true;
+    } else {
+      syncCanvasGeometryDataset(canvas, chart);
     }
     canvas.dataset.chartMounts = String((Number(canvas.dataset.chartMounts) || 0) + 1);
     if (activeMarkerRef.current) {
@@ -1079,17 +1409,27 @@ export function ChartCanvas({
     );
   }
 
+  const hasPointerHandlers = Boolean(onScrubX || (interactiveZoom?.enabled && interactiveZoom.canPan));
+  const canvasStyle = onScrubX
+    ? { touchAction: 'pan-y' as const, cursor: 'ew-resize' as const }
+    : interactiveZoom?.enabled
+      ? {
+          touchAction: 'pan-y' as const,
+          ...(interactiveZoom.canPan ? { cursor: 'grab' as const } : {}),
+        }
+      : undefined;
+
   return (
     <canvas
       ref={canvasRef}
       aria-label={ariaLabel}
       role="img"
       data-scrubbable={onScrubX ? 'true' : undefined}
-      style={onScrubX ? { touchAction: 'pan-y', cursor: 'ew-resize' } : undefined}
-      onPointerDown={onScrubX ? handlePointerDown : undefined}
-      onPointerMove={onScrubX ? handlePointerMove : undefined}
-      onPointerUp={onScrubX ? handlePointerEnd : undefined}
-      onPointerCancel={onScrubX ? handlePointerEnd : undefined}
+      style={canvasStyle}
+      onPointerDown={hasPointerHandlers ? handlePointerDown : undefined}
+      onPointerMove={hasPointerHandlers ? handlePointerMove : undefined}
+      onPointerUp={hasPointerHandlers ? handlePointerEnd : undefined}
+      onPointerCancel={hasPointerHandlers ? handlePointerEnd : undefined}
     />
   );
 }

@@ -185,8 +185,28 @@ test('tracks daily weights on the WHO growth chart and updates intake goals', as
   await page.goto('/');
   const growthCard = page.locator('#growth-chart-card');
   await expect(growthCard.getByRole('heading', { name: 'Weight & Growth' })).toBeVisible();
-  await expect(growthCard.getByRole('img', { name: 'WHO Girls Weight-for-Age growth chart' })).toBeVisible();
+  const growthCanvas = growthCard.getByRole('img', { name: 'WHO Girls Weight-for-Age growth chart' });
+  await expect(growthCanvas).toBeVisible();
   await expect(growthCard.getByText('4,624 g').first()).toBeVisible();
+  await expect(growthCard.getByTestId('growth-y-unit')).toHaveText('kg');
+
+  // Mobile 390px: chart plot area should use nearly full card/screen width with zero page overflow
+  await page.evaluate(() => document.fonts.ready);
+  await expect
+    .poll(() =>
+      growthCanvas.evaluate((el) => {
+        const plotW = Number(el.getAttribute('data-plot-width') || 0);
+        const canvasW = Math.round(el.getBoundingClientRect().width);
+        const docScroll = document.documentElement.scrollWidth;
+        return {
+          ok: plotW >= 275 && canvasW > 0 && plotW / canvasW >= 0.8 && docScroll === 390,
+          plotW,
+          canvasW,
+          docScroll,
+        };
+      })
+    )
+    .toMatchObject({ ok: true });
 
   // Backfill an earlier clinic weigh-in — should NOT overwrite latest weight
   await growthCard.getByRole('button', { name: '+ Log Weight' }).click();
@@ -221,8 +241,35 @@ test('tracks daily weights on the WHO growth chart and updates intake goals', as
 
   // Toggle 0–6m range cleanly in lb mode, then switch back to g and edit Dec 12 inline
   await growthCard.getByRole('group', { name: 'Growth chart age range' }).getByRole('button', { name: '0–6m' }).click();
+  await expect(growthCard.getByTestId('growth-y-unit')).toHaveText('lb');
   await growthCard.getByRole('group', { name: 'Weight display unit' }).getByRole('button', { name: 'g' }).click();
+  await expect(growthCard.getByTestId('growth-y-unit')).toHaveText('kg');
   await expect(growthCard.locator('.growth-stat-val').first()).toHaveText('4,990 g');
+
+  // Deep interactive zoom: + shrinks both x and y spans, reveals Reset, and Reset restores base view
+  const readBounds = () =>
+    growthCanvas.evaluate((el) => ({
+      xSpan: Number(el.getAttribute('data-x-max')) - Number(el.getAttribute('data-x-min')),
+      ySpan: Number(el.getAttribute('data-y-max')) - Number(el.getAttribute('data-y-min')),
+    }));
+  const baseBounds = await readBounds();
+  const zoomInBtn = growthCard.getByRole('button', { name: 'Zoom in' });
+  await expect(growthCard.getByRole('button', { name: 'Reset' })).toHaveCount(0);
+  await zoomInBtn.click();
+  const zoom1Bounds = await readBounds();
+  expect(zoom1Bounds.xSpan).toBeLessThan(baseBounds.xSpan * 0.85);
+  expect(zoom1Bounds.ySpan).toBeLessThan(baseBounds.ySpan * 0.85);
+  await expect(growthCard.getByRole('button', { name: 'Reset' })).toBeVisible();
+  await zoomInBtn.click();
+  await zoomInBtn.click();
+  const zoom3Bounds = await readBounds();
+  expect(zoom3Bounds.xSpan).toBeLessThan(zoom1Bounds.xSpan * 0.6);
+  expect(zoom3Bounds.ySpan).toBeLessThan(zoom1Bounds.ySpan * 0.6);
+  await growthCard.getByRole('button', { name: 'Reset' }).click();
+  await expect(growthCard.getByRole('button', { name: 'Reset' })).toHaveCount(0);
+  const resetBounds = await readBounds();
+  expect(Math.abs(resetBounds.xSpan - baseBounds.xSpan)).toBeLessThan(0.05);
+  expect(Math.abs(resetBounds.ySpan - baseBounds.ySpan)).toBeLessThan(0.05);
   await growthCard.getByRole('button', { name: 'Edit weigh-in on Dec 12' }).click();
   const dec12Item = growthCard.locator('.growth-history-item', { hasText: 'Dec 12' });
   await expect(dec12Item.locator('form.growth-logger')).toBeVisible();
