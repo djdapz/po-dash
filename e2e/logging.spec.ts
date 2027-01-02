@@ -21,13 +21,13 @@ test('logs a feed in Postgres and persists on Dashboard reload', async ({ page }
   await expect(page.getByText('Feed logged!')).toBeVisible();
 
   await page.getByRole('link', { name: /View Dashboard/ }).click();
-  await expect(page.getByText('100 mL digested', { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Today's schedule").getByText('100 mL', { exact: true })).toBeVisible();
   await expect(page.getByText('E2E test feed')).toBeVisible();
   await expect(page.getByRole('img', { name: 'Daily Intake vs Goal chart' })).toBeVisible();
   await expect(page.getByRole('img', { name: 'Emesis and % Held Down chart' })).toBeVisible();
 
   await page.reload();
-  await expect(page.getByText('100 mL digested', { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Today's schedule").getByText('100 mL', { exact: true })).toBeVisible();
   await expect(page.getByText('E2E test feed')).toBeVisible();
 
   // Open collapsible Archival & Care Team Analysis drawer and verify all 5 tools render
@@ -91,7 +91,7 @@ test('supports 2-tap Finished action on Dashboard carryover banner', async ({ pa
   await banner.getByRole('button', { name: 'Confirm · Log 25 mL' }).click();
   await expect(page.getByLabel('Carry-over milk expiration')).toHaveCount(0);
   await expect(page.getByText('100 mL combined', { exact: true })).toBeVisible();
-  await expect(page.getByText(/2 feeds • 100 mL digested/)).toBeVisible();
+  await expect(page.getByText(/2 feeds • 100 mL/)).toBeVisible();
 });
 
 test('supports 2-tap Dumped action on Dashboard carryover banner', async ({ page }) => {
@@ -118,7 +118,7 @@ test('edits, soft-deletes, and restores a feed via Undo toast', async ({ page })
   await expect(page.getByText('Feed logged!')).toBeVisible();
 
   await page.goto('/');
-  await page.getByLabel("Today's schedule").getByRole('button', { name: /90 mL digested/ }).click();
+  await page.getByLabel("Today's schedule").getByRole('button', { name: /Feed 1.*90 mL/ }).click();
   await page.getByRole('button', { name: /^Edit feed at/ }).first().click();
   await expect(page.getByRole('dialog', { name: 'Edit Feed' })).toBeVisible();
   await page.getByLabel('Note').fill('Updated via modal');
@@ -189,7 +189,7 @@ test('shows resolved time preview, preserves entered scale weight, and wraps cha
   await page.getByRole('button', { name: 'Log Feed' }).click();
   await expect(page.getByText('Feed logged!')).toBeVisible();
   await page.getByRole('link', { name: /View Dashboard/ }).click();
-  await expect(page.getByText('102 mL digested', { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Today's schedule").getByText('102 mL', { exact: true })).toBeVisible();
   const scrollWrap = page.locator('.chart-scroll').first();
   await expect(scrollWrap).toBeVisible();
   await expect(scrollWrap).toHaveCSS('overflow-x', 'auto');
@@ -263,7 +263,7 @@ test('uses >= 16px input font-size on 390px mobile and supports scale tare in Ed
   await expect(page.getByText('Feed logged!')).toBeVisible();
 
   await page.goto('/');
-  await page.getByLabel("Today's schedule").getByRole('button', { name: /90 mL digested/ }).click();
+  await page.getByLabel("Today's schedule").getByRole('button', { name: /Feed 1.*90 mL/ }).click();
   await page.getByRole('button', { name: /^Edit feed at/ }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Edit Feed' });
   await expect(dialog).toBeVisible();
@@ -294,7 +294,7 @@ test('uses >= 16px input font-size on 390px mobile and supports scale tare in Ed
   // Save and verify Dashboard shows 120 - 18 = 102 mL digested
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText('102 mL digested', { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Today's schedule").getByText('102 mL', { exact: true })).toBeVisible();
 });
 
 test('fits post-submit sticky bar and banner cleanly inside 390px mobile viewport', async ({ page }) => {

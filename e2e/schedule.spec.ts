@@ -65,7 +65,8 @@ test('tracks naps with single She Woke Up CTA, auto-surfaces early-wake advice o
   await expect(earlyCard).toHaveCount(0);
 
   await page.reload();
-  await expect(page.getByLabel("Today's schedule").getByText('Nap', { exact: true }).first()).toBeVisible();
+  await expect(scheduleCard.getByText('Nap', { exact: true }).first()).toBeVisible();
+  await expect(scheduleCard.getByText('Short nap')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -97,7 +98,9 @@ test('omits PO and bottle hardware text from unified Today\'s Schedule rows', as
     data: {
       startedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
       bottleMl: 120,
-      notFinishedMl: 0,
+      notFinishedMl: 10,
+      emesisMl: 10,
+      fortificationKcal: 24,
       bottleType: 'Narrow',
       nippleType: 'T',
     },
@@ -106,9 +109,12 @@ test('omits PO and bottle hardware text from unified Today\'s Schedule rows', as
 
   await page.goto('/');
   const scheduleCard = page.getByLabel("Today's schedule");
-  await expect(scheduleCard.getByText('120 mL digested', { exact: true })).toBeVisible();
+  await expect(scheduleCard.getByText('100 mL', { exact: true })).toBeVisible();
   await expect(scheduleCard.getByText(/Narrow/)).toHaveCount(0);
   await expect(scheduleCard.getByText(/\bPO\b/)).toHaveCount(0);
+  await expect(scheduleCard.getByText(/kcal/)).toHaveCount(0);
+  await expect(scheduleCard.getByText(/emesis/)).toHaveCount(0);
+  await expect(scheduleCard.getByText(/of 120 mL/)).toHaveCount(0);
 });
 
 test('confirms assumed Night Sleep as open bedtime with editable time (never creates a nap)', async ({ page }) => {
@@ -193,15 +199,15 @@ test('leads wake-up with active Feed row inside live Awake span when feeding tim
   await expect(scheduleCard.locator('.sched-tl-row').filter({ hasText: 'Awake ' })).toHaveCount(0);
   await expect(scheduleCard.locator('.sched-tl-row').filter({ hasText: /^Play$/ })).toHaveCount(0);
 
-  const rows = await scheduleCard.locator('.sched-tl-row').allTextContents();
-  const feedIdx = rows.findIndex((t) => t.includes('Feed 2') && t.includes('1:00 PM') && /Due now/.test(t));
-  expect(feedIdx).toBeGreaterThanOrEqual(0);
-  const nextRow = rows[feedIdx + 1] ?? '';
-  expect(nextRow).toContain('Nap');
   // The active Feed 2 sits inside a live Awake span right after the 11:30 AM Nap
   const liveAwake = scheduleCard.getByTestId('awake-span').filter({ hasText: /Due now/ });
   await expect(liveAwake).toBeVisible();
-  await expect(liveAwake.locator('.sched-block-kicker')).toContainText('Awake');
+  await expect(liveAwake.locator('.sched-state-head')).toContainText('Awake');
+  const rows = await scheduleCard.locator('.sched-tl-row').allTextContents();
+  const feedIdx = rows.findIndex((t) => t.includes('Feed 2') && t.includes('1:00 PM') && /Due now/.test(t));
+  expect(feedIdx).toBeGreaterThanOrEqual(0);
+  const afterLiveAwake = liveAwake.locator('+ [data-testid="sleep-span"]');
+  await expect(afterLiveAwake).toContainText('Nap');
 });
 
 test('shows simplified Assumed napping? card with Confirm nap and Still awake actions', async ({ page }) => {
@@ -314,19 +320,25 @@ test('wraps Night Sleep and overnight feeds in a continuous purple rail without 
   const nightSpan = timeline.getByTestId('night-sleep-span');
   await expect(nightSpan).toBeVisible();
 
-  // Play rows collapse into Awake spans; daytime Nap sits inside a purple sleep span (unnumbered)
-  await expect(timeline.getByTestId('awake-span').first().locator('.sched-block-kicker')).toContainText('Awake');
+  // Play rows collapse into Awake spans; daytime Nap sits inside a purple sleep state header (unnumbered)
+  await expect(timeline.getByTestId('awake-span').first().locator('.sched-state-head')).toContainText('Awake');
   await expect(timeline.locator('.sched-tl-title', { hasText: /^Play$/ })).toHaveCount(0);
-  await expect(timeline.getByTestId('sleep-span').getByText('Nap', { exact: true })).toBeVisible();
+  const napHeader = timeline.getByTestId('sleep-span').locator('.sched-state-head');
+  await expect(napHeader.getByText('Nap', { exact: true })).toBeVisible();
+  await expect(napHeader.getByText('11:30 AM–12:45 PM')).toHaveCount(1);
   await expect(timeline.getByText(/Nap \d+/)).toHaveCount(0);
 
   // Daytime feeds are numbered; overnight feeds stay unnumbered
   await expect(timeline.getByText('Feed 1', { exact: true })).toBeVisible();
   await expect(nightSpan.getByText(/Overnight feed \d+/)).toHaveCount(0);
 
-  // Feed before bedtime stays outside the night-sleep rail
-  await expect(nightSpan.getByText('110 mL digested')).toHaveCount(0);
-  await expect(timeline.getByText('110 mL digested')).toBeVisible();
+  // Feed before bedtime stays outside the night-sleep rail and shows only volume drank
+  await expect(nightSpan.getByText('110 mL', { exact: true })).toHaveCount(0);
+  await expect(timeline.getByText('110 mL', { exact: true })).toBeVisible();
+  await expect(scheduleCard.getByText(/kcal/)).toHaveCount(0);
+  await expect(scheduleCard.getByText(/of 125 mL/)).toHaveCount(0);
+  await expect(scheduleCard.getByText(/emesis/)).toHaveCount(0);
+  await expect(scheduleCard.getByText('Short nap')).toHaveCount(0);
 
   // Night Sleep, NOW divider, and upcoming overnight feeds sit inside the continuous purple rail
   await expect(nightSpan.getByText('Night Sleep', { exact: true })).toBeVisible();
@@ -378,12 +390,12 @@ test('removes a past assumed nap and adds/deletes a nap using direct start and e
   const timeline = scheduleCard.locator('.sched-timeline');
 
   // Remove the past assumed nap at 9:15 AM
-  const assumedNapBtn = timeline.getByRole('button', { name: /9:15 AM.*Nap.*Assumed/ });
+  const assumedNapBtn = timeline.getByRole('button', { name: /Nap.*Assumed.*9:15/ });
   await expect(assumedNapBtn).toBeVisible();
   await assumedNapBtn.click();
   await timeline.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(page.getByText('Removed assumed nap')).toBeVisible();
-  await expect(timeline.getByRole('button', { name: /9:15 AM.*Nap.*Assumed/ })).toHaveCount(0);
+  await expect(timeline.getByRole('button', { name: /Nap.*Assumed.*9:15/ })).toHaveCount(0);
 
   // Add a past nap (10:30 AM–11:15 AM) using the contextual + Nap button and direct time inputs
   await timeline.getByRole('button', { name: /Add nap between/ }).first().click();
@@ -394,11 +406,11 @@ test('removes a past assumed nap and adds/deletes a nap using direct start and e
   await expect(tray.getByText('45m', { exact: true }).first()).toBeVisible();
   await tray.getByRole('button', { name: 'Save', exact: true }).click();
 
-  const loggedNapBtn = timeline.getByRole('button', { name: /10:30 AM.*Nap.*45m/ });
+  const loggedNapBtn = timeline.getByRole('button', { name: /Nap.*10:30.*45m/ });
   await expect(loggedNapBtn).toBeVisible();
 
   // Delete the logged nap
   await loggedNapBtn.click();
   await timeline.getByRole('button', { name: 'Delete nap', exact: true }).click();
-  await expect(timeline.getByRole('button', { name: /10:30 AM.*Nap.*45m/ })).toHaveCount(0);
+  await expect(timeline.getByRole('button', { name: /Nap.*10:30.*45m/ })).toHaveCount(0);
 });

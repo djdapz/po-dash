@@ -107,9 +107,7 @@ export function TodayScheduleCard({
     }
   }, [catchUpOpen]);
 
-  const totalKcal = feeds.reduce((s, f) => s + (f.digestedKcal ?? 0), 0);
   const totalDigested = feeds.reduce((s, f) => s + f.amountDigested, 0);
-  const totalEmesis = feeds.reduce((s, f) => s + f.emesisMl, 0);
 
   const chainMeta = buildDayFeedChainMeta(feeds);
   const chainById = new Map<string, (typeof chainMeta)[number]>();
@@ -1068,21 +1066,10 @@ export function TodayScheduleCard({
 
     if (feed) {
       const hasCarryIn = Boolean(meta && meta.carriedInAmount > 0);
-      const showOffered =
-        Math.round(feed.amountDigested) !== Math.round(feed.bottleMl) || hasCarryIn;
-      const carryNote = hasCarryIn && meta
-        ? ` (incl. ${formatVol(meta.carriedInAmount, volUnit)} carryover${!indentUnderPrev && parentFeed ? ` from ${formatClockTime(parentFeed.startedAt, timeZone)}` : ''})`
-        : '';
-      const feedDetailParts: string[] = [];
-      if (showOffered) {
-        feedDetailParts.push(`of ${formatVol(feed.bottleMl, volUnit)}${carryNote}`);
-      }
-      if (feed.digestedKcal !== null) {
-        feedDetailParts.push(`${Math.round(feed.digestedKcal)} kcal`);
-      }
-      if (feed.additions.length > 0) {
-        feedDetailParts.push(feed.additions.join(', '));
-      }
+      const carryDetail =
+        hasCarryIn && meta
+          ? `incl. ${formatVol(meta.carriedInAmount, volUnit)} carryover${!indentUnderPrev && parentFeed ? ` from ${formatClockTime(parentFeed.startedAt, timeZone)}` : ''}`
+          : '';
 
       return (
         <div
@@ -1130,24 +1117,12 @@ export function TodayScheduleCard({
                     {pendingCarry.isExpired ? ' · expired' : ' · pending'}
                   </span>
                 )}
-                {feed.amountTubed > 0 && (
-                  <span className="sched-tag sched-tag-muted">
-                    {formatVol(feed.amountTubed, volUnit)} tubed
-                  </span>
-                )}
-                {feed.emesisMl > 0 && (
-                  <span className="sched-tag sched-tag-danger">
-                    {formatVol(feed.emesisMl, volUnit)} emesis
-                  </span>
-                )}
               </span>
-              {feedDetailParts.length > 0 && (
-                <span className="sched-tl-detail">{feedDetailParts.join(' · ')}</span>
-              )}
+              {carryDetail && <span className="sched-tl-detail">{carryDetail}</span>}
               {feed.note && <span className="web-feed-note">{feed.note}</span>}
             </span>
             <span className="sched-tl-val-col">
-              <span className="sched-tl-val">{formatVol(feed.amountDigested, volUnit)} digested</span>
+              <span className="sched-tl-val">{formatVol(feed.amountDigested, volUnit)}</span>
               <span className="sched-row-cue" aria-hidden="true">
                 {expandedRowId === row.id ? '▴' : '▾'}
               </span>
@@ -1162,12 +1137,14 @@ export function TodayScheduleCard({
     const valueLabel = row.projectedMl
       ? `~${formatVol(row.projectedMl, volUnit)}`
       : row.isBedtime && isProj
-        ? `~${formatClockTime(row.startIso, timeZone)}`
+        ? ''
         : `${isProj ? '~' : ''}${formatScheduleDuration(row.durationMin)}`;
-    const suppressSince =
-      row.isBedtime && (isNow || isAssumed) && row.detail.startsWith('Since ');
-    const suppressBackToSleep = inNightSpan && row.detail === 'Back to sleep';
-    const displayDetail = suppressSince || suppressBackToSleep ? '' : row.detail;
+    const displayDetail =
+      row.kind === 'eat'
+        ? row.detail.startsWith('Due now')
+          ? 'Due now'
+          : ''
+        : '';
 
     return (
       <div key={row.id} className={itemCls}>
@@ -1187,7 +1164,6 @@ export function TodayScheduleCard({
               <span className="sched-tl-title-line">
                 <span className="sched-tl-title">{displayTitle}</span>
                 {isAssumed && <span className="sched-tag sched-tag-muted">Assumed</span>}
-                {row.isShortNap && <span className="sched-tag sched-tag-warn">Short nap</span>}
                 {row.wakeCapReason === 'bedtime_buffer' && (
                   <span className="sched-tag sched-tag-sleep">Bedtime cap</span>
                 )}
@@ -1229,10 +1205,7 @@ export function TodayScheduleCard({
         <div className="sched-head-info">
           <h2>Today&apos;s Schedule</h2>
           <p className="card-sub">
-            {feeds.length} feed{feeds.length === 1 ? '' : 's'} •{' '}
-            {formatVol(totalDigested, volUnit)} digested
-            {totalKcal > 0 ? ` • ${Math.round(totalKcal)} kcal` : ''}
-            {totalEmesis > 0 ? ` • ${formatVol(totalEmesis, volUnit)} emesis` : ''}
+            {feeds.length} feed{feeds.length === 1 ? '' : 's'} • {formatVol(totalDigested, volUnit)}
           </p>
         </div>
         <div className="sched-head-actions">
@@ -1658,17 +1631,90 @@ export function TodayScheduleCard({
                 nowRendered = true;
               }
 
+              const formatCompactRange = (sMs: number, eMs: number, proj: boolean): string => {
+                const s = formatClockTime(new Date(sMs), timeZone);
+                const e = formatClockTime(new Date(eMs), timeZone);
+                const sMatch = s.match(/^(.*) (AM|PM)$/);
+                const eMatch = e.match(/^(.*) (AM|PM)$/);
+                const prefix = proj ? '~' : '';
+                if (sMatch && eMatch && sMatch[2] === eMatch[2]) {
+                  return `${prefix}${sMatch[1]}–${e}`;
+                }
+                return `${prefix}${s}–${e}`;
+              };
+
+              const renderSleepStateHeader = (row: ScheduleTimelineRow) => {
+                const sMs = Date.parse(row.startIso);
+                const eMs = Date.parse(row.endIso);
+                const isProj = row.status === 'proj';
+                const isAssumed = row.status === 'assumed';
+                const isNow = row.status === 'now';
+                const isExpandable = isAssumed || isProj || Boolean(row.sleepLog);
+                const wakeByShort =
+                  !row.isBedtime && (isNow || isProj) && row.detail.startsWith('Wake by ')
+                    ? row.detail.split(' · ')[0]
+                    : '';
+                let metaText = '';
+                if (row.isBedtime) {
+                  metaText = `${isProj || isAssumed ? '~' : ''}${formatClockTime(row.startIso, timeZone)}`;
+                } else if (isNow || isProj) {
+                  metaText = `${isProj ? '~' : ''}${formatClockTime(row.startIso, timeZone)}${wakeByShort ? ` · ${wakeByShort}` : ''}`;
+                } else {
+                  metaText = formatCompactRange(sMs, eMs, false);
+                }
+                const durText =
+                  row.isBedtime && isProj
+                    ? ''
+                    : `${isProj ? '~' : ''}${formatScheduleDuration(row.durationMin)}`;
+                const content = (
+                  <>
+                    <span className="sched-state-head-left">
+                      <span className="sched-state-head-label is-sleep">{row.title}</span>
+                      {isAssumed && <span className="sched-tag sched-tag-muted">Assumed</span>}
+                      {row.wakeCapReason === 'bedtime_buffer' && (
+                        <span className="sched-tag sched-tag-sleep">Bedtime cap</span>
+                      )}
+                      <span className="sched-state-head-meta">{metaText}</span>
+                    </span>
+                    <span className="sched-state-head-right">
+                      {durText && <span className="sched-state-head-dur">{durText}</span>}
+                      {isExpandable && (
+                        <span className="sched-row-cue" aria-hidden="true">
+                          {expandedRowId === row.id ? '▴' : '▾'}
+                        </span>
+                      )}
+                    </span>
+                  </>
+                );
+                return (
+                  <div key={row.id} className="sched-sleep-state-item">
+                    {isExpandable ? (
+                      <button
+                        type="button"
+                        className="sched-state-head sched-state-head-btn"
+                        aria-expanded={expandedRowId === row.id}
+                        onClick={() => openRowEditor(row)}
+                      >
+                        {content}
+                      </button>
+                    ) : (
+                      <div className="sched-state-head">{content}</div>
+                    )}
+                    {renderEditor(row)}
+                  </div>
+                );
+              };
+
               if (block.type === 'awake') {
                 const playRows = block.rows.filter((r) => r.kind === 'play');
-                const nowPlay = playRows.find((r) => r.status === 'now') ?? null;
                 const windDownPlay = playRows.find((r) => r.title.startsWith('Wind-down')) ?? null;
                 const kickerLabel = windDownPlay ? windDownPlay.title : 'Awake';
                 const totalMin = Math.max(1, Math.round((block.endMs - block.startMs) / 60_000));
                 const startStr = `${block.isProj ? '~' : ''}${formatClockTime(new Date(block.startMs), timeZone)}`;
                 const endStr = `${block.isProj ? '~' : ''}${formatClockTime(new Date(block.endMs), timeZone)}`;
-                const rangeText = block.isNow
-                  ? nowPlay?.detail ?? `Since ${startStr}`
-                  : `${startStr}–${endStr}`;
+                const metaText = block.isNow
+                  ? startStr
+                  : formatCompactRange(block.startMs, block.endMs, block.isProj);
                 const elapsedMin = Math.max(0, Math.round((nowMs - block.startMs) / 60_000));
                 const durText = block.isNow
                   ? formatScheduleDuration(elapsedMin)
@@ -1697,13 +1743,13 @@ export function TodayScheduleCard({
                     className={`sched-awake-span${block.isProj ? ' is-proj' : ''}${block.isNow ? ' is-now' : ''}`}
                     data-testid="awake-span"
                   >
-                    <div className="sched-block-kicker">
-                      <span className="sched-block-kicker-left">
-                        <span className="sched-block-kicker-label">{kickerLabel}</span>
-                        <span className="sched-block-kicker-range">{rangeText}</span>
+                    <div className="sched-state-head">
+                      <span className="sched-state-head-left">
+                        <span className="sched-state-head-label is-awake">{kickerLabel}</span>
+                        <span className="sched-state-head-meta">{metaText}</span>
                       </span>
-                      <span className="sched-block-kicker-right">
-                        <span className="sched-block-kicker-dur">{durText}</span>
+                      <span className="sched-state-head-right">
+                        <span className="sched-state-head-dur">{durText}</span>
                         {canAddNapHere && (
                           <button
                             type="button"
@@ -1739,7 +1785,7 @@ export function TodayScheduleCard({
                     className={`sched-sleep-span${block.isProj ? ' is-proj' : ''}${block.isNow ? ' is-now' : ''}`}
                     data-testid="sleep-span"
                   >
-                    {renderTimelineItem(block.row, null, false, false)}
+                    {renderSleepStateHeader(block.row)}
                     {showAfterNap && renderNowSep(`now-in-${block.key}`)}
                   </div>
                 );
@@ -1747,8 +1793,12 @@ export function TodayScheduleCard({
                 const nightChildren: React.ReactNode[] = [];
                 let prevNight: ScheduleTimelineRow | null = null;
                 block.rows.forEach((nRow, nIdx) => {
+                  if (nIdx === 0) {
+                    nightChildren.push(renderSleepStateHeader(nRow));
+                    return;
+                  }
                   const showBeforeNightRow =
-                    !nowRendered && nIdx > 0 && Date.parse(nRow.startIso) > nowMs;
+                    !nowRendered && Date.parse(nRow.startIso) > nowMs;
                   if (showBeforeNightRow) nowRendered = true;
                   nightChildren.push(renderTimelineItem(nRow, prevNight, true, showBeforeNightRow));
                   prevNight = nRow;
