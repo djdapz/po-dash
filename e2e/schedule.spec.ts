@@ -347,3 +347,58 @@ test('wraps Night Sleep and overnight feeds in a continuous purple rail without 
   await nightSpan.getByRole('button', { name: /Night Sleep/ }).click();
   await expect(nightSpan.getByText('Fell asleep at')).toBeVisible();
 });
+
+test('removes a past assumed nap and adds/deletes a nap using direct start and end times', async ({ page }) => {
+  const todayChicago = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Chicago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const wakeRes = await page.request.post('/api/sleep', {
+    data: {
+      kind: 'day_wake',
+      startedAt: new Date(`${todayChicago}T08:00:00-06:00`).toISOString(),
+    },
+  });
+  expect(wakeRes.ok()).toBe(true);
+  const feedRes = await page.request.post('/api/feeds', {
+    data: {
+      startedAt: new Date(`${todayChicago}T10:00:00-06:00`).toISOString(),
+      bottleMl: 120,
+      notFinishedMl: 0,
+    },
+  });
+  expect(feedRes.ok()).toBe(true);
+
+  await page.clock.setFixedTime(new Date(`${todayChicago}T13:00:00-06:00`));
+  await page.goto('/');
+
+  const scheduleCard = page.getByLabel("Today's schedule");
+  const timeline = scheduleCard.locator('.sched-timeline');
+
+  // Remove the past assumed nap at 9:15 AM
+  const assumedNapBtn = timeline.getByRole('button', { name: /9:15 AM.*Nap.*Assumed/ });
+  await expect(assumedNapBtn).toBeVisible();
+  await assumedNapBtn.click();
+  await timeline.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(page.getByText('Removed assumed nap')).toBeVisible();
+  await expect(timeline.getByRole('button', { name: /9:15 AM.*Nap.*Assumed/ })).toHaveCount(0);
+
+  // Add a past nap (10:30 AM–11:15 AM) using the contextual + Nap button and direct time inputs
+  await timeline.getByRole('button', { name: /Add nap between/ }).first().click();
+  const tray = scheduleCard.getByLabel('Log sleep');
+  await expect(tray).toBeVisible();
+  await tray.locator('#sched-nap-start').fill('10:30');
+  await tray.locator('#sched-nap-end').fill('11:15');
+  await expect(tray.getByText('45m', { exact: true }).first()).toBeVisible();
+  await tray.getByRole('button', { name: 'Save', exact: true }).click();
+
+  const loggedNapBtn = timeline.getByRole('button', { name: /10:30 AM.*Nap.*45m/ });
+  await expect(loggedNapBtn).toBeVisible();
+
+  // Delete the logged nap
+  await loggedNapBtn.click();
+  await timeline.getByRole('button', { name: 'Delete nap', exact: true }).click();
+  await expect(timeline.getByRole('button', { name: /10:30 AM.*Nap.*45m/ })).toHaveCount(0);
+});

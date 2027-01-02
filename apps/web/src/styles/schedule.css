@@ -752,6 +752,70 @@
   color: var(--status-warn);
 }
 
+.sched-block-kicker-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sched-kicker-add-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--accent-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sched-kicker-add-btn:hover {
+  background: var(--accent-secondary-soft);
+  color: var(--text-primary);
+}
+
+.sched-time-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.sched-time-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sched-time-field label {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.sched-time-input {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 520px) {
+  .sched-time-input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}
+
 .sched-block-kicker-range,
 .sched-block-kicker-dur {
   font-family: var(--font-mono);

@@ -3,6 +3,7 @@ import '../../styles/schedule.css';
 import {
   formatScheduleDuration,
   formatWakeCurveSummary,
+  localWallClockToUtcDate,
   type ComputedDailySchedule,
   type ComputedFeed,
   type ScheduleTimelineRow,
@@ -10,7 +11,7 @@ import {
 } from '@po/shared';
 import { getNowMs } from '../../lib/clock';
 import { buildDayFeedChainMeta, computeCarryOverExpiry } from '../../lib/dashboardMath';
-import { formatClockTime, formatVol, type VolUnit } from '../../lib/format';
+import { formatClockTime, formatVol, toLocalTimeInputValue, type VolUnit } from '../../lib/format';
 
 interface TodayScheduleCardProps {
   schedule: ComputedDailySchedule;
@@ -31,7 +32,7 @@ interface TodayScheduleCardProps {
   onCreateSleep: (kind: 'nap' | 'night' | 'day_wake', startedAtIso: string, endedAtIso?: string | null) => void;
   onUpdateSleep: (id: string, patch: { startedAt?: string; endedAt?: string | null }) => void;
   onDeleteSleep: (sleep: SleepLog) => void;
-  onDismissAssumed: (assumedStartIso: string) => void;
+  onDismissAssumed: (assumedStartIso: string, reason?: 'awake' | 'removed') => void;
 }
 
 const NAP_DURATION_CHIPS = [30, 40, 45, 60, 90] as const;
@@ -65,8 +66,38 @@ export function TodayScheduleCard({
   const [draftDurationMin, setDraftDurationMin] = useState<number | null>(null);
   const [catchUpMode, setCatchUpMode] = useState<'woke_nap' | 'napping' | 'day_start'>('napping');
   const [catchUpOffsetMin, setCatchUpOffsetMin] = useState<number>(0);
-  const [catchUpNapDurMin, setCatchUpNapDurMin] = useState<number>(60);
+  const [catchUpStartTime, setCatchUpStartTime] = useState<string>('');
+  const [catchUpEndTime, setCatchUpEndTime] = useState<string>('');
+  const [catchUpCustomSingleTime, setCatchUpCustomSingleTime] = useState<string>('');
+  const [catchUpUseCustomTime, setCatchUpUseCustomTime] = useState<boolean>(false);
   const catchUpRef = useRef<HTMLDivElement | null>(null);
+
+  const roundMsTo5 = (ms: number) => Math.round(ms / (5 * 60_000)) * (5 * 60_000);
+
+  const initCatchUpTimes = (startMs: number, endMs: number) => {
+    const roundedEnd = Math.min(getNowMs(), roundMsTo5(endMs));
+    const roundedStart = Math.min(roundedEnd - 5 * 60_000, roundMsTo5(startMs));
+    setCatchUpStartTime(toLocalTimeInputValue(new Date(roundedStart), timeZone));
+    setCatchUpEndTime(toLocalTimeInputValue(new Date(roundedEnd), timeZone));
+    setCatchUpCustomSingleTime(toLocalTimeInputValue(new Date(roundedEnd), timeZone));
+  };
+
+  const addDaysToDateKey = (dateKey: string, delta: number): string => {
+    const [y, m, d] = dateKey.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+  };
+
+  const wallTimeToCycleMs = (hhmm: string): number | null => {
+    const match = hhmm.trim().match(/^(\d{2}):(\d{2})$/);
+    if (!match) return null;
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    const targetDateKey = hour < 7 ? addDaysToDateKey(cycleDate, 1) : cycleDate;
+    const [year, month, day] = targetDateKey.split('-').map(Number);
+    const dt = localWallClockToUtcDate({ year, month, day, hour, minute, second: 0 }, timeZone);
+    return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+  };
 
   useEffect(() => {
     if (catchUpOpen) {
@@ -105,9 +136,44 @@ export function TodayScheduleCard({
         ? 'above'
         : 'in';
 
-  const catchUpTimeIso = new Date(getNowMs() - catchUpOffsetMin * 60_000).toISOString();
+  const hasOpenOrAssumedNap =
+    Boolean(schedule.activeSleepLog && schedule.activeSleepLog.kind === 'nap') ||
+    Boolean(schedule.rightNow.phase === 'napping' && schedule.rightNow.assumedSleepStartIso);
+  const isAddPastNapMode = catchUpMode === 'woke_nap' && !hasOpenOrAssumedNap;
+
+  const catchUpTimeMs = catchUpUseCustomTime
+    ? wallTimeToCycleMs(catchUpCustomSingleTime)
+    : getNowMs() - catchUpOffsetMin * 60_000;
+  const catchUpTimeIso = new Date(catchUpTimeMs ?? getNowMs()).toISOString();
+
+  const pastNapStartMs = isAddPastNapMode ? wallTimeToCycleMs(catchUpStartTime) : null;
+  const pastNapEndMs = isAddPastNapMode ? wallTimeToCycleMs(catchUpEndTime) : null;
+  const pastNapNowMs = getNowMs();
+  const pastNapDurMin =
+    pastNapStartMs !== null && pastNapEndMs !== null && pastNapEndMs > pastNapStartMs
+      ? Math.round((pastNapEndMs - pastNapStartMs) / 60_000)
+      : null;
+  const pastNapError: string | null = isAddPastNapMode
+    ? pastNapStartMs === null || pastNapEndMs === null
+      ? 'Enter valid start and end times'
+      : pastNapEndMs <= pastNapStartMs
+        ? 'End time must be after start time'
+        : pastNapEndMs > pastNapNowMs + 60_000
+          ? "Nap can't end in the future"
+          : null
+    : !catchUpUseCustomTime || catchUpTimeMs !== null
+      ? null
+      : 'Enter a valid time';
+  const pastNapOverlapFeed =
+    isAddPastNapMode && !pastNapError && pastNapStartMs !== null && pastNapEndMs !== null
+      ? feeds.find((f) => {
+          const fm = Date.parse(f.startedAt);
+          return fm > pastNapStartMs + 5 * 60_000 && fm < pastNapEndMs - 5 * 60_000;
+        }) ?? null
+      : null;
 
   const applyCatchUp = () => {
+    if (pastNapError) return;
     if (catchUpMode === 'napping') {
       onCreateSleep('nap', catchUpTimeIso, null);
     } else if (catchUpMode === 'day_start') {
@@ -118,13 +184,16 @@ export function TodayScheduleCard({
         onUpdateSleep(schedule.activeSleepLog.id, { endedAt: catchUpTimeIso });
       } else if (schedule.rightNow.phase === 'napping' && schedule.rightNow.assumedSleepStartIso) {
         onCreateSleep('nap', schedule.rightNow.assumedSleepStartIso, catchUpTimeIso);
-      } else {
-        const endMs = Date.parse(catchUpTimeIso);
-        const startIso = new Date(endMs - catchUpNapDurMin * 60_000).toISOString();
-        onCreateSleep('nap', startIso, catchUpTimeIso);
+      } else if (pastNapStartMs !== null && pastNapEndMs !== null) {
+        onCreateSleep(
+          'nap',
+          new Date(pastNapStartMs).toISOString(),
+          new Date(pastNapEndMs).toISOString()
+        );
       }
     }
     setCatchUpOffsetMin(0);
+    setCatchUpUseCustomTime(false);
     onToggleCatchUp(false);
   };
 
@@ -457,6 +526,19 @@ export function TodayScheduleCard({
               }}
             >
               Confirm nap ({formatScheduleDuration(Math.round((endMs - shiftedStartMs) / 60_000))})
+            </button>
+            <button
+              type="button"
+              className="sched-btn sched-btn-danger"
+              disabled={isBusy}
+              onClick={() => {
+                onDismissAssumed(row.startIso, 'removed');
+                setDraftStartShiftMin(0);
+                setDraftDurationMin(null);
+                setExpandedRowId(null);
+              }}
+            >
+              Remove
             </button>
             <button
               type="button"
@@ -897,9 +979,12 @@ export function TodayScheduleCard({
               type="button"
               className="sched-btn sched-btn-secondary"
               onClick={() => {
+                const now = getNowMs();
                 setExpandedRowId(null);
                 setDraftStartShiftMin(0);
                 setCatchUpMode(row.kind === 'sleep' ? 'napping' : 'woke_nap');
+                setCatchUpUseCustomTime(false);
+                initCatchUpTimes(now - 60 * 60_000, now);
                 onToggleCatchUp(true);
               }}
             >
@@ -1157,8 +1242,11 @@ export function TodayScheduleCard({
             aria-expanded={catchUpOpen}
             onClick={() => {
               if (!catchUpOpen) {
+                const now = getNowMs();
                 setCatchUpMode(schedule.phase === 'napping' ? 'woke_nap' : 'napping');
                 setCatchUpOffsetMin(0);
+                setCatchUpUseCustomTime(false);
+                initCatchUpTimes(now - 60 * 60_000, now);
               }
               onToggleCatchUp(!catchUpOpen);
             }}
@@ -1203,102 +1291,186 @@ export function TodayScheduleCard({
               Morning wake
             </button>
           </div>
-          <div className="sched-editor-row">
-            <span className="sched-tray-label">
-              {catchUpMode === 'woke_nap' ? 'Woke at' : catchUpMode === 'napping' ? 'Started' : 'Woke'}
-            </span>
-            <div className="sched-stepper">
-              <button
-                type="button"
-                className="sched-stepper-btn"
-                aria-label="15 minutes earlier"
-                onClick={() => setCatchUpOffsetMin((m) => Math.min(720, m + 15))}
-              >
-                −15
-              </button>
-              <button
-                type="button"
-                className="sched-stepper-btn"
-                aria-label="5 minutes earlier"
-                onClick={() => setCatchUpOffsetMin((m) => Math.min(720, m + 5))}
-              >
-                −5
-              </button>
-              <span className="sched-stepper-val">{formatClockTime(catchUpTimeIso, timeZone)}</span>
-              <button
-                type="button"
-                className="sched-stepper-btn"
-                aria-label="5 minutes later"
-                disabled={catchUpOffsetMin <= 0}
-                onClick={() => setCatchUpOffsetMin((m) => Math.max(0, m - 5))}
-              >
-                +5
-              </button>
-              <button
-                type="button"
-                className="sched-stepper-btn"
-                aria-label="15 minutes later"
-                disabled={catchUpOffsetMin <= 0}
-                onClick={() => setCatchUpOffsetMin((m) => Math.max(0, m - 15))}
-              >
-                +15
-              </button>
-            </div>
-          </div>
-          <div className="sched-seg is-subtle" role="group" aria-label="Sleep time presets">
-            {CATCHUP_OFFSETS.map((o) => (
-              <button
-                key={o}
-                type="button"
-                className={`sched-seg-btn${catchUpOffsetMin === o ? ' is-active' : ''}`}
-                aria-pressed={catchUpOffsetMin === o}
-                onClick={() => setCatchUpOffsetMin(o)}
-              >
-                {o === 0 ? 'Now' : `${o}m ago`}
-              </button>
-            ))}
-          </div>
-          {catchUpMode === 'woke_nap' &&
-            !(schedule.activeSleepLog && schedule.activeSleepLog.kind === 'nap') &&
-            !(schedule.rightNow.phase === 'napping' && schedule.rightNow.assumedSleepStartIso) && (
-              <>
-                <div className="sched-tray-head">
-                  <span className="sched-tray-label">Nap length</span>
+          {isAddPastNapMode ? (
+            <>
+              <div className="sched-time-pair">
+                <div className="sched-time-field">
+                  <label htmlFor="sched-nap-start">Start</label>
+                  <input
+                    id="sched-nap-start"
+                    type="time"
+                    className="sched-time-input"
+                    value={catchUpStartTime}
+                    onChange={(e) => setCatchUpStartTime(e.target.value)}
+                  />
+                </div>
+                <div className="sched-time-field">
+                  <label htmlFor="sched-nap-end">End</label>
+                  <input
+                    id="sched-nap-end"
+                    type="time"
+                    className="sched-time-input"
+                    value={catchUpEndTime}
+                    onChange={(e) => setCatchUpEndTime(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="sched-tray-head">
+                <span className="sched-tray-label">Nap length</span>
+                {pastNapDurMin !== null && (
                   <span className="sched-num" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-                    {formatClockTime(
-                      new Date(Date.parse(catchUpTimeIso) - catchUpNapDurMin * 60_000).toISOString(),
-                      timeZone
-                    )}
-                    –{formatClockTime(catchUpTimeIso, timeZone)}
+                    {formatScheduleDuration(pastNapDurMin)}
                   </span>
+                )}
+              </div>
+              <div className="sched-seg is-subtle" role="group" aria-label="Completed nap length">
+                {CATCHUP_DURATIONS.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className={`sched-seg-btn${pastNapDurMin === d ? ' is-active' : ''}`}
+                    aria-pressed={pastNapDurMin === d}
+                    onClick={() => {
+                      const now = getNowMs();
+                      const startMs = pastNapStartMs ?? roundMsTo5(now - d * 60_000);
+                      const candidateEnd = startMs + d * 60_000;
+                      if (candidateEnd <= now) {
+                        setCatchUpStartTime(toLocalTimeInputValue(new Date(startMs), timeZone));
+                        setCatchUpEndTime(toLocalTimeInputValue(new Date(candidateEnd), timeZone));
+                      } else {
+                        const clampedEnd = roundMsTo5(Math.min(now, candidateEnd));
+                        setCatchUpStartTime(toLocalTimeInputValue(new Date(clampedEnd - d * 60_000), timeZone));
+                        setCatchUpEndTime(toLocalTimeInputValue(new Date(clampedEnd), timeZone));
+                      }
+                    }}
+                  >
+                    {formatScheduleDuration(d)}
+                  </button>
+                ))}
+              </div>
+              {pastNapError && (
+                <div className="sched-overlap-warn" role="alert">
+                  {pastNapError}
                 </div>
-                <div className="sched-seg is-subtle" role="group" aria-label="Completed nap length">
-                  {CATCHUP_DURATIONS.map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      className={`sched-seg-btn${catchUpNapDurMin === d ? ' is-active' : ''}`}
-                      aria-pressed={catchUpNapDurMin === d}
-                      onClick={() => setCatchUpNapDurMin(d)}
-                    >
-                      {formatScheduleDuration(d)}
-                    </button>
-                  ))}
+              )}
+              {pastNapOverlapFeed && (
+                <div className="sched-overlap-warn" role="status">
+                  Overlaps logged feed at {formatClockTime(pastNapOverlapFeed.startedAt, timeZone)}
                 </div>
-              </>
-            )}
+              )}
+            </>
+          ) : (
+            <>
+              <div className="sched-editor-row">
+                <span className="sched-tray-label">
+                  {catchUpMode === 'woke_nap' ? 'Woke at' : catchUpMode === 'napping' ? 'Started' : 'Woke'}
+                </span>
+                <button
+                  type="button"
+                  className="sched-inline-link"
+                  onClick={() => {
+                    if (!catchUpUseCustomTime) {
+                      setCatchUpCustomSingleTime(
+                        toLocalTimeInputValue(new Date(getNowMs() - catchUpOffsetMin * 60_000), timeZone)
+                      );
+                    }
+                    setCatchUpUseCustomTime((v) => !v);
+                  }}
+                >
+                  {catchUpUseCustomTime ? 'Use stepper' : 'Pick time'}
+                </button>
+              </div>
+              {catchUpUseCustomTime ? (
+                <div className="sched-time-field">
+                  <label htmlFor="sched-sleep-time" className="sr-only">
+                    {catchUpMode === 'woke_nap' ? 'Wake time' : 'Start time'}
+                  </label>
+                  <input
+                    id="sched-sleep-time"
+                    type="time"
+                    className="sched-time-input"
+                    value={catchUpCustomSingleTime}
+                    onChange={(e) => setCatchUpCustomSingleTime(e.target.value)}
+                  />
+                  {pastNapError && (
+                    <div className="sched-overlap-warn" role="alert">
+                      {pastNapError}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="sched-editor-row">
+                    <div className="sched-stepper">
+                      <button
+                        type="button"
+                        className="sched-stepper-btn"
+                        aria-label="15 minutes earlier"
+                        onClick={() => setCatchUpOffsetMin((m) => Math.min(720, m + 15))}
+                      >
+                        −15
+                      </button>
+                      <button
+                        type="button"
+                        className="sched-stepper-btn"
+                        aria-label="5 minutes earlier"
+                        onClick={() => setCatchUpOffsetMin((m) => Math.min(720, m + 5))}
+                      >
+                        −5
+                      </button>
+                      <span className="sched-stepper-val">{formatClockTime(catchUpTimeIso, timeZone)}</span>
+                      <button
+                        type="button"
+                        className="sched-stepper-btn"
+                        aria-label="5 minutes later"
+                        disabled={catchUpOffsetMin <= 0}
+                        onClick={() => setCatchUpOffsetMin((m) => Math.max(0, m - 5))}
+                      >
+                        +5
+                      </button>
+                      <button
+                        type="button"
+                        className="sched-stepper-btn"
+                        aria-label="15 minutes later"
+                        disabled={catchUpOffsetMin <= 0}
+                        onClick={() => setCatchUpOffsetMin((m) => Math.max(0, m - 15))}
+                      >
+                        +15
+                      </button>
+                    </div>
+                  </div>
+                  <div className="sched-seg is-subtle" role="group" aria-label="Sleep time presets">
+                    {CATCHUP_OFFSETS.map((o) => (
+                      <button
+                        key={o}
+                        type="button"
+                        className={`sched-seg-btn${catchUpOffsetMin === o ? ' is-active' : ''}`}
+                        aria-pressed={catchUpOffsetMin === o}
+                        onClick={() => setCatchUpOffsetMin(o)}
+                      >
+                        {o === 0 ? 'Now' : `${o}m ago`}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
+          )}
           <div className="sched-confirm-row">
             <button
               type="button"
               className="sched-btn sched-btn-secondary"
-              onClick={() => onToggleCatchUp(false)}
+              onClick={() => {
+                setCatchUpUseCustomTime(false);
+                onToggleCatchUp(false);
+              }}
             >
               Cancel
             </button>
             <button
               type="button"
               className="sched-btn sched-btn-primary"
-              disabled={isBusy}
+              disabled={isBusy || Boolean(pastNapError)}
               onClick={applyCatchUp}
             >
               Save
@@ -1468,6 +1640,15 @@ export function TodayScheduleCard({
               });
             }
 
+            // Clamp each awake block's visual endMs to the next sleep/night block start so it never overshoots
+            for (let i = 0; i < blocks.length - 1; i++) {
+              const cur = blocks[i];
+              const next = blocks[i + 1];
+              if (cur.type === 'awake' && (next.type === 'sleep' || next.type === 'night') && next.startMs > cur.startMs) {
+                cur.endMs = Math.min(cur.endMs, next.startMs);
+              }
+            }
+
             let nowRendered = false;
             const rendered: React.ReactNode[] = [];
 
@@ -1507,6 +1688,9 @@ export function TodayScheduleCard({
                   nowRendered = true;
                 }
 
+                const windowEndMs = Math.min(block.endMs, nowMs);
+                const canAddNapHere = !block.isProj && windowEndMs - block.startMs >= 60 * 60_000;
+
                 rendered.push(
                   <div
                     key={block.key}
@@ -1518,7 +1702,29 @@ export function TodayScheduleCard({
                         <span className="sched-block-kicker-label">{kickerLabel}</span>
                         <span className="sched-block-kicker-range">{rangeText}</span>
                       </span>
-                      <span className="sched-block-kicker-dur">{durText}</span>
+                      <span className="sched-block-kicker-right">
+                        <span className="sched-block-kicker-dur">{durText}</span>
+                        {canAddNapHere && (
+                          <button
+                            type="button"
+                            className="sched-kicker-add-btn"
+                            aria-label={`Add nap between ${startStr} and ${endStr}`}
+                            onClick={() => {
+                              const prefStart = Math.max(
+                                block.startMs + 15 * 60_000,
+                                Math.min(windowEndMs - 60 * 60_000, block.startMs + 90 * 60_000)
+                              );
+                              const prefEnd = Math.min(windowEndMs, prefStart + 60 * 60_000);
+                              setCatchUpMode('woke_nap');
+                              setCatchUpUseCustomTime(false);
+                              initCatchUpTimes(prefStart, prefEnd);
+                              onToggleCatchUp(true);
+                            }}
+                          >
+                            + Nap
+                          </button>
+                        )}
+                      </span>
                     </div>
                     {awakeChildren}
                   </div>

@@ -501,6 +501,7 @@ export interface ComputeDailyScheduleParams {
   previewEarlyPlan?: EarlyWakePlan;
   eveningPlan?: EveningPlanChoice | null;
   dismissedAssumedStartIso?: string | null;
+  dismissedAssumedStartIsos?: string[];
 }
 
 export function computeDailySchedule({
@@ -513,7 +514,14 @@ export function computeDailySchedule({
   previewEarlyPlan = 'A',
   eveningPlan = null,
   dismissedAssumedStartIso = null,
+  dismissedAssumedStartIsos = [],
 }: ComputeDailyScheduleParams): ComputedDailySchedule {
+  const dismissedMsList = [
+    ...(dismissedAssumedStartIso ? [Date.parse(dismissedAssumedStartIso)] : []),
+    ...dismissedAssumedStartIsos.map((iso) => Date.parse(iso)),
+  ].filter((ms) => Number.isFinite(ms));
+  const isAssumedDismissed = (candidateMs: number): boolean =>
+    dismissedMsList.some((d) => Math.abs(d - candidateMs) <= 45 * 60_000);
   const settings = resolveScheduleSettings(child);
   const tz = child.timezone;
   const dayStartHour = child.dayStartHour ?? DAY_START_HOUR;
@@ -722,10 +730,7 @@ export function computeDailySchedule({
           ? Date.parse(bedtimeFeeds[bedtimeFeeds.length - 1].startedAt) + asleepOffsetMs
           : asleepTargetMs
         : wallClockMs(prevCycleDate, settings.asleepMin, tz);
-      const dismissedMs = dismissedAssumedStartIso ? Date.parse(dismissedAssumedStartIso) : NaN;
-      const isDismissed =
-        Number.isFinite(dismissedMs) && Math.abs(dismissedMs - candidateStartMs) <= 45 * 60_000;
-      if (!isDismissed) {
+      if (!isAssumedDismissed(candidateStartMs)) {
         isAssumedNight = true;
         assumedNightStartMs = candidateStartMs;
       }
@@ -778,7 +783,7 @@ export function computeDailySchedule({
       if (!hasOverlappingLoggedNap(prevAnchorMs, fMs) && fMs - prevAnchorMs >= (ww + 30) * 60_000) {
         const napStart = roundTo5Min(prevAnchorMs + ww * 60_000);
         const napEnd = roundTo5Min(Math.min(fMs, napStart + 90 * 60_000));
-        if (napEnd - napStart >= 25 * 60_000 && napEnd <= nowMs) {
+        if (napEnd - napStart >= 25 * 60_000 && napEnd <= nowMs && !isAssumedDismissed(napStart)) {
           assumedNapCount++;
           timeline.push({
             id: `assumed-nap-${assumedNapCount}`,
@@ -842,26 +847,25 @@ export function computeDailySchedule({
         break;
       }
       if (nowMs >= napDownMs + 20 * 60_000 && nowMs < plannedEndMs) {
-        const dismissedMs = dismissedAssumedStartIso ? Date.parse(dismissedAssumedStartIso) : NaN;
-        const isNapDismissed =
-          Number.isFinite(dismissedMs) && Math.abs(dismissedMs - napDownMs) <= 45 * 60_000;
-        if (!isNapDismissed) {
+        if (!isAssumedDismissed(napDownMs)) {
           assumedActiveNapStartMs = napDownMs;
           assumedActiveNapNumber = napIdx + 1;
         }
         break;
       }
-      assumedNapCount++;
-      timeline.push({
-        id: `assumed-nap-${assumedNapCount}`,
-        kind: 'sleep',
-        status: 'assumed',
-        startIso: new Date(napDownMs).toISOString(),
-        endIso: new Date(plannedEndMs).toISOString(),
-        title: 'Nap',
-        detail: `${formatMinutesShort(localMinOfDay(napDownMs, tz))}–${formatMinutesShort(localMinOfDay(plannedEndMs, tz))}`,
-        durationMin: Math.round((plannedEndMs - napDownMs) / 60_000),
-      });
+      if (!isAssumedDismissed(napDownMs)) {
+        assumedNapCount++;
+        timeline.push({
+          id: `assumed-nap-${assumedNapCount}`,
+          kind: 'sleep',
+          status: 'assumed',
+          startIso: new Date(napDownMs).toISOString(),
+          endIso: new Date(plannedEndMs).toISOString(),
+          title: 'Nap',
+          detail: `${formatMinutesShort(localMinOfDay(napDownMs, tz))}–${formatMinutesShort(localMinOfDay(plannedEndMs, tz))}`,
+          durationMin: Math.round((plannedEndMs - napDownMs) / 60_000),
+        });
+      }
       prevAnchorMs = plannedEndMs;
       if (refFeedMs === null || plannedEndMs - refFeedMs >= 120 * 60_000) {
         refFeedMs = plannedEndMs;

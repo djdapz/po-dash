@@ -309,6 +309,34 @@ describe('@po/shared daily schedule GPS', () => {
     assert.equal(dismissed.phase, 'awake');
   });
 
+  it('removes multiple past assumed naps via dismissedAssumedStartIsos', () => {
+    const wake = makeSleep('00000000-0000-4000-8000-000000000191', 'day_wake', '2026-12-30', '2026-12-30T08:00:00-06:00', '2026-12-30T08:00:00-06:00');
+    const f1 = makeFeed('00000000-0000-4000-8000-000000000192', '2026-12-30T10:30:00-06:00', '2026-12-30', 120);
+    const { feeds, daily } = computeFeedAndDailyMetrics([f1]);
+
+    const baseline = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [wake],
+      daily,
+      now: new Date('2026-12-30T14:30:00-06:00'),
+    });
+    const pastAssumed = baseline.timeline.filter((r) => r.status === 'assumed' && r.kind === 'sleep');
+    assert.ok(pastAssumed.length >= 2, `Expected at least 2 assumed naps, got ${pastAssumed.length}`);
+
+    // Dismiss both past assumed naps (Step A between feeds and Step B clock-advanced)
+    const afterRemove = computeDailySchedule({
+      child: CHILD,
+      feeds,
+      sleepLogs: [wake],
+      daily,
+      now: new Date('2026-12-30T14:30:00-06:00'),
+      dismissedAssumedStartIsos: pastAssumed.map((r) => r.startIso),
+    });
+    const remaining = afterRemove.timeline.filter((r) => r.status === 'assumed' && r.kind === 'sleep');
+    assert.equal(remaining.length, 0);
+  });
+
   it('keeps overdue morning pre-wake bottle Due now (never wraps to +23h) and sorts post-midnight feeds after night sleep', () => {
     // 8:10 AM pre-wake after last night's 8:00 PM open night sleep -> 100% bar, Due now (not tomorrow 8 AM!)
     const prevNight = makeSleep('00000000-0000-4000-8000-000000000131', 'night', '2026-12-29', '2026-12-29T20:00:00-06:00', null);

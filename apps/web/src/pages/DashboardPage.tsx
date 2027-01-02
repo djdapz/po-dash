@@ -57,17 +57,23 @@ type ToastState =
 
 const DISMISSED_ASSUMED_KEY = 'po-dismissed-assumed-iso';
 
-function readDismissedAssumed(): string | null {
+function readDismissedAssumed(): string[] {
   try {
-    return window.sessionStorage.getItem(DISMISSED_ASSUMED_KEY);
+    const raw = window.sessionStorage.getItem(DISMISSED_ASSUMED_KEY);
+    if (!raw) return [];
+    if (raw.startsWith('[')) {
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+    }
+    return [raw];
   } catch {
-    return null;
+    return [];
   }
 }
 
-function writeDismissedAssumed(iso: string | null): void {
+function writeDismissedAssumed(isos: string[]): void {
   try {
-    if (iso) window.sessionStorage.setItem(DISMISSED_ASSUMED_KEY, iso);
+    if (isos.length > 0) window.sessionStorage.setItem(DISMISSED_ASSUMED_KEY, JSON.stringify(isos));
     else window.sessionStorage.removeItem(DISMISSED_ASSUMED_KEY);
   } catch {
     // ignore storage errors
@@ -100,7 +106,7 @@ export function DashboardPage({
   const [previewEarlyPlan, setPreviewEarlyPlan] = useState<EarlyWakePlan>('A');
   const [eveningPlan, setEveningPlan] = useState<EveningPlanChoice | null>(null);
   const [catchUpOpen, setCatchUpOpen] = useState(false);
-  const [dismissedAssumedIso, setDismissedAssumedIso] = useState<string | null>(() =>
+  const [dismissedAssumedIsos, setDismissedAssumedIsos] = useState<string[]>(() =>
     readDismissedAssumed()
   );
 
@@ -150,10 +156,10 @@ export function DashboardPage({
             now: getNow(),
             previewEarlyPlan,
             eveningPlan,
-            dismissedAssumedStartIso: dismissedAssumedIso,
+            dismissedAssumedStartIsos: dismissedAssumedIsos,
           })
         : null,
-    [child, allFeeds, sleepLogs, daily, guideline, previewEarlyPlan, eveningPlan, dismissedAssumedIso]
+    [child, allFeeds, sleepLogs, daily, guideline, previewEarlyPlan, eveningPlan, dismissedAssumedIsos]
   );
 
   const carryOverExpiry = useMemo(
@@ -176,7 +182,7 @@ export function DashboardPage({
             guideline,
             now: getNow(),
             previewEarlyPlan: 'A',
-            dismissedAssumedStartIso: dismissedAssumedIso,
+            dismissedAssumedStartIsos: dismissedAssumedIsos,
           });
     const schedB =
       previewEarlyPlan === 'B'
@@ -189,7 +195,7 @@ export function DashboardPage({
             guideline,
             now: getNow(),
             previewEarlyPlan: 'B',
-            dismissedAssumedStartIso: dismissedAssumedIso,
+            dismissedAssumedStartIsos: dismissedAssumedIsos,
           });
     const nextNapA = schedA.timeline.find((r) => r.status === 'proj' && r.kind === 'sleep' && !r.isBedtime);
     const nextNapB = schedB.timeline.find((r) => r.status === 'proj' && r.kind === 'sleep' && !r.isBedtime);
@@ -207,7 +213,7 @@ export function DashboardPage({
         asleepIso: schedB.projectedAsleepIso,
       },
     };
-  }, [child, schedule, earlyWakeOpen, previewEarlyPlan, allFeeds, sleepLogs, daily, guideline, dismissedAssumedIso]);
+  }, [child, schedule, earlyWakeOpen, previewEarlyPlan, allFeeds, sleepLogs, daily, guideline, dismissedAssumedIsos]);
 
   const canReopenEarlyWake = useMemo(() => {
     if (!schedule || schedule.phase !== 'awake' || !schedule.earlyWake) return false;
@@ -254,10 +260,16 @@ export function DashboardPage({
     });
   };
 
-  const handleDismissAssumed = (assumedStartIso: string) => {
-    writeDismissedAssumed(assumedStartIso);
-    setDismissedAssumedIso(assumedStartIso);
-    setToast({ kind: 'notice', message: 'Marked still awake — schedule updated' });
+  const handleDismissAssumed = (assumedStartIso: string, reason: 'awake' | 'removed' = 'awake') => {
+    setDismissedAssumedIsos((prev) => {
+      const next = prev.includes(assumedStartIso) ? prev : [...prev, assumedStartIso];
+      writeDismissedAssumed(next);
+      return next;
+    });
+    setToast({
+      kind: 'notice',
+      message: reason === 'removed' ? 'Removed assumed nap' : 'Marked still awake — schedule updated',
+    });
   };
 
   const handleCreateSleep = (
@@ -265,8 +277,12 @@ export function DashboardPage({
     startedAt: string,
     endedAt?: string | null
   ) => {
-    writeDismissedAssumed(null);
-    setDismissedAssumedIso(null);
+    const createdMs = Date.parse(startedAt);
+    setDismissedAssumedIsos((prev) => {
+      const next = prev.filter((iso) => Math.abs(Date.parse(iso) - createdMs) > 45 * 60_000);
+      writeDismissedAssumed(next);
+      return next;
+    });
     setEveningPlan(null);
     createSleepMut.mutate(
       { kind, startedAt, endedAt: endedAt ?? null },
@@ -321,8 +337,12 @@ export function DashboardPage({
     endedAt: string,
     openEarlyIfShort: boolean
   ) => {
-    writeDismissedAssumed(null);
-    setDismissedAssumedIso(null);
+    const createdMs = Date.parse(startedAt);
+    setDismissedAssumedIsos((prev) => {
+      const next = prev.filter((iso) => Math.abs(Date.parse(iso) - createdMs) > 45 * 60_000);
+      writeDismissedAssumed(next);
+      return next;
+    });
     setEveningPlan(null);
     createSleepMut.mutate(
       { kind: 'nap', startedAt, endedAt },
