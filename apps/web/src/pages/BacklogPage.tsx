@@ -4,6 +4,7 @@ import '../styles/backlog.css';
 import type { AppIssue, IssueCategory, IssuePriority, IssueStatus } from '@po/shared';
 import { Topbar } from '../components/Topbar';
 import { useDeleteIssue, useIssues, useReorderIssues, useUpdateIssue } from '../features/backlog/queries';
+import { compressIssueImageFile } from '../lib/imageUpload';
 
 interface BacklogPageProps {
   theme: 'light' | 'dark';
@@ -129,6 +130,9 @@ export function BacklogPage({
   const [editDetails, setEditDetails] = useState('');
   const [editCategory, setEditCategory] = useState<IssueCategory>('bug');
   const [editPriority, setEditPriority] = useState<IssuePriority>('P2');
+  const [editScreenshotDataUrl, setEditScreenshotDataUrl] = useState<string | null>(null);
+  const [editScreenshotChanged, setEditScreenshotChanged] = useState(false);
+  const [isCompressingEditPhoto, setIsCompressingEditPhoto] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [lightboxIssue, setLightboxIssue] = useState<{ title: string; url: string } | null>(null);
 
@@ -144,6 +148,8 @@ export function BacklogPage({
   const listRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<DragState | null>(null);
+  const editFileInputRef = useRef<HTMLInputElement | null>(null);
+  const editUploadTokenRef = useRef(0);
 
   const issuesQuery = useIssues();
   const updateIssueMut = useUpdateIssue();
@@ -427,20 +433,30 @@ export function BacklogPage({
   };
 
   const openEdit = (issue: AppIssue) => {
+    editUploadTokenRef.current += 1;
     setEditingId(issue.id);
     setEditTitle(issue.title);
     setEditDetails(issue.details ?? '');
     setEditCategory(issue.category);
     setEditPriority(normalizePriority(issue.priority));
+    setEditScreenshotDataUrl(issue.screenshotDataUrl ?? null);
+    setEditScreenshotChanged(false);
+    setIsCompressingEditPhoto(false);
     setEditError(null);
+    if (editFileInputRef.current) editFileInputRef.current.value = '';
   };
 
   const cancelEdit = () => {
+    editUploadTokenRef.current += 1;
     setEditingId(null);
+    setEditScreenshotChanged(false);
+    setIsCompressingEditPhoto(false);
     setEditError(null);
+    if (editFileInputRef.current) editFileInputRef.current.value = '';
   };
 
   const saveEdit = async (issueId: string) => {
+    if (isCompressingEditPhoto) return;
     const trimmed = editTitle.trim();
     if (!trimmed) {
       setEditError('Title is required.');
@@ -455,9 +471,14 @@ export function BacklogPage({
           details: editDetails.trim() || null,
           category: editCategory,
           priority: editPriority,
+          ...(editScreenshotChanged ? { screenshotDataUrl: editScreenshotDataUrl } : {}),
         },
       });
+      editUploadTokenRef.current += 1;
       setEditingId(null);
+      setEditScreenshotChanged(false);
+      setIsCompressingEditPhoto(false);
+      if (editFileInputRef.current) editFileInputRef.current.value = '';
     } catch (err) {
       setEditError(err instanceof Error ? err.message : 'Failed to save changes.');
     }
@@ -700,6 +721,81 @@ export function BacklogPage({
                 value={editDetails}
                 onChange={(e) => setEditDetails(e.target.value)}
               />
+              <div className="backlog-edit-field">
+                <span className="backlog-edit-label">Photo or screenshot (optional)</span>
+                <input
+                  ref={editFileInputRef}
+                  id={`edit-issue-screenshot-${issue.id}`}
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  disabled={isCompressingEditPhoto}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const token = ++editUploadTokenRef.current;
+                    setEditError(null);
+                    setIsCompressingEditPhoto(true);
+                    void compressIssueImageFile(file)
+                      .then((dataUrl) => {
+                        if (editUploadTokenRef.current !== token) return;
+                        setEditScreenshotDataUrl(dataUrl);
+                        setEditScreenshotChanged(true);
+                      })
+                      .catch((err) => {
+                        if (editUploadTokenRef.current !== token) return;
+                        setEditError(err instanceof Error ? err.message : 'Could not attach photo.');
+                      })
+                      .finally(() => {
+                        if (editFileInputRef.current) editFileInputRef.current.value = '';
+                        if (editUploadTokenRef.current === token) {
+                          setIsCompressingEditPhoto(false);
+                        }
+                      });
+                  }}
+                />
+                {isCompressingEditPhoto ? (
+                  <div className="issue-screenshot-status" role="status" aria-live="polite">
+                    Compressing photo…
+                  </div>
+                ) : editScreenshotDataUrl ? (
+                  <div className="issue-screenshot-preview-row">
+                    <img
+                      src={editScreenshotDataUrl}
+                      alt="Attached screenshot preview"
+                      className="issue-screenshot-thumb"
+                    />
+                    <div className="issue-screenshot-actions">
+                      <label
+                        htmlFor={`edit-issue-screenshot-${issue.id}`}
+                        className="btn-secondary issue-screenshot-trigger"
+                      >
+                        Replace
+                      </label>
+                      <button
+                        type="button"
+                        className="btn-secondary issue-screenshot-remove"
+                        onClick={() => {
+                          editUploadTokenRef.current += 1;
+                          setIsCompressingEditPhoto(false);
+                          setEditScreenshotDataUrl(null);
+                          setEditScreenshotChanged(true);
+                          if (editFileInputRef.current) editFileInputRef.current.value = '';
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <label
+                    htmlFor={`edit-issue-screenshot-${issue.id}`}
+                    className="btn-secondary issue-screenshot-trigger"
+                  >
+                    Add photo or screenshot
+                  </label>
+                )}
+              </div>
               <div className="backlog-edit-actions">
                 <button type="button" className="btn-secondary" onClick={cancelEdit}>
                   Cancel
@@ -707,7 +803,7 @@ export function BacklogPage({
                 <button
                   type="submit"
                   className="btn-primary backlog-edit-save"
-                  disabled={updateIssueMut.isPending}
+                  disabled={updateIssueMut.isPending || isCompressingEditPhoto}
                 >
                   {updateIssueMut.isPending ? 'Saving…' : 'Save'}
                 </button>

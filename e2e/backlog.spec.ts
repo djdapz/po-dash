@@ -257,3 +257,62 @@ test('attaches a screenshot in Report an issue modal and opens lightbox in Backl
   await lightbox.getByRole('button', { name: 'Close screenshot' }).click();
   await expect(lightbox).toBeHidden();
 });
+
+test('attaches, replaces, and removes a photo in Backlog inline edit (including empty MIME)', async ({
+  page,
+}) => {
+  const tinyPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+    'base64'
+  );
+  const altPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC',
+    'base64'
+  );
+
+  const seedRes = await page.request.post('/api/issues', {
+    data: { title: 'Edit photo story' },
+  });
+  expect(seedRes.ok()).toBe(true);
+  const { issue } = (await seedRes.json()) as { issue: { id: string } };
+
+  await page.goto('/backlog');
+  const card = page.locator('.backlog-item', { hasText: 'Edit photo story' });
+  await card.getByRole('button', { name: 'Edit Edit photo story' }).click();
+
+  // Attach image with empty MIME type (simulates iOS Safari quirk)
+  await card.locator(`#edit-issue-screenshot-${issue.id}`).setInputFiles({
+    name: 'ios-photo.png',
+    mimeType: '',
+    buffer: tinyPng,
+  });
+  await expect(card.getByAltText('Attached screenshot preview')).toBeVisible();
+  await card.getByRole('button', { name: 'Save' }).click();
+
+  const thumbBtn = page.getByRole('button', { name: 'View screenshot for Edit photo story' });
+  await expect(thumbBtn).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'View screenshot for Edit photo story' })).toBeVisible();
+
+  // Replace photo
+  const cardAfterReload = page.locator('.backlog-item', { hasText: 'Edit photo story' });
+  await cardAfterReload.getByRole('button', { name: 'Edit Edit photo story' }).click();
+  await cardAfterReload.locator(`#edit-issue-screenshot-${issue.id}`).setInputFiles({
+    name: 'replacement.png',
+    mimeType: 'image/png',
+    buffer: altPng,
+  });
+  await expect(cardAfterReload.getByAltText('Attached screenshot preview')).toBeVisible();
+  await cardAfterReload.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('button', { name: 'View screenshot for Edit photo story' })).toBeVisible();
+
+  // Remove photo
+  await cardAfterReload.getByRole('button', { name: 'Edit Edit photo story' }).click();
+  await cardAfterReload.getByRole('button', { name: 'Remove' }).click();
+  await expect(cardAfterReload.getByAltText('Attached screenshot preview')).toHaveCount(0);
+  await cardAfterReload.getByRole('button', { name: 'Save' }).click();
+
+  await expect(page.getByRole('button', { name: 'View screenshot for Edit photo story' })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'View screenshot for Edit photo story' })).toHaveCount(0);
+});

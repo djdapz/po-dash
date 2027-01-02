@@ -122,6 +122,9 @@ export function createPgIssuesRepository(pool: DbPool): IssuesRepository {
       }
       if (input.category !== undefined) add('category', input.category);
       if (input.priority !== undefined) add('priority', input.priority);
+      if (input.screenshotDataUrl !== undefined) {
+        add('screenshot_data_url', input.screenshotDataUrl ?? null);
+      }
       if (input.status !== undefined) {
         add('status', input.status);
         if (input.status === 'verified') {

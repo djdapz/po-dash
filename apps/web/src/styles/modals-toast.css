@@ -85,7 +85,8 @@
   gap: 6px;
 }
 
-.modal-field label {
+.modal-field > label:not(.issue-screenshot-trigger),
+.modal-field-label {
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-secondary);
@@ -465,7 +466,7 @@
   }
 }
 
-/* Report Issue screenshot upload */
+/* Report Issue & Backlog photo/screenshot upload */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -479,14 +480,64 @@
 }
 
 .issue-screenshot-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   align-self: flex-start;
-  min-height: 44px;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 0 14px;
+  line-height: 1.2;
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
+
+.issue-screenshot-trigger.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.modal-field:has(.sr-only:focus-visible) .issue-screenshot-trigger,
+.backlog-edit-field:has(.sr-only:focus-visible) .issue-screenshot-trigger {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.issue-screenshot-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .issue-screenshot-preview-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
+}
+
+.issue-screenshot-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.issue-screenshot-actions .issue-screenshot-trigger,
+.issue-screenshot-actions .issue-screenshot-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: auto;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 0 14px;
+  line-height: 1.2;
+  border-radius: var(--radius-sm);
 }
 
 .issue-screenshot-thumb {
@@ -495,4 +546,13 @@
   object-fit: cover;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  .issue-screenshot-trigger,
+  .issue-screenshot-status,
+  .issue-screenshot-actions .issue-screenshot-trigger,
+  .issue-screenshot-actions .issue-screenshot-remove {
+    min-height: 44px;
+  }
 }

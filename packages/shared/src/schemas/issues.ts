@@ -60,6 +60,7 @@ export const UpdateIssueInputSchema = z.object({
   category: IssueCategorySchema.optional(),
   priority: IssuePrioritySchema.optional(),
   status: IssueStatusSchema.optional(),
+  screenshotDataUrl: ScreenshotDataUrlSchema.nullable().optional(),
 });
 export type UpdateIssueInput = z.infer<typeof UpdateIssueInputSchema>;
 

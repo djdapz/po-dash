@@ -282,4 +282,83 @@ describe('@po/api issues endpoints', () => {
     });
     assert.equal(badRes.status, 400);
   });
+
+  it('attaches, preserves, replaces, clears, and validates screenshotDataUrl on PATCH', async () => {
+    const { app } = makeTestApp();
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+    const altPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC';
+
+    const createdRes = await app.request('/api/issues', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'No photo yet' }),
+    });
+    assert.equal(createdRes.status, 201);
+    const created = ((await createdRes.json()) as {
+      issue: { id: string; screenshotDataUrl: string | null };
+    }).issue;
+    assert.equal(created.screenshotDataUrl, null);
+
+    // Attach photo via PATCH
+    const attachRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ screenshotDataUrl: tinyPng }),
+    });
+    assert.equal(attachRes.status, 200);
+    assert.equal(
+      ((await attachRes.json()) as { issue: { screenshotDataUrl: string | null } }).issue
+        .screenshotDataUrl,
+      tinyPng
+    );
+
+    // Omitting screenshotDataUrl preserves it
+    const renameRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Renamed' }),
+    });
+    assert.equal(renameRes.status, 200);
+    const renamed = ((await renameRes.json()) as {
+      issue: { title: string; screenshotDataUrl: string | null };
+    }).issue;
+    assert.equal(renamed.title, 'Renamed');
+    assert.equal(renamed.screenshotDataUrl, tinyPng);
+
+    // Replace photo
+    const replaceRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ screenshotDataUrl: altPng }),
+    });
+    assert.equal(replaceRes.status, 200);
+    assert.equal(
+      ((await replaceRes.json()) as { issue: { screenshotDataUrl: string | null } }).issue
+        .screenshotDataUrl,
+      altPng
+    );
+
+    // Clear photo with null
+    const clearRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ screenshotDataUrl: null }),
+    });
+    assert.equal(clearRes.status, 200);
+    assert.equal(
+      ((await clearRes.json()) as { issue: { screenshotDataUrl: string | null } }).issue
+        .screenshotDataUrl,
+      null
+    );
+
+    // Reject invalid photo on PATCH
+    const badPatchRes = await app.request(`/api/issues/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ screenshotDataUrl: 'data:text/html;base64,PHNjcmlwdD4=' }),
+    });
+    assert.equal(badPatchRes.status, 400);
+  });
 });

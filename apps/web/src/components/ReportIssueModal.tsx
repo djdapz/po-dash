@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import '../styles/modals-toast.css';
 import type { AppIssue, IssueCategory, IssuePriority } from '@po/shared';
 import { useCreateIssue } from '../features/backlog/queries';
+import { compressIssueImageFile } from '../lib/imageUpload';
 
 interface ReportIssueModalProps {
   open: boolean;
@@ -23,52 +24,6 @@ const PRIORITY_OPTIONS: Array<{ value: IssuePriority; hint: string }> = [
   { value: 'P2', hint: 'Later' },
 ];
 
-const MAX_SCREENSHOT_DATA_URL_LEN = 500_000;
-const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(new Error('Could not read image file.'));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function compressScreenshotFile(file: File): Promise<string> {
-  if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-    throw new Error('Choose a PNG, JPEG, or WebP screenshot.');
-  }
-  const rawUrl = await readFileAsDataUrl(file);
-  if (file.size <= 150_000 && rawUrl.length <= MAX_SCREENSHOT_DATA_URL_LEN) {
-    return rawUrl;
-  }
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const maxWidth = 1200;
-      const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        reject(new Error('Could not compress screenshot in this browser.'));
-        return;
-      }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const compressed = canvas.toDataURL('image/jpeg', 0.78);
-      if (compressed.length > MAX_SCREENSHOT_DATA_URL_LEN) {
-        reject(new Error('Screenshot is still too large after compression — try cropping it.'));
-        return;
-      }
-      resolve(compressed);
-    };
-    img.onerror = () => reject(new Error('Could not load screenshot preview.'));
-    img.src = rawUrl;
-  });
-}
-
 export function ReportIssueModal({
   open,
   onClose,
@@ -79,16 +34,22 @@ export function ReportIssueModal({
   const createIssueMut = useCreateIssue();
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadTokenRef = useRef(0);
 
   const [category, setCategory] = useState<IssueCategory>('bug');
   const [priority, setPriority] = useState<IssuePriority>('P2');
   const [title, setTitle] = useState('');
   const [details, setDetails] = useState('');
   const [screenshotDataUrl, setScreenshotDataUrl] = useState<string | null>(null);
+  const [isCompressing, setIsCompressing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      uploadTokenRef.current += 1;
+      setIsCompressing(false);
+      return;
+    }
     setError(null);
     const id = window.setTimeout(() => {
       titleInputRef.current?.focus();
@@ -109,7 +70,7 @@ export function ReportIssueModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (createIssueMut.isPending) return;
+    if (createIssueMut.isPending || isCompressing) return;
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setError('Please describe the issue.');
@@ -128,11 +89,13 @@ export function ReportIssueModal({
         userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 500) : null,
         screenshotDataUrl,
       });
+      uploadTokenRef.current += 1;
       setCategory('bug');
       setPriority('P2');
       setTitle('');
       setDetails('');
       setScreenshotDataUrl(null);
+      setIsCompressing(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
       onCreated(res.issue);
       onClose();
@@ -237,52 +200,77 @@ export function ReportIssueModal({
             </div>
 
             <div className="modal-field">
-              <label htmlFor="issue-screenshot">Screenshot (optional)</label>
+              <span className="modal-field-label">Photo or screenshot (optional)</span>
               <input
                 ref={fileInputRef}
                 id="issue-screenshot"
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
+                accept="image/*"
                 className="sr-only"
+                disabled={isCompressing}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
+                  const token = ++uploadTokenRef.current;
                   setError(null);
-                  void compressScreenshotFile(file)
-                    .then((dataUrl) => setScreenshotDataUrl(dataUrl))
+                  setIsCompressing(true);
+                  void compressIssueImageFile(file)
+                    .then((dataUrl) => {
+                      if (uploadTokenRef.current !== token) return;
+                      setScreenshotDataUrl(dataUrl);
+                    })
                     .catch((err) => {
-                      setError(err instanceof Error ? err.message : 'Could not attach screenshot.');
+                      if (uploadTokenRef.current !== token) return;
+                      setError(err instanceof Error ? err.message : 'Could not attach photo.');
                       setScreenshotDataUrl(null);
+                    })
+                    .finally(() => {
                       if (fileInputRef.current) fileInputRef.current.value = '';
+                      if (uploadTokenRef.current === token) {
+                        setIsCompressing(false);
+                      }
                     });
                 }}
               />
-              {screenshotDataUrl ? (
+              {isCompressing ? (
+                <div className="issue-screenshot-status" role="status" aria-live="polite">
+                  Compressing photo…
+                </div>
+              ) : screenshotDataUrl ? (
                 <div className="issue-screenshot-preview-row">
                   <img
                     src={screenshotDataUrl}
                     alt="Attached screenshot preview"
                     className="issue-screenshot-thumb"
                   />
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => {
-                      setScreenshotDataUrl(null);
-                      if (fileInputRef.current) fileInputRef.current.value = '';
-                    }}
-                  >
-                    Remove
-                  </button>
+                  <div className="issue-screenshot-actions">
+                    <label
+                      htmlFor="issue-screenshot"
+                      className="btn-secondary issue-screenshot-trigger"
+                    >
+                      Replace
+                    </label>
+                    <button
+                      type="button"
+                      className="btn-secondary issue-screenshot-remove"
+                      onClick={() => {
+                        uploadTokenRef.current += 1;
+                        setIsCompressing(false);
+                        setScreenshotDataUrl(null);
+                        if (fileInputRef.current) fileInputRef.current.value = '';
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </div>
               ) : (
-                <button
-                  type="button"
+                <label
+                  htmlFor="issue-screenshot"
                   className="btn-secondary issue-screenshot-trigger"
-                  onClick={() => fileInputRef.current?.click()}
                 >
-                  Attach screenshot
-                </button>
+                  Add photo or screenshot
+                </label>
               )}
             </div>
           </div>
@@ -306,7 +294,11 @@ export function ReportIssueModal({
               <button type="button" className="btn-secondary" onClick={onClose}>
                 Cancel
               </button>
-              <button type="submit" className="btn-primary" disabled={createIssueMut.isPending}>
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={createIssueMut.isPending || isCompressing}
+              >
                 {createIssueMut.isPending ? 'Saving…' : 'Save to Backlog'}
               </button>
             </div>

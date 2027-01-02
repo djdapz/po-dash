@@ -103,6 +103,7 @@ function formatIssueLine(issue, rankLabel) {
   ];
   if (issue.details) lines.push(`     details: ${issue.details}`);
   if (issue.pagePath) lines.push(`     page: ${issue.pagePath}`);
+  if (issue.screenshotDataUrl) lines.push('     photo: attached');
   return lines.join('\n');
 }
 
@@ -144,7 +145,7 @@ const TOOLS = [
   {
     name: 'backlog_show',
     description:
-      'Return full metadata (including timestamps, sortOrder, pagePath, and userAgent) for one backlog issue.',
+      'Return full metadata (including timestamps, sortOrder, pagePath, and userAgent) for one backlog issue, plus the attached photo/screenshot as an image block when present.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -325,7 +326,21 @@ async function handleToolCall(name, args = {}) {
       const id = resolveTargetId(args.target, issues);
       const issue = issues.find((i) => i.id === id);
       if (!issue) throw new Error(`No issue found matching "${args.target}"`);
-      return JSON.stringify(issue, null, 2);
+      const { screenshotDataUrl, ...rest } = issue;
+      const imageMatch =
+        typeof screenshotDataUrl === 'string'
+          ? screenshotDataUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/)
+          : null;
+      const metadata = {
+        ...rest,
+        hasScreenshot: Boolean(screenshotDataUrl),
+        ...(imageMatch ? { screenshotBytes: Math.floor((imageMatch[2].length * 3) / 4) } : {}),
+      };
+      const content = [{ type: 'text', text: JSON.stringify(metadata, null, 2) }];
+      if (imageMatch) {
+        content.push({ type: 'image', data: imageMatch[2], mimeType: imageMatch[1] });
+      }
+      return content;
     }
 
     case 'backlog_set_status': {
@@ -435,10 +450,9 @@ async function handleMessage(msg) {
       const toolName = params?.name;
       const toolArgs = params?.arguments ?? {};
       try {
-        const text = await handleToolCall(toolName, toolArgs);
-        sendResult(id, {
-          content: [{ type: 'text', text }],
-        });
+        const result = await handleToolCall(toolName, toolArgs);
+        const content = Array.isArray(result) ? result : [{ type: 'text', text: result }];
+        sendResult(id, { content });
       } catch (err) {
         sendResult(id, {
           content: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }],

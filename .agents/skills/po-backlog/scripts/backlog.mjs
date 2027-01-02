@@ -108,6 +108,7 @@ function formatIssueLine(issue, rankLabel) {
   ];
   if (issue.details) lines.push(`     details: ${issue.details}`);
   if (issue.pagePath) lines.push(`     page: ${issue.pagePath}`);
+  if (issue.screenshotDataUrl) lines.push('     photo: attached');
   return lines.join('\n');
 }
 
@@ -191,6 +192,11 @@ async function main() {
     lines.push(`updatedAt: ${issue.updatedAt}`);
     if (issue.resolvedAt) lines.push(`resolvedAt: ${issue.resolvedAt}`);
     if (issue.userAgent) lines.push(`userAgent: ${issue.userAgent}`);
+    if (issue.screenshotDataUrl) {
+      lines.push(
+        `photo:     attached (~${Math.max(1, Math.round((issue.screenshotDataUrl.length * 0.75) / 1024))} KB)`
+      );
+    }
     console.log(lines.join('\n'));
     return;
   }

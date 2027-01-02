@@ -93,6 +93,9 @@ export function createInMemoryIssuesRepository(store: InMemoryStore): IssuesRepo
           : {}),
         ...(input.category !== undefined ? { category: input.category } : {}),
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
+        ...(input.screenshotDataUrl !== undefined
+          ? { screenshotDataUrl: input.screenshotDataUrl ?? null }
+          : {}),
         status: nextStatus,
         resolvedAt:
           input.status === 'verified'
