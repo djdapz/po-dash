@@ -71,6 +71,8 @@ export function TodayScheduleCard({
   useEffect(() => {
     if (catchUpOpen) {
       catchUpRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const firstBtn = catchUpRef.current?.querySelector<HTMLButtonElement>('button');
+      firstBtn?.focus({ preventScroll: true });
     }
   }, [catchUpOpen]);
 
@@ -346,6 +348,10 @@ export function TodayScheduleCard({
       const durMin = draftDurationMin ?? Math.max(15, row.durationMin);
       const endMs = Math.min(maxNowMs, shiftedStartMs + durMin * 60_000);
       const endIso = new Date(endMs).toISOString();
+      const overlappingFeed = feeds.find((f) => {
+        const fm = Date.parse(f.startedAt);
+        return fm > shiftedStartMs + 5 * 60_000 && fm < endMs - 5 * 60_000;
+      });
       return (
         <div className="sched-tl-editor">
           <div className="sched-editor-row">
@@ -431,6 +437,12 @@ export function TodayScheduleCard({
               </button>
             ))}
           </div>
+
+          {overlappingFeed && (
+            <div className="sched-overlap-warn" role="status">
+              Overlaps logged feed at {formatClockTime(overlappingFeed.startedAt, timeZone)}
+            </div>
+          )}
 
           <div className="sched-editor-actions">
             <button
@@ -540,9 +552,12 @@ export function TodayScheduleCard({
             <button
               type="button"
               className="sched-btn sched-btn-secondary"
-              onClick={() => setExpandedRowId(null)}
+              onClick={() => {
+                setDraftStartShiftMin(0);
+                setExpandedRowId(null);
+              }}
             >
-              Done
+              {draftStartShiftMin !== 0 ? 'Cancel' : 'Close'}
             </button>
           </div>
         </div>
@@ -627,9 +642,12 @@ export function TodayScheduleCard({
             <button
               type="button"
               className="sched-btn sched-btn-secondary"
-              onClick={() => setExpandedRowId(null)}
+              onClick={() => {
+                setDraftStartShiftMin(0);
+                setExpandedRowId(null);
+              }}
             >
-              Done
+              {draftStartShiftMin !== 0 ? 'Cancel' : 'Close'}
             </button>
           </div>
         </div>
@@ -650,6 +668,13 @@ export function TodayScheduleCard({
       const endIso = endMs !== null ? new Date(endMs).toISOString() : null;
       const hasChanges =
         draftStartShiftMin !== 0 || (isCompleted && durMin !== null && durMin !== baseDurMin);
+      const overlappingFeed =
+        endMs !== null
+          ? feeds.find((f) => {
+              const fm = Date.parse(f.startedAt);
+              return fm > shiftedStartMs + 5 * 60_000 && fm < endMs - 5 * 60_000;
+            })
+          : null;
 
       return (
         <div className="sched-tl-editor">
@@ -740,6 +765,12 @@ export function TodayScheduleCard({
             </>
           )}
 
+          {overlappingFeed && (
+            <div className="sched-overlap-warn" role="status">
+              Overlaps logged feed at {formatClockTime(overlappingFeed.startedAt, timeZone)}
+            </div>
+          )}
+
           <div className="sched-editor-actions">
             {hasChanges && (
               <button
@@ -773,9 +804,13 @@ export function TodayScheduleCard({
             <button
               type="button"
               className="sched-btn sched-btn-secondary"
-              onClick={() => setExpandedRowId(null)}
+              onClick={() => {
+                setDraftStartShiftMin(0);
+                setDraftDurationMin(null);
+                setExpandedRowId(null);
+              }}
             >
-              Done
+              {hasChanges ? 'Cancel' : 'Close'}
             </button>
           </div>
         </div>
@@ -1077,7 +1112,8 @@ export function TodayScheduleCard({
         </button>
       </div>
 
-      {/* Slim proportional Eat / Play / Sleep rhythm strip (true wall-clock positions) */}
+      {/* Slim proportional Eat / Play / Sleep rhythm strip (hidden in Feeds Only mode) */}
+      {filter === 'full' && (
       <div className="sched-strip-wrap">
         <div className="sched-strip" aria-hidden="true">
           {schedule.timeline.flatMap((r) => {
@@ -1134,6 +1170,7 @@ export function TodayScheduleCard({
           <span className="sched-num">{formatWakeCurveSummary(schedule.settings)}</span>
         </div>
       </div>
+      )}
 
       {feeds.length === 0 && (
         <div className="web-empty-state">No feeds logged yet for this 7 AM cycle.</div>
@@ -1182,7 +1219,7 @@ export function TodayScheduleCard({
               >
                 {showNow && (
                   <div className="sched-now-sep" role="separator">
-                    <span>NOW · {formatClockTime(schedule.nowIso, timeZone)}</span>
+                    <span className="sched-now-pill">NOW · {formatClockTime(schedule.nowIso, timeZone)}</span>
                     <span className="sched-now-line" />
                   </div>
                 )}
@@ -1286,7 +1323,7 @@ export function TodayScheduleCard({
             <div key={row.id} className="sched-tl-item">
               {showNow && (
                 <div className="sched-now-sep" role="separator">
-                  <span>NOW · {formatClockTime(schedule.nowIso, timeZone)}</span>
+                  <span className="sched-now-pill">NOW · {formatClockTime(schedule.nowIso, timeZone)}</span>
                   <span className="sched-now-line" />
                 </div>
               )}
@@ -1346,7 +1383,7 @@ export function TodayScheduleCard({
         })}
         {nowInsertIdx === -1 && visibleRows.length > 0 && (
           <div className="sched-now-sep" role="separator">
-            <span>NOW · {formatClockTime(schedule.nowIso, timeZone)}</span>
+            <span className="sched-now-pill">NOW · {formatClockTime(schedule.nowIso, timeZone)}</span>
             <span className="sched-now-line" />
           </div>
         )}

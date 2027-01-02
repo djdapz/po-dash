@@ -38,6 +38,13 @@ test('tracks naps with single She Woke Up CTA, auto-surfaces early-wake advice o
   await expect(scheduleCard.getByRole('button', { name: 'Full Day' })).toBeVisible();
   await expect(scheduleCard.getByRole('button', { name: 'Feeds Only' })).toBeVisible();
 
+  // Feeds Only hides the Eat · Play · Sleep rhythm strip; Full Day restores it
+  await expect(scheduleCard.locator('.sched-strip-wrap')).toBeVisible();
+  await scheduleCard.getByRole('button', { name: 'Feeds Only' }).click();
+  await expect(scheduleCard.locator('.sched-strip-wrap')).toHaveCount(0);
+  await scheduleCard.getByRole('button', { name: 'Full Day' }).click();
+  await expect(scheduleCard.locator('.sched-strip-wrap')).toBeVisible();
+
   // Start Nap 30m ago via Log sleep
   await scheduleCard.getByRole('button', { name: 'Log sleep' }).click();
   await scheduleCard.getByRole('button', { name: 'Started nap', exact: true }).click();
