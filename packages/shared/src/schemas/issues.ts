@@ -16,6 +16,14 @@ export const ISSUE_PRIORITY_ORDER: Record<IssuePriority, number> = {
   P2: 2,
 };
 
+export const ScreenshotDataUrlSchema = z
+  .string()
+  .max(500_000, 'Screenshot is too large (max ~350 KB after compression)')
+  .regex(
+    /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+    'Screenshot must be a PNG, JPEG, or WebP image'
+  );
+
 export const AppIssueSchema = z.object({
   id: z.string().uuid(),
   title: z.string().min(1),
@@ -26,6 +34,7 @@ export const AppIssueSchema = z.object({
   sortOrder: z.number().int(),
   pagePath: z.string().nullable(),
   userAgent: z.string().nullable(),
+  screenshotDataUrl: ScreenshotDataUrlSchema.nullable().default(null),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
   resolvedAt: IsoDateTimeSchema.nullable(),
@@ -41,6 +50,7 @@ export const CreateIssueInputSchema = z.object({
   priority: IssuePrioritySchema.optional().default('P2'),
   pagePath: z.string().trim().max(500).nullable().optional(),
   userAgent: z.string().trim().max(500).nullable().optional(),
+  screenshotDataUrl: ScreenshotDataUrlSchema.nullable().optional(),
 });
 export type CreateIssueInput = z.infer<typeof CreateIssueInputSchema>;
 

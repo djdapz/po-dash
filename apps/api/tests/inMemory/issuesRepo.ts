@@ -58,6 +58,7 @@ export function createInMemoryIssuesRepository(store: InMemoryStore): IssuesRepo
         sortOrder: maxOrder + 10,
         pagePath: input.pagePath?.trim() ? input.pagePath.trim() : null,
         userAgent: input.userAgent?.trim() ? input.userAgent.trim() : null,
+        screenshotDataUrl: input.screenshotDataUrl ?? null,
         createdAt: ts,
         updatedAt: ts,
         resolvedAt: null,

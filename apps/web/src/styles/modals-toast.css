@@ -464,3 +464,35 @@
     padding: 0 8px;
   }
 }
+
+/* Report Issue screenshot upload */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.issue-screenshot-trigger {
+  align-self: flex-start;
+  min-height: 44px;
+}
+
+.issue-screenshot-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.issue-screenshot-thumb {
+  max-height: 120px;
+  max-width: 180px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+}

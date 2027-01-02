@@ -252,4 +252,34 @@ describe('@po/api issues endpoints', () => {
       ['P0:Default bucket story', 'P0:Urgent story', 'P1:Important story']
     );
   });
+
+  it('stores valid screenshot data URLs and rejects invalid payloads', async () => {
+    const { app } = makeTestApp();
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
+    const okRes = await app.request('/api/issues', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Screenshot attached',
+        screenshotDataUrl: tinyPng,
+      }),
+    });
+    assert.equal(okRes.status, 201);
+    const created = ((await okRes.json()) as {
+      issue: { screenshotDataUrl: string | null };
+    }).issue;
+    assert.equal(created.screenshotDataUrl, tinyPng);
+
+    const badRes = await app.request('/api/issues', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Bad attachment',
+        screenshotDataUrl: 'data:text/html;base64,PHNjcmlwdD4=',
+      }),
+    });
+    assert.equal(badRes.status, 400);
+  });
 });

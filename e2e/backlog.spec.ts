@@ -227,3 +227,33 @@ test('buckets backlog stories into P0 / P1 / P2 defaulting to P2, with 1-tap re-
     'Default P2 story',
   ]);
 });
+
+test('attaches a screenshot in Report an issue modal and opens lightbox in Backlog', async ({ page }) => {
+  const tinyPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+    'base64'
+  );
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Report an issue' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Report an issue' });
+  await dialog.getByLabel('What happened?').fill('Visual glitch with screenshot');
+  await dialog.locator('#issue-screenshot').setInputFiles({
+    name: 'glitch.png',
+    mimeType: 'image/png',
+    buffer: tinyPng,
+  });
+  await expect(dialog.getByAltText('Attached screenshot preview')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Save to Backlog' }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.goto('/backlog');
+  const thumbBtn = page.getByRole('button', { name: 'View screenshot for Visual glitch with screenshot' });
+  await expect(thumbBtn).toBeVisible();
+  await thumbBtn.click();
+
+  const lightbox = page.getByRole('dialog', { name: 'Screenshot for Visual glitch with screenshot' });
+  await expect(lightbox).toBeVisible();
+  await lightbox.getByRole('button', { name: 'Close screenshot' }).click();
+  await expect(lightbox).toBeHidden();
+});

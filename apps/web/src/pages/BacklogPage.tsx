@@ -130,6 +130,16 @@ export function BacklogPage({
   const [editCategory, setEditCategory] = useState<IssueCategory>('bug');
   const [editPriority, setEditPriority] = useState<IssuePriority>('P2');
   const [editError, setEditError] = useState<string | null>(null);
+  const [lightboxIssue, setLightboxIssue] = useState<{ title: string; url: string } | null>(null);
+
+  useEffect(() => {
+    if (!lightboxIssue) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxIssue(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxIssue]);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -707,6 +717,22 @@ export function BacklogPage({
             <>
               <h3 className="backlog-item-title">{issue.title}</h3>
               {issue.details && <p className="backlog-item-details">{issue.details}</p>}
+              {issue.screenshotDataUrl && (
+                <button
+                  type="button"
+                  className="backlog-screenshot-btn"
+                  aria-label={`View screenshot for ${issue.title}`}
+                  onClick={() =>
+                    setLightboxIssue({ title: issue.title, url: issue.screenshotDataUrl! })
+                  }
+                >
+                  <img
+                    src={issue.screenshotDataUrl}
+                    alt={`Screenshot for ${issue.title}`}
+                    className="backlog-screenshot-thumb"
+                  />
+                </button>
+              )}
 
               <div className="backlog-meta-row">
                 <div className="web-feed-tags">
@@ -1067,6 +1093,42 @@ export function BacklogPage({
           Report an issue
         </button>
       </footer>
+
+      {lightboxIssue && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLightboxIssue(null);
+          }}
+        >
+          <div
+            className="modal-card backlog-lightbox-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Screenshot for ${lightboxIssue.title}`}
+          >
+            <div className="modal-header">
+              <h2>Screenshot</h2>
+              <button
+                type="button"
+                className="modal-close-btn"
+                aria-label="Close screenshot"
+                onClick={() => setLightboxIssue(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="backlog-lightbox-body">
+              <img
+                src={lightboxIssue.url}
+                alt={`Full screenshot for ${lightboxIssue.title}`}
+                className="backlog-lightbox-img"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
