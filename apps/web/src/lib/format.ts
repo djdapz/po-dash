@@ -1,4 +1,4 @@
-import { CLINICAL_ML_PER_OZ, VOLUMETRIC_ML_PER_OZ } from '@po/shared';
+import { CLINICAL_ML_PER_OZ, getLocalTimeParts, localWallClockToUtcDate, VOLUMETRIC_ML_PER_OZ } from '@po/shared';
 
 export type VolUnit = 'ml' | 'oz';
 
@@ -100,20 +100,56 @@ export function formatDurationMs(ms: number): string {
   return `${h}h ${m}m`;
 }
 
-export function toLocalDateTimeInputValue(iso: string): string {
+export function toLocalDateTimeInputValue(iso: string, timeZone?: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   const pad = (n: number) => String(n).padStart(2, '0');
+  if (timeZone) {
+    const p = getLocalTimeParts(d, timeZone);
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+  }
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function toLocalTimeInputValue(d: Date): string {
+export function parseLocalDateTimeInputValue(value: string, timeZone?: string): Date | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (timeZone) {
+    const m = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+    if (!m) return null;
+    const [, y, mo, d, h, mi, s] = m;
+    const dt = localWallClockToUtcDate(
+      {
+        year: Number(y),
+        month: Number(mo),
+        day: Number(d),
+        hour: Number(h),
+        minute: Number(mi),
+        second: s ? Number(s) : 0,
+      },
+      timeZone
+    );
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  const dt = new Date(trimmed);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+export function toLocalTimeInputValue(d: Date, timeZone?: string): string {
   const pad = (n: number) => String(n).padStart(2, '0');
+  if (timeZone) {
+    const p = getLocalTimeParts(d, timeZone);
+    return `${pad(p.hour)}:${pad(p.minute)}`;
+  }
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function toLocalDateInputValue(d: Date): string {
+export function toLocalDateInputValue(d: Date, timeZone?: string): string {
   const pad = (n: number) => String(n).padStart(2, '0');
+  if (timeZone) {
+    const p = getLocalTimeParts(d, timeZone);
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+  }
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 

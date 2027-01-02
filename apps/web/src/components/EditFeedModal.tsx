@@ -3,6 +3,7 @@ import '../styles/modals-toast.css';
 import type { ComputedFeed, LeftoverAction } from '@po/shared';
 import {
   formatVol,
+  parseLocalDateTimeInputValue,
   roundClean,
   safeLocalStorageGet,
   safeLocalStorageSet,
@@ -35,6 +36,9 @@ export function EditFeedModal({ feed, onClose, onDeleted }: EditFeedModalProps) 
   const deleteMut = useDeleteFeed();
 
   const bottleTares = bootQuery.data?.bottleTares ?? [];
+  const childTimeZone = bootQuery.data?.child?.timezone ?? 'America/Chicago';
+  const childTimeZoneRef = useRef(childTimeZone);
+  childTimeZoneRef.current = childTimeZone;
 
   const [bottleMl, setBottleMl] = useState('');
   const [notFinishedMl, setNotFinishedMl] = useState('');
@@ -157,7 +161,7 @@ export function EditFeedModal({ feed, onClose, onDeleted }: EditFeedModalProps) 
     setNotFinishedMl(String(feed.notFinishedMl));
     setLeftoverAction(feed.leftoverAction ?? 'discarded');
     setEmesisMl(String(feed.emesisMl));
-    setStartedLocal(toLocalDateTimeInputValue(feed.startedAt));
+    setStartedLocal(toLocalDateTimeInputValue(feed.startedAt, childTimeZoneRef.current));
     setFortKcal(feed.fortificationKcal !== null ? String(feed.fortificationKcal) : '');
     setBottleType(feed.bottleType ?? '');
     setNippleType(feed.nippleType ?? '');
@@ -345,7 +349,7 @@ export function EditFeedModal({ feed, onClose, onDeleted }: EditFeedModalProps) 
       return;
     }
 
-    const parsedDate = startedLocal ? new Date(startedLocal) : null;
+    const parsedDate = startedLocal ? parseLocalDateTimeInputValue(startedLocal, childTimeZone) : null;
     if (startedLocal && (!parsedDate || Number.isNaN(parsedDate.getTime()))) {
       setError('Enter a valid start date/time.');
       return;

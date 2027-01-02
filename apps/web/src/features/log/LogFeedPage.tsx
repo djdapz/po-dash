@@ -87,6 +87,7 @@ export function LogFeedPage({
   const replaceTaresMut = useReplaceBottleTares();
 
   const child = bootQuery.data?.child;
+  const childTimeZone = child?.timezone ?? 'America/Chicago';
   const bottleTares = bootQuery.data?.bottleTares ?? [];
   const allFeeds = feedsQuery.data?.feeds ?? [];
 
@@ -117,8 +118,12 @@ export function LogFeedPage({
   // Time Started
   const [timeMode, setTimeMode] = useState<TimeMode>('slider');
   const [minutesAgo, setMinutesAgo] = useState<number>(15);
-  const [customTime, setCustomTime] = useState<string>(() => toLocalTimeInputValue(getNow()));
-  const [customDate, setCustomDate] = useState<string>(() => toLocalDateInputValue(getNow()));
+  const [customTime, setCustomTime] = useState<string>(() =>
+    toLocalTimeInputValue(getNow(), 'America/Chicago')
+  );
+  const [customDate, setCustomDate] = useState<string>(() =>
+    toLocalDateInputValue(getNow(), 'America/Chicago')
+  );
 
   // First-class bottle material tare + optional 1-click bottle-weight inclusion on both fields
   const [bottleScaleMode, setBottleScaleMode] = useState(false);
@@ -160,8 +165,13 @@ export function LogFeedPage({
     setFortKcal(child.defaultFortificationKcal);
     setBottleType(child.defaultBottleType);
     setNippleType(child.defaultNippleType);
+    if (timeMode !== 'custom') {
+      const now = getNow();
+      setCustomTime(toLocalTimeInputValue(now, child.timezone));
+      setCustomDate(toLocalDateInputValue(now, child.timezone));
+    }
     setInitializedDefaults(true);
-  }, [child, initializedDefaults, initialBottleMl, bottleScaleMode]);
+  }, [child, initializedDefaults, initialBottleMl, bottleScaleMode, timeMode]);
 
   useEffect(() => {
     if (initializedDefaults && initialBottleMl && initialBottleMl > 0) {
@@ -223,8 +233,8 @@ export function LogFeedPage({
   }, [initialAttachCarryOver, initialAddedFreshMl, hasOfferableCarryOver, pendingCarryOver, onClearInitialPrefill]);
 
   const resolvedStart = useMemo(
-    () => resolveFeedStart(timeMode, customDate, customTime, minutesAgo, nowMs),
-    [timeMode, customDate, customTime, minutesAgo, nowMs]
+    () => resolveFeedStart(timeMode, customDate, customTime, minutesAgo, nowMs, childTimeZone),
+    [timeMode, customDate, customTime, minutesAgo, nowMs, childTimeZone]
   );
 
   const timePreviewLabel = useMemo(
@@ -540,8 +550,8 @@ export function LogFeedPage({
       nfEditedWhileOffRef.current = false;
       setTimeMode('slider');
       setMinutesAgo(15);
-      setCustomTime(toLocalTimeInputValue(now));
-      setCustomDate(toLocalDateInputValue(now));
+      setCustomTime(toLocalTimeInputValue(now, childTimeZone));
+      setCustomDate(toLocalDateInputValue(now, childTimeZone));
       setNowMs(now.getTime());
       if (leftoverActionToSubmit === 'tubed') {
         setDefaultLeftoverAction('tubed');

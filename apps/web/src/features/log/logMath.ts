@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type ChangeEvent } from 'react';
-import type { BottleTare } from '@po/shared';
+import { localWallClockToUtcDate, type BottleTare } from '@po/shared';
 import {
   formatClockTime,
   formatDurationMs,
@@ -203,14 +203,30 @@ export function resolveFeedStart(
   customDate: string,
   customTime: string,
   minutesAgo: number,
-  nowMs: number
+  nowMs: number,
+  timeZone = 'America/Chicago'
 ): { date: Date; inferred: boolean } {
   if (timeMode === 'custom') {
-    const dt = new Date(`${customDate}T${customTime || '12:00'}:00`);
-    return {
-      date: Number.isNaN(dt.getTime()) ? new Date(nowMs) : dt,
-      inferred: false,
-    };
+    const dateMatch = customDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const timeMatch = (customTime || '12:00').trim().match(/^(\d{2}):(\d{2})(?::(\d{2}))?$/);
+    if (dateMatch && timeMatch) {
+      const dt = localWallClockToUtcDate(
+        {
+          year: Number(dateMatch[1]),
+          month: Number(dateMatch[2]),
+          day: Number(dateMatch[3]),
+          hour: Number(timeMatch[1]),
+          minute: Number(timeMatch[2]),
+          second: timeMatch[3] ? Number(timeMatch[3]) : 0,
+        },
+        timeZone
+      );
+      return {
+        date: Number.isNaN(dt.getTime()) ? new Date(nowMs) : dt,
+        inferred: false,
+      };
+    }
+    return { date: new Date(nowMs), inferred: false };
   }
   if (timeMode === 'auto45') {
     return {
