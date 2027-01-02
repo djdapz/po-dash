@@ -341,12 +341,6 @@ h1 {
   .topbar-controls .seg-btn {
     padding: 5px 8px;
   }
-  .topbar-controls .icon-btn {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    min-height: 36px;
-  }
 }
 
 /* Unified Segmented Control (.segmented, .mini-segmented, .log-seg-group) */
@@ -2472,6 +2466,13 @@ h2 {
   font-size: 1.25rem;
   font-weight: 500;
   padding: 6px 10px;
+  -moz-appearance: textfield;
+}
+
+.log-num-input::-webkit-outer-spin-button,
+.log-num-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .log-num-row .log-num-input {
@@ -2762,10 +2763,12 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
+  padding: 10px 0 10px 10px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
   border-left: 3px solid var(--accent);
   font-size: var(--text-xs);
   color: var(--text-secondary);
@@ -3295,10 +3298,22 @@ h2 {
 
 /* Mobile touch target upgrades (≥ 44px primary, ≥ 40px secondary) */
 @media (pointer: coarse), (max-width: 640px) {
+  .topbar-controls .nav-pill-btn,
+  .topbar-controls .icon-btn,
+  .topbar-controls .segmented {
+    height: 44px;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  .topbar-controls .segmented .seg-btn {
+    min-height: 38px;
+    height: 38px;
+  }
   .nav-pill-btn,
   .icon-btn,
   .log-submit-btn,
   .log-step-btn,
+  .log-extras-toggle,
   .next-feed-cta,
   .next-feed-step-btn {
     min-height: 44px;
@@ -3308,7 +3323,7 @@ h2 {
     min-width: 44px;
   }
   .log-tare-toggle {
-    min-height: 36px;
+    min-height: 40px;
     padding: 0 10px;
   }
   .log-scale-tare-seg .log-seg-btn,
@@ -3321,9 +3336,11 @@ h2 {
   .seg-btn,
   .mini-seg-btn,
   .log-chip,
-  .sort-btn,
-  .growth-log-btn {
+  .sort-btn {
     min-height: 42px;
+  }
+  .growth-log-btn {
+    min-height: 44px;
   }
   .seg-btn,
   .log-chip {

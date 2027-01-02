@@ -135,6 +135,7 @@
 }
 
 @media (pointer: coarse), (max-width: 640px) {
+  .modal-actions .btn-danger,
   .modal-actions-right .btn-secondary,
   .modal-actions-right .btn-primary {
     min-height: 44px;

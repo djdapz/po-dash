@@ -1098,4 +1098,11 @@
     min-height: 42px;
     padding: 0 4px;
   }
+  .sched-stepper-btn {
+    min-width: 40px;
+    min-height: 44px;
+  }
+  .sched-stepper-val {
+    min-height: 44px;
+  }
 }
