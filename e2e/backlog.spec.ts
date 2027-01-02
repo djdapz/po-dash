@@ -280,14 +280,18 @@ test('attaches, replaces, and removes a photo in Backlog inline edit (including 
   const card = page.locator('.backlog-item', { hasText: 'Edit photo story' });
   await card.getByRole('button', { name: 'Edit Edit photo story' }).click();
 
+  const editCard = page.locator('.backlog-item', {
+    has: page.locator(`#edit-issue-screenshot-${issue.id}`),
+  });
+
   // Attach image with empty MIME type (simulates iOS Safari quirk)
-  await card.locator(`#edit-issue-screenshot-${issue.id}`).setInputFiles({
+  await editCard.locator(`#edit-issue-screenshot-${issue.id}`).setInputFiles({
     name: 'ios-photo.png',
     mimeType: '',
     buffer: tinyPng,
   });
-  await expect(card.getByAltText('Attached screenshot preview')).toBeVisible();
-  await card.getByRole('button', { name: 'Save' }).click();
+  await expect(editCard.getByAltText('Attached screenshot preview')).toBeVisible();
+  await editCard.getByRole('button', { name: 'Save' }).click();
 
   const thumbBtn = page.getByRole('button', { name: 'View screenshot for Edit photo story' });
   await expect(thumbBtn).toBeVisible();
@@ -297,20 +301,20 @@ test('attaches, replaces, and removes a photo in Backlog inline edit (including 
   // Replace photo
   const cardAfterReload = page.locator('.backlog-item', { hasText: 'Edit photo story' });
   await cardAfterReload.getByRole('button', { name: 'Edit Edit photo story' }).click();
-  await cardAfterReload.locator(`#edit-issue-screenshot-${issue.id}`).setInputFiles({
+  await editCard.locator(`#edit-issue-screenshot-${issue.id}`).setInputFiles({
     name: 'replacement.png',
     mimeType: 'image/png',
     buffer: altPng,
   });
-  await expect(cardAfterReload.getByAltText('Attached screenshot preview')).toBeVisible();
-  await cardAfterReload.getByRole('button', { name: 'Save' }).click();
+  await expect(editCard.getByAltText('Attached screenshot preview')).toBeVisible();
+  await editCard.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('button', { name: 'View screenshot for Edit photo story' })).toBeVisible();
 
   // Remove photo
   await cardAfterReload.getByRole('button', { name: 'Edit Edit photo story' }).click();
-  await cardAfterReload.getByRole('button', { name: 'Remove' }).click();
-  await expect(cardAfterReload.getByAltText('Attached screenshot preview')).toHaveCount(0);
-  await cardAfterReload.getByRole('button', { name: 'Save' }).click();
+  await editCard.getByRole('button', { name: 'Remove' }).click();
+  await expect(editCard.getByAltText('Attached screenshot preview')).toHaveCount(0);
+  await editCard.getByRole('button', { name: 'Save' }).click();
 
   await expect(page.getByRole('button', { name: 'View screenshot for Edit photo story' })).toHaveCount(0);
   await page.reload();
