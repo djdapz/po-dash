@@ -148,7 +148,7 @@ test('confirms assumed Night Sleep as open bedtime with editable time (never cre
   expect(sleepLogs[0].endedAt).toBeNull();
 });
 
-test('leads wake-up with active Feed row before projected Play when feeding time is due', async ({ page }) => {
+test('leads wake-up with active Feed row inside live Awake span when feeding time is due', async ({ page }) => {
   const todayChicago = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Chicago',
     year: 'numeric',
@@ -189,15 +189,19 @@ test('leads wake-up with active Feed row before projected Play when feeding time
   await expect(scheduleCard).toBeVisible();
   await expect(scheduleCard.locator('.sched-tl-row').filter({ hasText: /Due now/ })).toBeVisible();
 
-  // No active "now-play" row ("Awake X of Y") should precede the overdue feed
+  // Standalone Play rows are collapsed into Awake rails (no separate "Awake X of Y" row)
   await expect(scheduleCard.locator('.sched-tl-row').filter({ hasText: 'Awake ' })).toHaveCount(0);
+  await expect(scheduleCard.locator('.sched-tl-row').filter({ hasText: /^Play$/ })).toHaveCount(0);
 
   const rows = await scheduleCard.locator('.sched-tl-row').allTextContents();
-  const feedIdx = rows.findIndex((t) => t.includes('Feed') && t.includes('1:00 PM') && /Due now/.test(t));
+  const feedIdx = rows.findIndex((t) => t.includes('Feed 2') && t.includes('1:00 PM') && /Due now/.test(t));
   expect(feedIdx).toBeGreaterThanOrEqual(0);
   const nextRow = rows[feedIdx + 1] ?? '';
-  expect(nextRow).toContain('Play');
-  expect(nextRow).toContain('~1:25 PM');
+  expect(nextRow).toContain('Nap');
+  // The active Feed 2 sits inside a live Awake span right after the 11:30 AM Nap
+  const liveAwake = scheduleCard.getByTestId('awake-span').filter({ hasText: /Due now/ });
+  await expect(liveAwake).toBeVisible();
+  await expect(liveAwake.locator('.sched-block-kicker')).toContainText('Awake');
 });
 
 test('shows simplified Assumed napping? card with Confirm nap and Still awake actions', async ({ page }) => {
@@ -286,6 +290,14 @@ test('wraps Night Sleep and overnight feeds in a continuous purple rail without 
     },
   });
   expect(feedRes.ok()).toBe(true);
+  const napRes = await page.request.post('/api/sleep', {
+    data: {
+      kind: 'nap',
+      startedAt: new Date(`${todayChicago}T11:30:00-06:00`).toISOString(),
+      endedAt: new Date(`${todayChicago}T12:45:00-06:00`).toISOString(),
+    },
+  });
+  expect(napRes.ok()).toBe(true);
   const sleepRes = await page.request.post('/api/sleep', {
     data: {
       kind: 'night',
@@ -301,6 +313,16 @@ test('wraps Night Sleep and overnight feeds in a continuous purple rail without 
   const timeline = scheduleCard.locator('.sched-timeline');
   const nightSpan = timeline.getByTestId('night-sleep-span');
   await expect(nightSpan).toBeVisible();
+
+  // Play rows collapse into Awake spans; daytime Nap sits inside a purple sleep span (unnumbered)
+  await expect(timeline.getByTestId('awake-span').first().locator('.sched-block-kicker')).toContainText('Awake');
+  await expect(timeline.locator('.sched-tl-title', { hasText: /^Play$/ })).toHaveCount(0);
+  await expect(timeline.getByTestId('sleep-span').getByText('Nap', { exact: true })).toBeVisible();
+  await expect(timeline.getByText(/Nap \d+/)).toHaveCount(0);
+
+  // Daytime feeds are numbered; overnight feeds stay unnumbered
+  await expect(timeline.getByText('Feed 1', { exact: true })).toBeVisible();
+  await expect(nightSpan.getByText(/Overnight feed \d+/)).toHaveCount(0);
 
   // Feed before bedtime stays outside the night-sleep rail
   await expect(nightSpan.getByText('110 mL digested')).toHaveCount(0);

@@ -651,49 +651,162 @@
   border-top: none;
 }
 
-/* Continuous Purple Night-Sleep Rail */
+/* Alternating Awake (amber) & Sleep / Night-Sleep (plum) Rails */
+.sched-awake-span,
+.sched-sleep-span,
 .sched-night-span {
   position: relative;
   border-left: 3px solid var(--accent-secondary);
-  background: color-mix(in srgb, var(--accent-secondary) 4.5%, transparent);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  margin: 4px -4px 0 -10px;
+  margin: 6px -4px 0 -10px;
   padding: 2px 4px 2px 3px;
 }
 
+.sched-awake-span:first-child,
+.sched-sleep-span:first-child,
+.sched-night-span:first-child {
+  margin-top: 0;
+}
+
+.sched-awake-span {
+  border-left-color: color-mix(in srgb, var(--status-warn) 58%, transparent);
+  background: color-mix(in srgb, var(--status-warn) 3%, transparent);
+}
+
+.sched-awake-span.is-now {
+  border-left-color: var(--status-warn);
+  background: color-mix(in srgb, var(--status-warn) 5%, transparent);
+}
+
+.sched-awake-span.is-proj {
+  border-left-color: color-mix(in srgb, var(--status-warn) 34%, transparent);
+  background: color-mix(in srgb, var(--status-warn) 1.8%, transparent);
+}
+
+.sched-sleep-span,
+.sched-night-span {
+  border-left-color: var(--accent-secondary);
+  background: color-mix(in srgb, var(--accent-secondary) 4.5%, transparent);
+}
+
+:root[data-theme="dark"] .sched-awake-span {
+  background: color-mix(in srgb, var(--status-warn) 5%, transparent);
+}
+
+:root[data-theme="dark"] .sched-awake-span.is-now {
+  background: color-mix(in srgb, var(--status-warn) 8%, transparent);
+}
+
+:root[data-theme="dark"] .sched-awake-span.is-proj {
+  background: color-mix(in srgb, var(--status-warn) 3%, transparent);
+}
+
+:root[data-theme="dark"] .sched-sleep-span,
 :root[data-theme="dark"] .sched-night-span {
   background: color-mix(in srgb, var(--accent-secondary) 8%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sched-awake-span {
+    background: color-mix(in srgb, var(--status-warn) 5%, transparent);
+  }
+  :root:not([data-theme="light"]) .sched-awake-span.is-now {
+    background: color-mix(in srgb, var(--status-warn) 8%, transparent);
+  }
+  :root:not([data-theme="light"]) .sched-awake-span.is-proj {
+    background: color-mix(in srgb, var(--status-warn) 3%, transparent);
+  }
+  :root:not([data-theme="light"]) .sched-sleep-span,
   :root:not([data-theme="light"]) .sched-night-span {
     background: color-mix(in srgb, var(--accent-secondary) 8%, transparent);
   }
 }
 
+.sched-sleep-span.is-proj,
 .sched-night-span.is-proj {
   border-left-color: var(--accent-border);
   background: color-mix(in srgb, var(--accent-secondary) 2.5%, transparent);
 }
 
+/* Quiet single-line Awake block kicker */
+.sched-block-kicker {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 4px 3px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.sched-block-kicker-left {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sched-block-kicker-label {
+  font-weight: 600;
+  color: var(--status-warn);
+}
+
+.sched-block-kicker-range,
+.sched-block-kicker-dur {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.sched-awake-span > .sched-tl-item {
+  border-top-color: color-mix(in srgb, var(--status-warn) 14%, var(--border-subtle));
+}
+
+.sched-awake-span > .sched-block-kicker + .sched-tl-item {
+  border-top: none;
+}
+
+.sched-sleep-span > .sched-tl-item,
 .sched-night-span > .sched-tl-item {
   border-top-color: color-mix(in srgb, var(--accent-secondary) 14%, var(--border-subtle));
 }
 
+.sched-sleep-span > .sched-tl-item:first-child,
 .sched-night-span > .sched-tl-item:first-child {
   border-top: none;
 }
 
+.sched-awake-span .sched-tl-row,
+.sched-sleep-span .sched-tl-row,
 .sched-night-span .sched-tl-row {
   margin: 0;
 }
 
+.sched-awake-span .sched-tl-row-btn,
+.sched-sleep-span .sched-tl-row-btn,
 .sched-night-span .sched-tl-row-btn {
   width: 100%;
 }
 
+.sched-awake-span .sched-now-sep,
+.sched-sleep-span .sched-now-sep,
 .sched-night-span .sched-now-sep {
   padding: 6px 4px;
+}
+
+.sched-awake-span > .sched-block-kicker + .sched-now-sep {
+  padding-top: 2px;
+}
+
+.sched-awake-span .sched-tl-dot-col::before {
+  background: color-mix(in srgb, var(--status-warn) 30%, transparent);
+}
+
+.sched-awake-span > .sched-block-kicker + .sched-tl-item .sched-tl-dot-col::before {
+  top: 50%;
 }
 
 .sched-tl-item.is-carry-child {

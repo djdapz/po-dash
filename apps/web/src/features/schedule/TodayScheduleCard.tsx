@@ -913,12 +913,27 @@ export function TodayScheduleCard({
     return null;
   };
 
+  // Sequential daytime feed numbers across full timeline (kept consistent in Full Day & Feeds Only)
+  const feedNumberByRowId = new Map<string, number>();
+  let dayFeedSeq = 0;
+  for (const r of schedule.timeline) {
+    if (r.kind === 'eat' && !r.isNightFeed && r.title !== 'Continuation') {
+      dayFeedSeq += 1;
+      feedNumberByRowId.set(r.id, dayFeedSeq);
+    }
+  }
+
+  const getDisplayTitle = (row: ScheduleTimelineRow): string => {
+    const feedNum = feedNumberByRowId.get(row.id);
+    if (feedNum !== undefined && (row.title === 'Feed' || row.title === 'Last feed')) {
+      return `Feed ${feedNum}`;
+    }
+    return row.title;
+  };
+
   // Place NOW divider strictly chronologically before the FIRST row starting after nowMs
   const nowInsertIdx = visibleRows.findIndex((r) => Date.parse(r.startIso) > nowMs);
   const nightStartIdx = visibleRows.findIndex((r) => r.isBedtime);
-  const dayRows = nightStartIdx === -1 ? visibleRows : visibleRows.slice(0, nightStartIdx);
-  const nightRows = nightStartIdx === -1 ? [] : visibleRows.slice(nightStartIdx);
-  const isNightSpanProj = nightRows.length > 0 && nightRows[0].status === 'proj';
 
   const isConfirmedBedtime = schedule.activeSleepLog?.kind === 'night';
   const showFooterAsleep = !isConfirmedBedtime && schedule.phase !== 'night_sleep';
@@ -930,20 +945,24 @@ export function TodayScheduleCard({
     </div>
   );
 
-  const renderTimelineItem = (row: ScheduleTimelineRow, rowIdx: number, inNightSpan: boolean) => {
-    const showNow = rowIdx === nowInsertIdx && !(inNightSpan && rowIdx === nightStartIdx);
+  const renderTimelineItem = (
+    row: ScheduleTimelineRow,
+    prevVisibleRow: ScheduleTimelineRow | null,
+    inNightSpan: boolean,
+    showNowBefore: boolean
+  ) => {
     const isPast = row.status === 'past';
     const isProj = row.status === 'proj';
     const isAssumed = row.status === 'assumed';
     const isNow = row.status === 'now';
     const feed = row.feed;
+    const displayTitle = getDisplayTitle(row);
     const meta = feed ? chainById.get(feed.id) : undefined;
-    const prevRow = rowIdx > 0 ? visibleRows[rowIdx - 1] : null;
     // Only indent continuation when the immediately preceding visible row is its parent feed (never under a nap!)
     const indentUnderPrev = Boolean(
       meta?.isSameDayChild &&
-        prevRow?.feed &&
-        (prevRow.feed.id === feed?.parentFeedId || chainById.get(prevRow.feed.id)?.isSameDayChild)
+        prevVisibleRow?.feed &&
+        (prevVisibleRow.feed.id === feed?.parentFeedId || chainById.get(prevVisibleRow.feed.id)?.isSameDayChild)
     );
     const parentFeed = feed?.parentFeedId ? feedById.get(feed.parentFeedId) : null;
     const pendingCarry =
@@ -990,7 +1009,7 @@ export function TodayScheduleCard({
               : undefined
           }
         >
-          {showNow && renderNowSep(`now-${row.id}`)}
+          {showNowBefore && renderNowSep(`now-${row.id}`)}
           <button
             type="button"
             className="sched-tl-row sched-tl-row-btn is-past"
@@ -1006,7 +1025,7 @@ export function TodayScheduleCard({
             </span>
             <span className="sched-tl-main">
               <span className="sched-tl-title-line">
-                <span className="sched-tl-title">{row.title}</span>
+                <span className="sched-tl-title">{displayTitle}</span>
                 {!inNightSpan && row.isNightFeed && row.title !== 'Night feed' && (
                   <span className="sched-tag sched-tag-sleep">Night feed</span>
                 )}
@@ -1067,7 +1086,7 @@ export function TodayScheduleCard({
 
     return (
       <div key={row.id} className={itemCls}>
-        {showNow && renderNowSep(`now-${row.id}`)}
+        {showNowBefore && renderNowSep(`now-${row.id}`)}
         {isExpandable ? (
           <button
             type="button"
@@ -1081,7 +1100,7 @@ export function TodayScheduleCard({
             </span>
             <span className="sched-tl-main">
               <span className="sched-tl-title-line">
-                <span className="sched-tl-title">{row.title}</span>
+                <span className="sched-tl-title">{displayTitle}</span>
                 {isAssumed && <span className="sched-tag sched-tag-muted">Assumed</span>}
                 {row.isShortNap && <span className="sched-tag sched-tag-warn">Short nap</span>}
                 {row.wakeCapReason === 'bedtime_buffer' && (
@@ -1105,7 +1124,7 @@ export function TodayScheduleCard({
             </span>
             <div className="sched-tl-main">
               <div className="sched-tl-title-line">
-                <span className="sched-tl-title">{row.title}</span>
+                <span className="sched-tl-title">{displayTitle}</span>
               </div>
               {displayDetail && <span className="sched-tl-detail">{displayDetail}</span>}
             </div>
@@ -1357,11 +1376,11 @@ export function TodayScheduleCard({
           <div className="sched-legend-keys">
             <span className="sched-legend-key">
               <span className="sched-swatch is-eat" />
-              Eat
+              Feed
             </span>
             <span className="sched-legend-key">
               <span className="sched-swatch is-play" />
-              Play
+              Awake
             </span>
             <span className="sched-legend-key">
               <span className="sched-swatch is-sleep" />
@@ -1378,18 +1397,179 @@ export function TodayScheduleCard({
       )}
 
       <div className="sched-timeline">
-        {dayRows.map((row, idx) => renderTimelineItem(row, idx, false))}
-        {nightRows.length > 0 && nowInsertIdx === nightStartIdx && renderNowSep('now-before-night')}
-        {nightRows.length > 0 && (
-          <div
-            className={`sched-night-span${isNightSpanProj ? ' is-proj' : ''}`}
-            data-testid="night-sleep-span"
-          >
-            {nightRows.map((row, offset) => renderTimelineItem(row, nightStartIdx + offset, true))}
-            {nowInsertIdx === -1 && renderNowSep('now-end-night')}
-          </div>
+        {filter === 'feeds' ? (
+          <>
+            {visibleRows.map((row, idx) =>
+              renderTimelineItem(row, idx > 0 ? visibleRows[idx - 1] : null, false, idx === nowInsertIdx)
+            )}
+            {nowInsertIdx === -1 && visibleRows.length > 0 && renderNowSep('now-end-feeds')}
+          </>
+        ) : (
+          (() => {
+            type TimelineBlock =
+              | { type: 'awake'; key: string; rows: ScheduleTimelineRow[]; feedRows: ScheduleTimelineRow[]; startMs: number; endMs: number; isProj: boolean; isNow: boolean }
+              | { type: 'sleep'; key: string; row: ScheduleTimelineRow; startMs: number; endMs: number; isProj: boolean; isNow: boolean }
+              | { type: 'night'; key: string; rows: ScheduleTimelineRow[]; startMs: number; endMs: number; isProj: boolean };
+
+            const blocks: TimelineBlock[] = [];
+            const daySlice = nightStartIdx === -1 ? visibleRows : visibleRows.slice(0, nightStartIdx);
+            const nightSlice = nightStartIdx === -1 ? [] : visibleRows.slice(nightStartIdx);
+
+            let run: ScheduleTimelineRow[] = [];
+            const flushAwake = () => {
+              if (run.length === 0) return;
+              const startMs = Math.min(...run.map((r) => Date.parse(r.startIso)));
+              const endMs = Math.max(...run.map((r) => Date.parse(r.endIso)));
+              const isProj = run.every((r) => r.status === 'proj');
+              const isNow = run.some((r) => r.status === 'now') || (!isProj && startMs <= nowMs && nowMs < endMs);
+              blocks.push({
+                type: 'awake',
+                key: `awake-${run[0].id}`,
+                rows: run,
+                feedRows: run.filter((r) => r.kind === 'eat'),
+                startMs,
+                endMs,
+                isProj,
+                isNow,
+              });
+              run = [];
+            };
+
+            for (const r of daySlice) {
+              if (r.kind === 'sleep') {
+                flushAwake();
+                const startMs = Date.parse(r.startIso);
+                const endMs = Date.parse(r.endIso);
+                blocks.push({
+                  type: 'sleep',
+                  key: `sleep-${r.id}`,
+                  row: r,
+                  startMs,
+                  endMs,
+                  isProj: r.status === 'proj' || r.status === 'assumed',
+                  isNow: r.status === 'now',
+                });
+              } else {
+                run.push(r);
+              }
+            }
+            flushAwake();
+
+            if (nightSlice.length > 0) {
+              const startMs = Date.parse(nightSlice[0].startIso);
+              const endMs = Math.max(...nightSlice.map((r) => Date.parse(r.endIso)));
+              blocks.push({
+                type: 'night',
+                key: 'night-sleep-block',
+                rows: nightSlice,
+                startMs,
+                endMs,
+                isProj: nightSlice[0].status === 'proj',
+              });
+            }
+
+            let nowRendered = false;
+            const rendered: React.ReactNode[] = [];
+
+            for (const block of blocks) {
+              if (!nowRendered && nowMs < block.startMs) {
+                rendered.push(renderNowSep(`now-before-${block.key}`));
+                nowRendered = true;
+              }
+
+              if (block.type === 'awake') {
+                const playRows = block.rows.filter((r) => r.kind === 'play');
+                const nowPlay = playRows.find((r) => r.status === 'now') ?? null;
+                const windDownPlay = playRows.find((r) => r.title.startsWith('Wind-down')) ?? null;
+                const kickerLabel = windDownPlay ? windDownPlay.title : 'Awake';
+                const totalMin = Math.max(1, Math.round((block.endMs - block.startMs) / 60_000));
+                const startStr = `${block.isProj ? '~' : ''}${formatClockTime(new Date(block.startMs), timeZone)}`;
+                const endStr = `${block.isProj ? '~' : ''}${formatClockTime(new Date(block.endMs), timeZone)}`;
+                const rangeText = block.isNow
+                  ? nowPlay?.detail ?? `Since ${startStr}`
+                  : `${startStr}–${endStr}`;
+                const elapsedMin = Math.max(0, Math.round((nowMs - block.startMs) / 60_000));
+                const durText = block.isNow
+                  ? formatScheduleDuration(elapsedMin)
+                  : `${block.isProj ? '~' : ''}${formatScheduleDuration(totalMin)}`;
+
+                const awakeChildren: React.ReactNode[] = [];
+                let prevFeed: ScheduleTimelineRow | null = null;
+                for (const feedRow of block.feedRows) {
+                  const feedStartMs = Date.parse(feedRow.startIso);
+                  const showBeforeFeed = !nowRendered && feedStartMs > nowMs;
+                  if (showBeforeFeed) nowRendered = true;
+                  awakeChildren.push(renderTimelineItem(feedRow, prevFeed, false, showBeforeFeed));
+                  prevFeed = feedRow;
+                }
+                if (!nowRendered && nowMs < block.endMs) {
+                  awakeChildren.push(renderNowSep(`now-end-${block.key}`));
+                  nowRendered = true;
+                }
+
+                rendered.push(
+                  <div
+                    key={block.key}
+                    className={`sched-awake-span${block.isProj ? ' is-proj' : ''}${block.isNow ? ' is-now' : ''}`}
+                    data-testid="awake-span"
+                  >
+                    <div className="sched-block-kicker">
+                      <span className="sched-block-kicker-left">
+                        <span className="sched-block-kicker-label">{kickerLabel}</span>
+                        <span className="sched-block-kicker-range">{rangeText}</span>
+                      </span>
+                      <span className="sched-block-kicker-dur">{durText}</span>
+                    </div>
+                    {awakeChildren}
+                  </div>
+                );
+              } else if (block.type === 'sleep') {
+                const showAfterNap =
+                  !nowRendered && (block.isNow || (block.startMs <= nowMs && nowMs < block.endMs));
+                if (showAfterNap) nowRendered = true;
+                rendered.push(
+                  <div
+                    key={block.key}
+                    className={`sched-sleep-span${block.isProj ? ' is-proj' : ''}${block.isNow ? ' is-now' : ''}`}
+                    data-testid="sleep-span"
+                  >
+                    {renderTimelineItem(block.row, null, false, false)}
+                    {showAfterNap && renderNowSep(`now-in-${block.key}`)}
+                  </div>
+                );
+              } else {
+                const nightChildren: React.ReactNode[] = [];
+                let prevNight: ScheduleTimelineRow | null = null;
+                block.rows.forEach((nRow, nIdx) => {
+                  const showBeforeNightRow =
+                    !nowRendered && nIdx > 0 && Date.parse(nRow.startIso) > nowMs;
+                  if (showBeforeNightRow) nowRendered = true;
+                  nightChildren.push(renderTimelineItem(nRow, prevNight, true, showBeforeNightRow));
+                  prevNight = nRow;
+                });
+                if (!nowRendered) {
+                  nightChildren.push(renderNowSep('now-end-night'));
+                  nowRendered = true;
+                }
+                rendered.push(
+                  <div
+                    key={block.key}
+                    className={`sched-night-span${block.isProj ? ' is-proj' : ''}`}
+                    data-testid="night-sleep-span"
+                  >
+                    {nightChildren}
+                  </div>
+                );
+              }
+            }
+
+            if (!nowRendered && blocks.length > 0) {
+              rendered.push(renderNowSep('now-end-day'));
+            }
+
+            return rendered;
+          })()
         )}
-        {nightRows.length === 0 && nowInsertIdx === -1 && dayRows.length > 0 && renderNowSep('now-end-day')}
       </div>
 
       <div className="sched-footer">
